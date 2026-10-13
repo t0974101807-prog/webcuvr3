@@ -39,7 +39,7 @@ export function requireInternalRoleAccess(...allowedRoles: string[]) {
         | undefined;
       if (
         !user
-        || getAccountType(user) !== "INTERNAL"
+        || !isInternalAccount(user)
         || typeof user.role !== "string"
         || !normalizedRoles.has(mapRoleToDb(user.role))
       ) {
@@ -65,7 +65,7 @@ export function requireInternalAccountAccess(req: any, res: any, next: NextFunct
       const user = db.prepare("SELECT id, username, name, role, account_type FROM users WHERE id = ?").get(userId) as
         | { id: number; username?: string; name?: string; role?: string; account_type?: string }
         | undefined;
-      if (!user || getAccountType(user) !== "INTERNAL") {
+      if (!user || !isInternalAccount(user)) {
         return res.status(403).json({ error: "permission denied" });
       }
       req.currentInternalUser = user;
