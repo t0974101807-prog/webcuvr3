@@ -71,6 +71,9 @@ jobs:
       - name: Checkout Codebase
         uses: actions/checkout@v4
 
+      - name: Audit npm dependencies
+        run: npm audit --audit-level=high
+
       - name: Run Trivy FS Vulnerability Scanner
         uses: aquasecurity/trivy-action@master
         with:
