@@ -1085,8 +1085,7 @@ router.get("/memory", requireSystemMonitorAccess, (req: any, res: any) => {
       container: {
         memoryCurrent: current.memoryCurrent,
         memoryLimit: current.memoryLimit,
-        memoryPercent: current.memoryPercent,
-        memorySource: current.memorySource
+        memoryPercent: current.memoryPercent
       },
       system: {
         total: os.totalmem(),

@@ -1,7 +1,7 @@
 import type { NextFunction } from "express";
 import { getAccountType } from "../../middleware/auth";
 import { mapRoleToDb } from "../../utils/role";
-import { requireInternalAccountAccess } from "../cases/auditLogAccess";
+import { isInternalAccount, requireInternalAccountAccess } from "../cases/auditLogAccess";
 
 const SYSTEM_MONITOR_ROLES = new Set(["admin", "director", "deputyDirector", "controller", "manager"]);
 
@@ -11,7 +11,7 @@ export function canMonitorSystem(user: {
   username?: unknown;
   name?: unknown;
 } | null | undefined): boolean {
-  if (!user || getAccountType(user) !== "INTERNAL" || typeof user.role !== "string") return false;
+  if (!isInternalAccount(user) || typeof user?.role !== "string") return false;
   return SYSTEM_MONITOR_ROLES.has(mapRoleToDb(user.role));
 }
 

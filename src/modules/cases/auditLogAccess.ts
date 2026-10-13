@@ -5,8 +5,18 @@ import db from "../../db/database";
 
 const AUDIT_LOG_VIEWER_ROLES = new Set(["admin", "director", "controller"]);
 
+export function isInternalAccount(
+  user: { role?: unknown; account_type?: unknown } | null | undefined,
+): boolean {
+  if (!user) return false;
+  if (typeof user.account_type === "string" && user.account_type.trim()) {
+    return user.account_type.trim().toUpperCase() === "INTERNAL";
+  }
+  return typeof user.role === "string" && getAccountType(user.role) === "INTERNAL";
+}
+
 export function canViewAuditLogs(user: { role?: unknown; account_type?: unknown } | null | undefined): boolean {
-  if (!user || getAccountType(user) !== "INTERNAL" || typeof user.role !== "string") return false;
+  if (!isInternalAccount(user) || typeof user?.role !== "string") return false;
   return AUDIT_LOG_VIEWER_ROLES.has(mapRoleToDb(user.role));
 }
 

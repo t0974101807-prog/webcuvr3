@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "fs";
 import bcrypt from "bcrypt";
+import { findUniqueQaStaff } from "../utils/qualityAssurance";
 
 // In Cloud Run or production environments without a writable volume, we must write to /tmp
 const dbPath = process.env.NODE_ENV === "production" ? "/tmp/lawfirm.db" : "lawfirm.db";
@@ -879,6 +880,30 @@ try {
   db.prepare("ALTER TABLE users ADD COLUMN account_type TEXT DEFAULT 'INTERNAL'").run();
 } catch (e) {
   // Column might already exist
+}
+
+const qaEvaluationColumns = db.prepare("PRAGMA table_info(quality_assurance_evaluations)").all() as { name: string }[];
+if (!qaEvaluationColumns.some((column) => column.name === "staff_user_id")) {
+  db.exec("ALTER TABLE quality_assurance_evaluations ADD COLUMN staff_user_id TEXT");
+}
+db.exec("CREATE INDEX IF NOT EXISTS idx_qa_evaluations_staff_user_id ON quality_assurance_evaluations(staff_user_id)");
+
+const qaStaff = db.prepare(`
+  SELECT id, name FROM users
+  WHERE UPPER(COALESCE(account_type, 'INTERNAL')) NOT IN ('CUSTOMER', 'PARTNER')
+    AND LOWER(COALESCE(role, '')) NOT IN ('user', 'client', 'customer', 'partner')
+    AND name IS NOT NULL AND TRIM(name) <> ''
+`).all() as { id: number | string; name: string | null }[];
+const unlinkedQaEvaluations = db.prepare(`
+  SELECT id, staff_name FROM quality_assurance_evaluations
+  WHERE staff_user_id IS NULL AND staff_name IS NOT NULL
+`).all() as { id: string; staff_name: string }[];
+const linkQaEvaluationToStaff = db.prepare(
+  "UPDATE quality_assurance_evaluations SET staff_user_id = ? WHERE id = ? AND staff_user_id IS NULL",
+);
+for (const evaluation of unlinkedQaEvaluations) {
+  const staff = findUniqueQaStaff(evaluation.staff_name, qaStaff);
+  if (staff) linkQaEvaluationToStaff.run(String(staff.id), evaluation.id);
 }
 
 // Database-level guard: the canonical admin account cannot be deleted or demoted.

@@ -2,7 +2,7 @@
 
 **Status:** NOT APPROVED for production deployment; staging and operational gates are blocked
 
-**Last local validation:** 2026-10-13 (local checks only; deployment changes are not yet committed or run in GitHub Actions)
+**Last validation:** 2026-10-13 (deployment commit `7daa9505` was pushed; GitHub Actions run 12 failed at TypeScript validation. The follow-up passes local type-check, all 511 tests, and deployment-script checks; hosted rerun is pending.)
 
 This checklist records verified repository checks and the remaining production gates. A passing automated suite does not prove that every ERP workflow works for every role or production dataset.
 
@@ -16,8 +16,8 @@ This checklist records verified repository checks and the remaining production g
 | Production dependency audit | Pass, re-run 2026-10-13 | `npm audit --omit=dev --audit-level=high` reported 0 vulnerabilities |
 | VPS deploy script checks | Pass, re-run 2026-10-13 | `bash -n` and `scripts/legalos-vps.test.sh` pass, including rejection of mutable/non-GHCR image references; no container runtime was available to exercise deployment |
 | Backup script checks | Static checks only in this pass | Backup/restore tests require the SQLite CLI and an age identity, a separately mounted backup volume, and a live test deployment. No live backup/restore was performed |
-| GitHub CI container publish | Configured locally; not verified on GitHub | The latest remote run for the current `main` commit passed quality and Trivy but the image job failed because that commit had no tracked `Dockerfile`. The current worktree adds a multi-stage Dockerfile and GHCR publishing by SHA-256 digest; rerun CI only after these changes are committed/pushed |
-| Protected VPS deployment workflow | Configured locally; blocked pending environment setup | Manual workflow requires protected `staging`/`production` GitHub environments, SSH host pinning/credentials, a GHCR read token, `/opt/legalos/.env.vps`, TLS/DNS, and encrypted backup storage. These credentials and hosts are not available for this local validation |
+| GitHub CI container publish | Failed on `7daa9505`; correction passes locally, hosted rerun pending | Run 12 failed in `tsc --noEmit` because route dependencies were present only in the local worktree. Test, Trivy, and image-publish jobs were skipped. The follow-up includes those dependencies and schema, resolves the type errors, passes `npm run lint`, all 511 tests, and deployment-script checks locally, and still needs a successful GitHub run to verify Trivy and image publication |
+| Protected VPS deployment workflow | Committed and pushed; blocked pending environment setup | Manual workflow requires protected `staging`/`production` GitHub environments, SSH host pinning/credentials, a GHCR read token, `/opt/legalos/.env.vps`, TLS/DNS, and encrypted backup storage. No VPS host, domain, environment variables, or SSH credentials are available from this local session |
 | Live staging and production checks | Blocked | No staging URL or deployment host was supplied; local Docker/Podman is unavailable. Do not claim live TLS, persistence, monitoring, third-party connectivity, staging E2E, or backup/restore verification |
 | Browser DOCX parse runtime | Pass, synthetic input | Loaded the Vite browser helper and parsed a synthetic DOCX in the shared localhost browser; extracted the expected text without calling AI or persisting app data. The temporary fixture was removed |
 | CMS public approval visibility | Fixed and verified | Unapproved CMS content is hidden from public requests while remaining visible to authorized reviewers; all eight public lists and precedents cursor pagination covered by 10 isolated regression tests |

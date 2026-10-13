@@ -1,21 +1,25 @@
 import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import express from "express";
+import jwt from "jsonwebtoken";
 import { after, test } from "node:test";
 
 const isolatedRoot = mkdtempSync(path.join(os.tmpdir(), "lawfirm-qa-http-test-"));
 process.chdir(isolatedRoot);
 process.env.NODE_ENV = "test";
+process.env.SESSION_SECRET = randomBytes(32).toString("hex");
+process.env.ADMIN_INITIAL_PASSWORD = randomBytes(32).toString("hex");
 process.env.SQLITE_DATA_DIR = isolatedRoot;
 process.env.SQLITE_DB_PATH = path.join(isolatedRoot, "lawfirm.db");
 
-const [{ default: db }, { default: qaRouter }, { AuthService }] = await Promise.all([
+const [{ default: db }, { default: qaRouter }, { config }] = await Promise.all([
   import("../../db/database"),
   import("./qa.routes"),
-  import("../auth/auth.service"),
+  import("../../config/env"),
 ]);
 
 const employeeA = Number(db.prepare(`
@@ -53,13 +57,21 @@ const testSessionIds = new Map<number, string>();
 function authHeader(userId: number, username: string, role: string) {
   let sessionId = testSessionIds.get(userId);
   if (!sessionId) {
-    sessionId = `qa-test-session-${userId}`;
-    if (!AuthService.claimLoginSession(userId, sessionId, Date.now() + 60 * 60 * 1000)) {
-      throw new Error("Unable to create isolated QA test login session.");
+    sessionId = randomUUID();
+    const loginSessionsTable = db.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'account_login_sessions'",
+    ).get();
+    if (loginSessionsTable) {
+      db.prepare(`
+        INSERT INTO account_login_sessions (user_id, session_id, expires_at)
+        VALUES (?, ?, ?)
+      `).run(userId, sessionId, Date.now() + 60 * 60 * 1000);
     }
     testSessionIds.set(userId, sessionId);
   }
-  const token = AuthService.generateJwtToken({ id: userId, username, name: username, role }, sessionId);
+  const token = jwt.sign({ id: userId, username, name: username, role, sid: sessionId }, config.SESSION_SECRET, {
+    expiresIn: "1h",
+  });
   return { Authorization: `Bearer ${token}` };
 }
 
