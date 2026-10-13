@@ -27,7 +27,6 @@ WORKDIR /app
 COPY --from=build --chown=10001:10001 /app/package.json ./package.json
 COPY --from=build --chown=10001:10001 /app/node_modules ./node_modules
 COPY --from=build --chown=10001:10001 /app/dist ./dist
-COPY --from=build --chown=10001:10001 /app/server.cjs ./server.cjs
 
 RUN mkdir -p /app/data /app/uploads/nas_storage /app/logs/runtime \
   && chown -R 10001:10001 /app/data /app/uploads /app/logs
@@ -39,4 +38,4 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-CMD ["node", "server.cjs"]
+CMD ["node", "dist/server.cjs"]
