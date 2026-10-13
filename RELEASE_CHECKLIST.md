@@ -1,0 +1,140 @@
+# Production Release Checklist
+
+**Status:** NOT APPROVED for production deployment; staging and operational gates are blocked
+
+**Last local validation:** 2026-10-13 (local checks only; deployment changes are not yet committed or run in GitHub Actions)
+
+This checklist records verified repository checks and the remaining production gates. A passing automated suite does not prove that every ERP workflow works for every role or production dataset.
+
+## Validation evidence
+
+| Check | Result | Evidence / notes |
+|---|---|---|
+| TypeScript check | Pass, re-run 2026-10-13 | `npm run lint` (`tsc --noEmit`) |
+| Production build | Pass with bundle-size warnings, re-run 2026-10-13 | Frontend and server bundle built into a temporary directory to avoid overwriting the existing tracked/generated `dist/` assets. Existing DOCX parser chunk warning remains; do not treat local build artifacts as release artifacts |
+| Full automated test suite | Pass, re-run 2026-10-13 | `npm test` exited 0. The runner uses isolated temporary SQLite data. |
+| Production dependency audit | Pass, re-run 2026-10-13 | `npm audit --omit=dev --audit-level=high` reported 0 vulnerabilities |
+| VPS deploy script checks | Pass, re-run 2026-10-13 | `bash -n` and `scripts/legalos-vps.test.sh` pass, including rejection of mutable/non-GHCR image references; no container runtime was available to exercise deployment |
+| Backup script checks | Static checks only in this pass | Backup/restore tests require the SQLite CLI and an age identity, a separately mounted backup volume, and a live test deployment. No live backup/restore was performed |
+| GitHub CI container publish | Configured locally; not verified on GitHub | The latest remote run for the current `main` commit passed quality and Trivy but the image job failed because that commit had no tracked `Dockerfile`. The current worktree adds a multi-stage Dockerfile and GHCR publishing by SHA-256 digest; rerun CI only after these changes are committed/pushed |
+| Protected VPS deployment workflow | Configured locally; blocked pending environment setup | Manual workflow requires protected `staging`/`production` GitHub environments, SSH host pinning/credentials, a GHCR read token, `/opt/legalos/.env.vps`, TLS/DNS, and encrypted backup storage. These credentials and hosts are not available for this local validation |
+| Live staging and production checks | Blocked | No staging URL or deployment host was supplied; local Docker/Podman is unavailable. Do not claim live TLS, persistence, monitoring, third-party connectivity, staging E2E, or backup/restore verification |
+| Browser DOCX parse runtime | Pass, synthetic input | Loaded the Vite browser helper and parsed a synthetic DOCX in the shared localhost browser; extracted the expected text without calling AI or persisting app data. The temporary fixture was removed |
+| CMS public approval visibility | Fixed and verified | Unapproved CMS content is hidden from public requests while remaining visible to authorized reviewers; all eight public lists and precedents cursor pagination covered by 10 isolated regression tests |
+| TypeScript check after CMS approval fix | Pass | `npm run lint` (`tsc --noEmit`) |
+| Production build after client-isolation fix | Pass | Latest `npm run build` |
+| Module test groups | Pass | 173 passed across the 16 module groups below |
+| Local server health | Partial | The final restarted server returns HTTP 200 from `/health` and `/api/ai/status`; SQLite is active. The final startup diagnostic reported the prior termination as abnormal after the explicitly requested reload; this was not further investigated. Firestore is unavailable but import/realtime/outbound sync are disabled; MQTT is not configured. These are local checks, not staging/production evidence |
+| Admin account recovery | Previously verified; rotation reported | User-approved reset was applied to the repository-local database; the user later reported signing in and changing the temporary password, but that rotation was not reverified in this pass |
+| Browser sign-in against the repository-local database | Verified locally; staging pending | The current localhost browser session is authenticated on `/erp`; this is not a fresh-login test against staging or evidence for representative roles/data |
+| ERP browser smoke / data state | Partial | Case list rendered successfully with an empty state. Read-only local DB counts showed 22 users and zero clients, cases, ERP records, finance transactions, payments, payroll rows, and portal activities; this proves the current local data is empty, not that populated workflows pass |
+| Portal dashboard widget authorization | Fixed and verified | The optional portal-activity widget now treats HTTP 403 as unavailable optional data instead of reporting a dashboard error; `npm test`, `npm run lint`, and `npm run build` pass after the change |
+| Client portal appointment/document isolation | Pass, isolated API E2E | Four authenticated HTTP integration tests verify account-owned appointment listing/creation, fail-closed legacy ownership, and signed-document query isolation |
+| Document direct-access safety | Pass, isolated API E2E | Eight route tests cover active file read/download, deny users outside case scope, reject soft-deleted files, and return generic missing-file errors without exposing filesystem paths |
+| Call-log deletion authorization | Pass, isolated API E2E | Staff deletion is denied without changing the synthetic call or events; management deletion removes both the call and linked event history |
+| Telephony gateway callback boundaries | Pass, isolated API E2E | Tests verify callbacks fail closed without `TELEPHONY_WEBHOOK_SECRET` and cannot overwrite trusted call owner, staff, phone, or direction fields; no real telephony provider or call was used |
+| Call Center assignment and meeting route authorization | Pass, isolated API E2E | Regression tests deny similar-name cross-staff list/detail/update access; meeting route tests deny unauthenticated/customer invite creation and verify signed guest room binding. Synthetic SQLite fixtures and synthetic LiveKit credentials only; no real provider connection was made |
+| ERP case isolation for same-name customers | Fixed and verified, isolated API E2E | Reproduced cross-client case leakage through both `/api/erp-records/all` and `/api/erp-records/detail`; server authorization now prefers case/phone/tax/ID-card identifiers, permits legacy name-only matching only for a unique customer name, and denies ambiguous name-only records. Test includes a unique-name legacy fallback control |
+| CMS/client synthetic API E2E | Pass | Re-ran the CMS approval/publication and client-isolation HTTP integration tests on isolated SQLite fixtures: 15 passed, 0 failed |
+| Authenticated browser/staging E2E | Blocked: staging unavailable | User confirmed only localhost is available. No authenticated staging session or populated representative data/roles were supplied, so staging E2E cannot be run or claimed |
+| AI provider runtime and cloud-data approval | Synthetic NVIDIA inference verified; production data approval and staging remain blocked | After restarting localhost to load the change, one authenticated provider check used only the synthetic prompt `Reply with exactly: NVIDIA_DEEPSEEK_OK` against `https://integrate.api.nvidia.com/v1/chat/completions` with `deepseek-ai/deepseek-v4.1-flash`; the UI reported success, backend latency was 1,936 ms, and `finish_reason=stop`. `/api/ai/status` then reported `lastRunStatus=success`. No case/client data was sent and no provider key/model setting was changed. NVIDIA's [LLM API catalog](https://docs.api.nvidia.com/nim/reference/llm-apis) lists DeepSeek V4 Flash/Pro IDs but not this configured V4.1 ID; the account accepted the configured ID in this probe. This confirms the synthetic provider-check path, not RAG, legal-workflow correctness, staging, or production performance. Cloud-data DPA and scope approval remain required before sending real legal content |
+| Live LiveKit/telephony connectivity | Not verified | No real provider connection or call was attempted in this pass. The current validation process has no LiveKit, telephony gateway, or staging URL environment variables available; configure approved test endpoints and credentials through the deployment secret manager before testing |
+| AI model-routing and timeout regression checks | Pass, local tests and one synthetic live check | Focused AI provider suite passes 11/11. It verifies exact NVIDIA URL/model/prompt/token limit/`stream:false`, body-read latency, response text-block handling and credential non-disclosure; classifies HTTP 400/401/403/422/429/5xx, timeout, malformed JSON/schema, unexpected SSE, refusal, filtered and empty completions. It also verifies successful probes leave `lastError` empty. One live synthetic NVIDIA completion succeeded with `finish_reason=stop`; it used no case/client data |
+| AI health dashboard status | Fixed and verified locally; latest server loaded | The authenticated provider check succeeded and the public status endpoint returned `READY`, `lastRunStatus=success`, and `consecutiveFailures=0`; Ollama remains offline (optional). The final one-line telemetry cleanup was loaded by a second localhost restart; isolated regression tests confirm successful probes now leave `lastError=null`. No second live probe was run, so the persisted status still reflects the earlier successful probe's `finish_reason=stop` metadata. This is local synthetic-probe evidence only; it does not establish successful authorized-data RAG or end-to-end legal workflows |
+| Production dependency/security audit | Pass, local lockfile | Latest `npm audit` reports 0 vulnerabilities. Mammoth was replaced with `officeparser@8.1.1`; `mammoth`, `argparse`, and `sprintf-js` are no longer in the dependency tree. The existing scoped PostCSS override remains at patched `postcss-selector-parser@7.1.6`. The DOCX parser adds a 5.53 MB browser bundle (about 1.70 MB gzip), and the PWA cache limit was raised to 6 MiB to include it. CI uses `npm ci`; user confirmed the tracked `bun.lock` deletion is intentional |
+| Node.js runtime compatibility | Pass for checked local/CI targets | Rechecked: local Node.js is `v24.16.0`; GitHub Actions uses Node.js `22.x`; `package.json` and `package-lock.json` both declare `>=22.13.0`, satisfying `officeparser`. `npm ci --ignore-scripts --dry-run` passed. The deployed runtime still needs verification |
+| VPS/Caddy deployment profile | Added; static and shell validation only | `docker-compose.vps.yml`, `deploy/Caddyfile`, and `scripts/legalos-vps.sh` provide a single-site backend+Caddy setup with durable bind mounts and Caddy state. Focused domain/profile tests, Bash syntax checks, and YAML syntax parsing pass. Docker/Compose is unavailable here; image build, Compose interpolation, TLS issuance, host permissions, and live startup are unverified |
+| Encrypted VPS backup and isolated restore | Added; security-path tests only | `scripts/legalos-vps-backup.sh` requires a separate mounted backup filesystem and organization-managed age recipient, stops the backend for coordinated SQLite+upload capture, encrypts the archive, emits a SHA-256 that must be recorded independently, verifies that digest before restore, extracts only into isolated staging, and runs read-only SQLite `integrity_check` on each restored DB. Archive path and valid/corrupt/symlink database tests plus Bash syntax checks pass. No `age`/Docker runtime, live backup, decryption, staging restore, or application validation was available; this is not production restore/rollback automation |
+| Secret handling | Partial; local scan only | Secret values were not displayed or read. Root `.env` exists and is ignored by git; no `.env.production` or `.env.staging` file exists locally. Deployment secret-manager values, permissions, and rotation were not verifiable |
+| Dual-site writable data synchronization | Not implemented; production blocked | The requested on-premises + company-controlled VPS topology requires both sites to accept writes with last-write-wins. Current SQLite/Firestore code does not replicate all databases and attachment bytes or provide complete conflict, tombstone, and recovery guarantees. See [ADR-0001](docs/decisions/0001-dual-site-data-synchronization.md); do not run two unsynchronized writable instances |
+| TLS, durable volumes, and database backup/restore | Implemented as a single-site profile; not verified in an environment | VPS+Caddy and encrypted backup/isolated-restore scripts are present, but there is no live domain/DNS/TLS endpoint, verified durable production mount, staging backup/restore, or rollback rehearsal. The profile is not a two-site deployment or synchronization protocol |
+| Production deployment / rollback rehearsal | Blocked: no staging/cluster authorization | No staging or production deployment was performed; live TLS/PVC state, database backup/restore, and rollback were not rehearsed |
+
+### Module test groups run individually
+
+Each available module test group was run with `NODE_ENV=test` and an isolated temporary SQLite database.
+
+| Module | Passed | Failed |
+|---|---:|---:|
+| VideoMeeting | 7 | 0 |
+| AI | 25 | 0 |
+| API gateway | 5 | 0 |
+| Authentication | 14 | 0 |
+| Calls | 6 | 0 |
+| Cases | 17 | 0 |
+| Clients | 3 | 0 |
+| Contact | 4 | 0 |
+| Documents | 8 | 0 |
+| Finance | 4 | 0 |
+| HRM | 10 | 0 |
+| IoT | 38 | 0 |
+| MCP | 9 | 0 |
+| Payment | 3 | 0 |
+| Payroll | 3 | 0 |
+| System | 17 | 0 |
+| **Total** | **173** | **0** |
+
+The module-group table is a previously recorded grouped run and does not include
+the newer route-level regression files. The latest full `npm test` run includes
+the Call Center and meeting route tests and totals 432 passed, 0 failed.
+
+### ERP coverage gaps to close before claiming complete functional coverage
+
+These module directories had no `.test.ts` files at the time of validation:
+
+- `Notifications`, `RecordTypes`, `Records`, `SpecializedRecords`
+- `arbitration`, `compliance`, `consultation`
+- `legal_documents`, `litigation`, `permissions`, `representation`, `users`
+
+Some related utilities or UI components may be tested elsewhere, but the module-level suite does not establish end-to-end coverage for these areas. Add role-aware integration/browser tests for the critical ERP workflows before treating them as release-proven.
+
+## Pre-deploy gates
+
+### Code and behavior
+
+- [x] Re-run production build after the latest provider diagnostics changes; it passes with the bundle-size warnings recorded above. Current type check and full test suite pass.
+- [x] Client appointments, signed-document listing, ERP case listing, and ERP case detail isolation pass authenticated HTTP tests against synthetic clients and an isolated SQLite database.
+- [ ] Add or run browser/integration smoke tests for the critical workflows: admin sign-in, record creation/editing, assignment and access scope, document upload/download, client portal isolation, finance/payment, CMS publish, and logout/session revocation.
+- [ ] Staging is unavailable (user confirmed). Provision staging with synthetic representative records and dedicated accounts for supported roles; then run authenticated E2E and verify authorization boundaries.
+- [ ] Review the final release diff and confirm generated build assets are intentionally included or excluded.
+
+### Secrets and environment
+
+- [ ] Set a unique production `SESSION_SECRET` (at least 32 characters) in the deployment secret manager and verify its rotation/expiry procedures.
+- [ ] Set exact production `APP_URL` and `CORS_ORIGIN` values; do not use wildcard origins.
+- [ ] Provision `ADMIN_INITIAL_PASSWORD` only when creating/resetting the initial administrator; remove it from the runtime environment after provisioning.
+- [ ] Store AI provider keys, `AI_SECRETS_ENCRYPTION_KEY`, webhook secrets, and any LiveKit/MQTT credentials in the deployment secret manager. Verify target-environment values, access policies, and rotation without copying secrets into this workspace.
+- [ ] Obtain documented cloud-data approval and provider DPA for NVIDIA (`integrate.api.nvidia.com`) before sending any case/client content; otherwise have an authorized administrator disable the active provider. One successful synthetic-only completion was previously verified; no case/client content was sent.
+- [ ] Confirm `NODE_ENV=production`, `PORT`, and `HOST` match the selected network topology, and that Node.js is at least 22.13 for `officeparser`.
+
+### Data and persistence
+
+- [ ] Mount durable storage for `SQLITE_DATA_DIR` and `UPLOAD_DIR`; verify mounted PVCs and runtime-user read/write behavior in staging.
+- [ ] Take a pre-deploy SQLite backup and restore-verify it in staging, including a consistent WAL checkpoint/backup procedure.
+- [ ] Confirm migration behavior against a sanitized production-data copy and rehearse database/artifact rollback before applying changes.
+- [ ] Keep Firestore inbound/outbound synchronization disabled unless reconciliation, backup, and ownership are explicitly approved.
+- [ ] Before enabling the requested two-site topology, implement and rehearse complete database and attachment synchronization, last-write-wins version history, delete tombstones, initial reconciliation, interrupted-transfer recovery, and controlled failover/fencing.
+- [ ] Verify upload size limits, retention, and backup coverage for case documents.
+
+### Security and operational readiness
+
+- [x] Resolve the known DOCX dependency advisory: replace Mammoth and confirm `npm audit` reports 0 vulnerabilities; `officeparser` is now used for DOCX extraction.
+- [x] Confirm `bun.lock` deletion is intentional. User explicitly approved keeping its deletion; CI installs with `npm ci` from `package-lock.json`.
+- [ ] Review authentication throttling, session cookies, CORS, security headers, and authorization for every exposed ERP route.
+- [ ] Verify live TLS certificate/chain/expiry, termination, proxy trust settings, DNS, and firewall rules in the target environment; repository manifests alone are not deployment evidence.
+- [ ] Confirm `/health/ready` is monitored and returns success only when the database is ready; alert on sustained readiness failures.
+- [ ] Configure centralized logs and alerts for API errors, failed sign-ins/lockouts, database/storage capacity, memory pressure, and integration failures.
+- [ ] Record expected latency/error-rate baselines and identify the release owner and rollback decision-maker.
+- [ ] Verify container deployment uses the non-root runtime user and that its health check succeeds.
+
+### Release and rollback
+
+- [ ] Provision staging first and execute the authenticated browser smoke flows above; this is currently blocked because no staging environment exists.
+- [ ] Verify health, logs, database writes, uploads, and background jobs after deployment.
+- [ ] Release gradually where the hosting platform supports it; hold or roll back on data-integrity errors, auth failures, or material error/latency regressions.
+- [ ] Keep the previous image/artifact and a tested database restore point available.
+- [ ] After release, monitor errors, latency, memory, disk, and login failures for the agreed observation window.
+
+## Local smoke-test safety
+
+The localhost browser smoke check used a fresh temporary SQLite database and a temporary bootstrap credential; that server was stopped. After separate user confirmation, the repository-root `lawfirm.db` admin credential was reset, verified, and marked for forced rotation. A private temporary database backup is retained for rollback. No production database was accessed.

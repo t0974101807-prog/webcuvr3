@@ -12,9 +12,21 @@ View your app in AI Studio: https://ai.studio/apps/318bd8b3-e2fd-4fbe-9eaa-46093
 
 **Prerequisites:**  Node.js
 
+For the document registry's uploaded DOCX-to-PDF export, install LibreOffice on the server so `soffice` is available (or set `LIBREOFFICE_PATH`). Production deployments must also set `DOCUMENT_REGISTRY_VERIFY_BASE_URL` to the public ERP origin so the PDF verification QR points to the authenticated registry endpoint.
+
+The document registry editor previews authored content with selectable font size, paper size, orientation, and margins. It can download preview DOCX/PDF files before registration; registered documents can download the authored Word/PDF, and uploaded source DOCX/PDF files remain separately available. New numbers use `<sequence>/<year>/<document-type>-ADL` (for example, `0001/2026/BBGHI-ADL`); ADL stands for Ánh Dương Law. Saving a document refreshes the list. Cancelled entries retain their number and audit history, and are hidden from the default list. Authorized staff can open an entry to request an edit or apply an approved edit; staff with cancellation permission can cancel it with a required reason.
 
 1. Install dependencies:
    `npm install`
 2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
 3. Run the app:
    `npm run dev`
+
+## Repository Guides
+
+- [Production release gate](RELEASE_CHECKLIST.md) — verified checks and blocked staging/production requirements.
+- [VPS CI/CD deployment](docs/VPS-CI-CD.md) — GHCR publishing, protected deployment environments, secret configuration, and staging acceptance.
+- [SQLite deployment](docs/SQLITE-DEPLOYMENT.md) — single-writer deployment, persistence, backups, and restore rehearsal.
+- [Developer tooling](docs/DEVELOPER_TOOLING.md) — code review, security audit, project skills, and monitoring.
+- [Beszel monitoring setup](docs/BESZEL_MONITORING.md) — optional local/host monitoring deployment.
+- [AI ecosystem integration fit](docs/AI-ECOSYSTEM-INTEGRATION.md) — integration boundaries and delivery safeguards.

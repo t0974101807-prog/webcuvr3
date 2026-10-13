@@ -1,0 +1,116 @@
+name: legalos
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${LEGALOS_IMAGE:-legalos-backend:local}
+    restart: unless-stopped
+    env_file:
+      - .env.vps
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      SQLITE_DATA_DIR: /app/data
+      UPLOAD_DIR: /app/uploads
+      NAS_STORAGE_DIR: /app/uploads/nas_storage
+      PROMETHEUS_METRICS_TOKEN_FILE: /run/secrets/prometheus_metrics_token
+    volumes:
+      - ${LEGALOS_STATE_DIR:?Run scripts/legalos-vps.sh init first}/data:/app/data
+      - ${LEGALOS_STATE_DIR:?Run scripts/legalos-vps.sh init first}/uploads:/app/uploads
+    secrets:
+      - prometheus_metrics_token
+    expose:
+      - "3000"
+    networks:
+      - legalos
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
+
+  caddy:
+    image: caddy:2.11.7-alpine
+    restart: unless-stopped
+    environment:
+      LEGALOS_DOMAIN: ${LEGALOS_DOMAIN:?Set LEGALOS_DOMAIN in .env.vps}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - legalos
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "5"
+
+  prometheus:
+    image: prom/prometheus:v2.50.0
+    restart: unless-stopped
+    group_add:
+      - "10001"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./docker/prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    secrets:
+      - prometheus_metrics_token
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - legalos
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:9090/-/ready || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "5"
+
+networks:
+  legalos:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:
+  prometheus_data:
+
+secrets:
+  prometheus_metrics_token:
+    file: ${PROMETHEUS_METRICS_TOKEN_FILE:?Initialize the VPS configuration to create the metrics token}

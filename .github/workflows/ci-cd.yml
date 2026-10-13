@@ -1,4 +1,4 @@
-name: Legal OS Production CI/CD Pipeline
+name: Legal OS CI and Container Publish
 
 on:
   push:
@@ -10,9 +10,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   # ============================================================================
-  # Stage 1: Quality Gate (Lint, TypeScript Compile, Dependency Audit)
+  # Stage 1: Quality Gate (Lint, Tests, TypeScript Compile)
   # ============================================================================
   quality-gate:
     name: Code Quality & Type Integrity
@@ -24,7 +27,7 @@ jobs:
       - name: Setup Node.js Environment
         uses: actions/setup-node@v4
         with:
-          node-version: 20.x
+          node-version: 22.x
           cache: 'npm'
 
       - name: Install Dependencies
@@ -32,6 +35,22 @@ jobs:
 
       - name: TypeScript Static Validation
         run: npm run lint
+
+      - name: Run Test Suite
+        run: npm test
+
+      - name: Validate deployment and backup scripts
+        run: |
+          bash -n scripts/legalos-vps.sh scripts/legalos-vps-backup.sh
+          bash scripts/legalos-vps.test.sh
+
+      - name: Install SQLite CLI for backup-script tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes sqlite3
+
+      - name: Test backup archive and SQLite validation
+        run: bash scripts/legalos-backup.test.sh
 
       - name: Build Bundles (Vite SPA & Express Server)
         run: npm run build
@@ -54,15 +73,20 @@ jobs:
           ignore-unfixed: true
           format: 'table'
           severity: 'CRITICAL,HIGH'
+          exit-code: '1'
 
   # ============================================================================
-  # Stage 3: Build & Publish Multi-Arch Docker Image
+  # Build on pull requests; publish immutable commit tags on main/master pushes.
   # ============================================================================
-  build-and-push:
-    name: Build & Push Production Image
+  build-and-publish:
+    name: Build and Publish Container
     needs: security-audit
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_NAME: ghcr.io/${{ github.repository }}
     steps:
       - name: Checkout Codebase
         uses: actions/checkout@v4
@@ -70,39 +94,25 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build Docker Container
-        run: |
-          docker build \
-            --tag asia-southeast1-docker.pkg.dev/legal-os-prod/app/legal-os-api:${{ github.sha }} \
-            --tag asia-southeast1-docker.pkg.dev/legal-os-prod/app/legal-os-api:latest \
-            .
+      - name: Authenticate to GitHub Container Registry
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-  # ============================================================================
-  # Stage 4: Zero-Downtime Kubernetes Production Deployment
-  # ============================================================================
-  deploy-production:
-    name: Rolling Update Production Cluster
-    needs: build-and-push
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Codebase
-        uses: actions/checkout@v4
+      - name: Build and publish image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
 
-      - name: Set Image Tag in K8s Manifests
+      - name: Record immutable image digest
+        if: github.event_name == 'push'
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          sed -i 's|:v1.0.0|:${{ github.sha }}|g' k8s/deployment.yaml
-
-      - name: Execute Kubernetes Apply
-        run: |
-          echo "Simulating or executing kubectl apply for production manifests..."
-          # kubectl apply -f k8s/namespace.yaml
-          # kubectl apply -f k8s/rbac.yaml
-          # kubectl apply -f k8s/configmap.yaml
-          # kubectl apply -f k8s/deployment.yaml
-          # kubectl rollout status deployment/legal-os-api -n legal-os-prod --timeout=180s
-
-      - name: Automated Smoke & Health Verification
-        run: |
-          echo "Running post-deployment smoke tests..."
-          # curl --fail -s https://legalos.vn/health || exit 1
+          echo "Published \`${IMAGE_NAME}@${IMAGE_DIGEST}\`" >> "$GITHUB_STEP_SUMMARY"

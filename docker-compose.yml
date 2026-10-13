@@ -1,24 +1,14 @@
-version: '3.8'
-
-# ==============================================================================
-# LEGAL OS – DOCKER COMPOSE LOCAL & STAGING ORCHESTRATION
-# ==============================================================================
+version: "3.8"
 
 networks:
   legal_os_frontend:
     driver: bridge
   legal_os_backend:
     driver: bridge
-  legal_os_database:
-    driver: bridge
   legal_os_monitoring:
     driver: bridge
 
 volumes:
-  postgres_data:
-    driver: local
-  redis_data:
-    driver: local
   uploads_data:
     driver: local
   sqlite_data:
@@ -28,10 +18,11 @@ volumes:
   grafana_data:
     driver: local
 
+secrets:
+  prometheus_metrics_token:
+    file: ${PROMETHEUS_METRICS_TOKEN_FILE:?Set PROMETHEUS_METRICS_TOKEN_FILE to a protected token file}
+
 services:
-  # ----------------------------------------------------------------------------
-  # 1. Nginx Reverse Proxy / Load Balancer (Edge & TLS Termination)
-  # ----------------------------------------------------------------------------
   nginx:
     image: nginx:1.25-alpine
     container_name: legal-os-nginx
@@ -40,7 +31,6 @@ services:
       - "80:80"
     volumes:
       - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - uploads_data:/app/uploads:ro
     depends_on:
       - backend
     networks:
@@ -52,9 +42,6 @@ services:
       timeout: 5s
       retries: 3
 
-  # ----------------------------------------------------------------------------
-  # 2. Legal OS Core Backend & Web Application Server
-  # ----------------------------------------------------------------------------
   backend:
     build:
       context: .
@@ -62,131 +49,102 @@ services:
     container_name: legal-os-backend
     restart: unless-stopped
     environment:
-      - NODE_ENV=production
-      - PORT=3000
-      - DATABASE_URL=postgresql://legal_user:legal_password@postgres:5432/legal_os_db
-      - REDIS_URL=redis://:redis_secure_pass@redis:6379/0
-      - SESSION_SECRET=c8f8b8392a104deeb5a7d65b0f5b9d3b
-      - JWT_SECRET=e7b419c8d35649a184a5cf2b0d39e248
-      - MEMORY_MONITOR_ENABLED=true
-      - MEMORY_WARNING_PERCENT=70
-      - MEMORY_CRITICAL_PERCENT=85
-      - MEMORY_OOM_PERCENT=95
-      - PDF_MAX_CONCURRENCY=2
-      - OCR_MAX_CONCURRENCY=2
-      - AI_MAX_CONCURRENCY=3
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      APP_URL: ${APP_URL:?Set APP_URL to the public site origin}
+      CORS_ORIGIN: ${CORS_ORIGIN:?Set CORS_ORIGIN to the allowed browser origin}
+      ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:-}
+      SQLITE_DATA_DIR: /app/data
+      UPLOAD_DIR: /app/uploads
+      NAS_STORAGE_DIR: /app/uploads/nas_storage
+      SESSION_SECRET: ${SESSION_SECRET:?Set a unique SESSION_SECRET before starting Compose}
+      AI_SECRETS_ENCRYPTION_KEY: ${AI_SECRETS_ENCRYPTION_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      BANK_WEBHOOK_SECRET: ${BANK_WEBHOOK_SECRET:-}
+      LOOKER_SYNC_SECRET: ${LOOKER_SYNC_SECRET:-}
+      LIVEKIT_URL: ${LIVEKIT_URL:-}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      TELEPHONY_GATEWAY_URL: ${TELEPHONY_GATEWAY_URL:-}
+      TELEPHONY_GATEWAY_SECRET: ${TELEPHONY_GATEWAY_SECRET:-}
+      TELEPHONY_WEBHOOK_SECRET: ${TELEPHONY_WEBHOOK_SECRET:-}
+      TELEPHONY_CALLBACK_URL: ${TELEPHONY_CALLBACK_URL:-}
+      TELEPHONY_SIMULATION: ${TELEPHONY_SIMULATION:-false}
+      MEMORY_MONITOR_ENABLED: "true"
+      MEMORY_WARNING_PERCENT: "70"
+      MEMORY_CRITICAL_PERCENT: "85"
+      MEMORY_OOM_PERCENT: "95"
+      PDF_MAX_CONCURRENCY: "2"
+      OCR_MAX_CONCURRENCY: "2"
+      AI_MAX_CONCURRENCY: "3"
+      PROMETHEUS_METRICS_TOKEN_FILE: /run/secrets/prometheus_metrics_token
     volumes:
       - uploads_data:/app/uploads
       - sqlite_data:/app/data
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+    secrets:
+      - prometheus_metrics_token
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2048M
+        reservations:
+          cpus: "0.5"
+          memory: 512M
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 5
+        window: 120s
+    logging:
+      driver: json-file
+      options:
+        max-size: 100m
+        max-file: "10"
     networks:
       - legal_os_frontend
       - legal_os_backend
-      - legal_os_database
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://127.0.0.1:3000/health || exit 1"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 3
       start_period: 20s
 
-  # ----------------------------------------------------------------------------
-  # 3. Asynchronous Worker (Heavy OCR, PDF rendering, background sync)
-  # ----------------------------------------------------------------------------
-  worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: legal-os-worker
-    restart: unless-stopped
-    command: ["node", "dist/server.cjs"]
-    environment:
-      - NODE_ENV=production
-      - WORKER_MODE=true
-      - DATABASE_URL=postgresql://legal_user:legal_password@postgres:5432/legal_os_db
-      - REDIS_URL=redis://:redis_secure_pass@redis:6379/0
-      - MEMORY_MONITOR_ENABLED=true
-    volumes:
-      - uploads_data:/app/uploads
-    depends_on:
-      - backend
-      - redis
-    networks:
-      - legal_os_backend
-      - legal_os_database
-
-  # ----------------------------------------------------------------------------
-  # 4. PostgreSQL Primary Relational Database
-  # ----------------------------------------------------------------------------
-  postgres:
-    image: postgres:16-alpine
-    container_name: legal-os-postgres
-    restart: unless-stopped
-    environment:
-      - POSTGRES_DB=legal_os_db
-      - POSTGRES_USER=legal_user
-      - POSTGRES_PASSWORD=legal_password
-      - PGDATA=/var/lib/postgresql/data/pgdata
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./docker/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
-    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
-    networks:
-      - legal_os_database
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U legal_user -d legal_os_db"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  # ----------------------------------------------------------------------------
-  # 5. Redis Cache & Asynchronous Job Queue
-  # ----------------------------------------------------------------------------
-  redis:
-    image: redis:7.2-alpine
-    container_name: legal-os-redis
-    restart: unless-stopped
-    command: ["redis-server", "/usr/local/etc/redis/redis.conf", "--requirepass", "redis_secure_pass"]
-    volumes:
-      - redis_data:/data
-      - ./docker/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
-    networks:
-      - legal_os_database
-    healthcheck:
-      test: ["CMD", "redis-cli", "-a", "redis_secure_pass", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-
-  # ----------------------------------------------------------------------------
-  # 6. Prometheus Observability Engine
-  # ----------------------------------------------------------------------------
   prometheus:
     image: prom/prometheus:v2.50.0
     container_name: legal-os-prometheus
     restart: unless-stopped
+    group_add:
+      - "10001"
     volumes:
-      - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./docker/prometheus:/etc/prometheus:ro
       - prometheus_data:/prometheus
+    secrets:
+      - prometheus_metrics_token
     networks:
       - legal_os_backend
       - legal_os_monitoring
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
 
-  # ----------------------------------------------------------------------------
-  # 7. Grafana Visualization Dashboards
-  # ----------------------------------------------------------------------------
   grafana:
     image: grafana/grafana:10.3.3
     container_name: legal-os-grafana
     restart: unless-stopped
     environment:
-      - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=legal_grafana_admin
-      - GF_USERS_ALLOW_SIGN_UP=false
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:?Set a unique GF_SECURITY_ADMIN_PASSWORD before starting Compose}
+      GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana_data:/var/lib/grafana
@@ -194,3 +152,8 @@ services:
       - prometheus
     networks:
       - legal_os_monitoring
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"

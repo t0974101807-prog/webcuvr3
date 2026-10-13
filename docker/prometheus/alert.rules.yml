@@ -1,0 +1,29 @@
+groups:
+  - name: legal-os
+    rules:
+      - alert: LegalOSBackendUnavailable
+        expr: up{job="legal-os-backend"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Legal OS backend is unavailable
+          description: Prometheus has failed to scrape the Legal OS backend for two minutes.
+
+      - alert: LegalOSBackendMemoryHigh
+        expr: legalos_process_resident_memory_bytes > 1610612736
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Legal OS backend memory usage is high
+          description: Backend resident memory has exceeded 1.5 GiB for five minutes.
+
+      - alert: LegalOSDatabaseNotReady
+        expr: legalos_database_ready == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Legal OS database is not ready
+          description: The backend has failed its SQLite readiness query for one minute.
