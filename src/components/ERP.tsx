@@ -54,6 +54,7 @@ import {
 } from "./erp/ERPModuleRegistry";
 import { io } from "socket.io-client";
 import { motion, AnimatePresence } from "motion/react";
+import { extractDocxText } from "../utils/docxText";
 import {
   Users,
   Camera,
@@ -18564,13 +18565,11 @@ function AIAssistant({
     // Convert docx into text
     if (ext === "docx") {
       try {
-        const mammothLib = await import("mammoth");
-        const mammoth = mammothLib.default || mammothLib;
         const arrayBuffer = await file.arrayBuffer();
-        const result = await mammoth.extractRawText({ arrayBuffer });
-        return { text: result.value, name: file.name };
+        const text = await extractDocxText(arrayBuffer);
+        return { text, name: file.name };
       } catch (e) {
-        console.error("Mammoth error:", e);
+        console.error("DOCX extraction error:", e);
         // Fallback to text parsing
       }
     }

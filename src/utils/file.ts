@@ -3,8 +3,8 @@ import path from "path";
 // @ts-ignore
 import * as pdfParseModule from "pdf-parse";
 const pdfParse = (pdfParseModule as any).default || pdfParseModule;
-import mammoth from "mammoth";
 import * as XLSX from "xlsx";
+import { extractDocxText } from "./docxText";
 
 const NAS = process.env.NODE_ENV === "production" ? path.join("/tmp", "nas_storage") : path.join(process.cwd(), "nas_storage");
 if (!fs.existsSync(NAS)) fs.mkdirSync(NAS, { recursive: true });
@@ -26,8 +26,7 @@ export async function extractTextFromFile(filePath: string) {
       return data.text;
     }
     if (ext === ".docx") {
-      const result = await mammoth.extractRawText({ path: filePath });
-      return result.value;
+      return await extractDocxText(fs.readFileSync(filePath));
     }
     if (ext === ".xlsx") {
       const wb = XLSX.readFile(filePath);

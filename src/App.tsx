@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import About from './components/About';
@@ -6,24 +6,14 @@ import Services from './components/Services';
 import LegalServices from './components/LegalServices';
 import Team from './components/Team';
 import ClientTestimonials from './components/ClientTestimonials';
-import Recruitment from './components/Recruitment';
 import News from './components/News';
-import Contact from './components/Contact';
 import Footer from './components/Footer';
 import LoginModal from './components/LoginModal';
 import ChangePasswordModal from './components/ChangePasswordModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import LegalDocumentsManager from './components/LegalDocumentsManager';
-import CourtFeeCalculator from './components/CourtFeeCalculator';
-import { fetchApi } from './utils/api';
-import AboutPage from './components/AboutPage';
-import ToolsPage from './components/ToolsPage';
 import RecruitmentTeaser from './components/RecruitmentTeaser';
 import ContactTeaser from './components/ContactTeaser';
-import PracticeAreasPage from './components/PracticeAreasPage';
-import ServicesPage from './components/ServicesPage';
 
-import QRProfileViewer from './components/QRProfileViewer';
 import GlobalAIAssistant from './components/GlobalAIAssistant';
 import BottomLeftContacts from './components/BottomLeftContacts';
 import { useApp } from './context/AppContext';
@@ -32,6 +22,13 @@ import { useApp } from './context/AppContext';
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
 const ERP = lazy(() => import('./components/ERP'));
 const ClientPortal = lazy(() => import('./components/ClientPortal'));
+const ToolsPage = lazy(() => import('./components/ToolsPage'));
+const QRProfileViewer = lazy(() => import('./components/QRProfileViewer'));
+const AboutPage = lazy(() => import('./components/AboutPage'));
+const PracticeAreasPage = lazy(() => import('./components/PracticeAreasPage'));
+const ServicesPage = lazy(() => import('./components/ServicesPage'));
+const Recruitment = lazy(() => import('./components/Recruitment'));
+const Contact = lazy(() => import('./components/Contact'));
 
 const LoadingSpinner = () => (
   <div className="flex items-center justify-center min-h-screen bg-slate-50">
@@ -128,7 +125,9 @@ function App() {
   if (view === 'qr') {
     return (
       <ErrorBoundary>
-        <QRProfileViewer profileId={qrId} />
+        <Suspense fallback={<LoadingSpinner />}>
+          <QRProfileViewer profileId={qrId} />
+        </Suspense>
       </ErrorBoundary>
     );
   }
@@ -230,25 +229,27 @@ function App() {
           isLanding={view === 'landing'}
         />
         <main className={view === 'landing' ? '' : 'pt-20 lg:pt-28 bg-[#FAF9F6]'}>
-          {view === 'landing' && (
-            <>
-              <div id="hero"><Hero /></div>
-              <div id="about"><About /></div>
-              <div id="news"><News isLoggedIn={!!currentUser} user={currentUser} /></div>
-              <div id="services"><Services /></div>
-              <div id="legal-services"><LegalServices /></div>
-              <div id="team"><Team /></div>
-              <div id="testimonials"><ClientTestimonials /></div>
-              <div id="recruitment"><RecruitmentTeaser /></div>
-              <div id="contact"><ContactTeaser /></div>
-            </>
-          )}
-          {view === 'gioi_thieu' && <AboutPage />}
-          {view === 'linh_vuc_hoat_dong' && <PracticeAreasPage />}
-          {view === 'dich_vu' && <ServicesPage />}
-          {view === 'cong_cu' && <ToolsPage user={currentUser} />}
-          {view === 'tuyen_dung' && <Recruitment />}
-          {view === 'lien_he' && <Contact />}
+          <Suspense fallback={<LoadingSpinner />}>
+            {view === 'landing' && (
+              <>
+                <div id="hero"><Hero /></div>
+                <div id="about"><About /></div>
+                <div id="news"><News isLoggedIn={!!currentUser} user={currentUser} /></div>
+                <div id="services"><Services /></div>
+                <div id="legal-services"><LegalServices /></div>
+                <div id="team"><Team /></div>
+                <div id="testimonials"><ClientTestimonials /></div>
+                <div id="recruitment"><RecruitmentTeaser /></div>
+                <div id="contact"><ContactTeaser /></div>
+              </>
+            )}
+            {view === 'gioi_thieu' && <AboutPage />}
+            {view === 'linh_vuc_hoat_dong' && <PracticeAreasPage />}
+            {view === 'dich_vu' && <ServicesPage />}
+            {view === 'cong_cu' && <ToolsPage user={currentUser} />}
+            {view === 'tuyen_dung' && <Recruitment />}
+            {view === 'lien_he' && <Contact />}
+          </Suspense>
         </main>
         <Footer />
         <GlobalAIAssistant currentUser={currentUser} />

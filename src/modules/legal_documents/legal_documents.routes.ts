@@ -2,10 +2,10 @@ import express from "express";
 import db from "../../db/database";
 import { upload } from "../../middleware/upload";
 import { GoogleGenAI, Type } from "@google/genai";
-import mammoth from "mammoth";
 import { auth, requirePermission } from "../../middleware/auth";
 import { getResolvedAiProvider } from "../ai/ai.routes";
 import { encodeCursor, decodeCursor } from "../../utils/cursor";
+import { extractDocxText } from "../../utils/docxText";
 
 const router = express.Router();
 
@@ -28,10 +28,9 @@ router.post("/legal_documents/parse-file", requirePermission("manageLegalDocs"),
       textContent = file.buffer.toString("utf-8");
     } else if (fileExt === ".docx" || fileExt === ".doc") {
       try {
-        const result = await mammoth.extractRawText({ buffer: file.buffer });
-        textContent = result.value;
+        textContent = await extractDocxText(file.buffer);
       } catch (err: any) {
-        console.error("Mammoth error:", err);
+        console.error("DOCX extraction error:", err);
         return res.status(400).json({ error: "Lỗi giải nén tệp Word: " + err.message });
       }
     } else if (fileExt === ".pdf") {

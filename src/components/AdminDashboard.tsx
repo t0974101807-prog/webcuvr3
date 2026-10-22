@@ -20,7 +20,6 @@ import { fetchBranches } from '../utils/firestore';
 import { usePersonnel } from '../hooks/usePersonnel';
 import DatePickerInput from './DatePickerInput';
 import PasswordStrengthMeter from './PasswordStrengthMeter';
-import ToolsPage from './ToolsPage';
 import { AiProviderManager } from './AiProviderManager';
 import DashboardOverview from './DashboardOverview';
 import { io } from 'socket.io-client';
