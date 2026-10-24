@@ -1,7 +1,7 @@
 # ADR-0001: Dual-site data synchronization
 
-- **Status:** Target accepted in principle; implementation and production use are
-  blocked
+- **Status:** Target and conflict/failover policies selected; implementation
+  and production use are blocked
 - **Date:** 2026-10-24
 
 ## Context
@@ -24,24 +24,36 @@ writes. Last-write-wins is the requested conflict policy, and replacement of
 an earlier edit is an explicitly accepted risk.
 
 This records the target, not approval to deploy it. The exact ordering and
-recovery rules below remain unspecified and must be resolved before
+recovery rules below remain partially unspecified and must be resolved before
 implementation can safely claim to satisfy the target.
+
+## Selected synchronization policies
+
+- The VPS hub assigns a monotonically increasing sequence when it accepts each
+  change. Each site preserves its own local event order while disconnected.
+- Cross-site conflicts are resolved by hub acceptance order, not client wall
+  clocks. A queued offline edit received later may replace an edit the hub
+  already accepted, even if that offline edit was made earlier in real time.
+- A site may continue accepting local writes while it cannot reach the hub;
+  changes remain queued until the hub is reachable and acknowledged.
+- Hub failover is manual and fenced. No site may self-promote or issue hub
+  sequences until the previous hub is confirmed isolated from both sites.
 
 ## Decisions required before implementation
 
-1. Define “last” under concurrent/offline writes. Client wall clocks alone are
-   not a reliable total order because clocks can drift or be changed.
-2. Define whether a site may continue writes while disconnected from the hub,
-   and how accepted offline writes are ordered when connectivity returns.
-3. Define delete/tombstone retention and how a deleted row is prevented from
-   being resurrected by stale replicas.
-4. Define atomicity and conflict policy for uploaded files and their database
+1. Define and backfill stable unique identities for every replicated row.
+   Existing tables such as `employees`, `clients`, and `cases` do not declare
+   primary-key constraints, so idempotent replay and conflict targeting need a
+   schema/data migration plan.
+2. Define delete/tombstone retention and how a deleted row is prevented from
+   being resurrected by a stale replica.
+3. Define atomicity and conflict policy for uploaded files and their database
    records.
-5. Define bootstrap reconciliation, schema migration compatibility, idempotent
+4. Define bootstrap reconciliation, schema migration compatibility, idempotent
    replay, and recovery after interrupted transfers.
-6. Define hub outage, site promotion, fencing of the former active site, and
-   split-brain recovery.
-7. Approve encryption, peer authentication, key custody, audit retention, and
+5. Define the manual fencing procedure, objective evidence of isolation,
+   rejoin/reconciliation steps, and who is authorized to promote a site.
+6. Approve encryption, peer authentication, key custody, audit retention, and
    measurable RPO/RTO for legal data.
 
 ## Consequences and release gate
@@ -51,7 +63,7 @@ implementation can safely claim to satisfy the target.
 - Do not operate two writable production sites or deploy multiple independent
   SQLite API replicas.
 - Implement and test synchronization for every database and attachment,
-  including deletes, replay, clock behavior, initial reconciliation, and
+  including stable identities, deletes, replay, initial reconciliation, and
   interrupted transfer recovery.
 - Rehearse site promotion, fencing, failback, and restore with representative
   sanitized data before production approval.

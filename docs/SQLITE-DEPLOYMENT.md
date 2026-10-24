@@ -20,9 +20,11 @@ open failures are fail-closed and do not delete or recreate existing files.
 ## Dual-site target: not implemented
 
 The requested target is an on-premises server and a company-controlled VPS,
-both able to accept writes, with the VPS acting as an encrypted synchronization
-hub. The selected conflict rule is last-write-wins, with the risk of replacing
-an earlier edit explicitly accepted. This target is documented in
+both able to accept writes, with the VPS acting as a synchronization hub.
+Selected policies are VPS hub-assigned sequence order, local queued writes
+while disconnected, and manual fenced hub promotion. An offline change received
+later can replace a newer edit already accepted by the hub. This target is
+documented in
 [ADR-0001](./decisions/0001-dual-site-data-synchronization.md); it is not
 available in the current application and is not production-approved.
 
