@@ -98,7 +98,7 @@ export default function ModuleConsultantKPI({ records, language, user }: ModuleC
       const dateStr = d.toISOString().split("T")[0]; // YYYY-MM-DD
       
       // Calculate active records and completed records up to this date
-      const activeUpToDate = records.filter(r => r.date <= dateStr);
+      const activeUpToDate = records.filter(r => r.date !== undefined && r.date <= dateStr);
       const completedUpToDate = activeUpToDate.filter(
         r => r.status === "Hoàn thành" || r.status === "Completed"
       );
@@ -113,7 +113,7 @@ export default function ModuleConsultantKPI({ records, language, user }: ModuleC
       prevD.setDate(today.getDate() - i - daysFilter);
       const prevDateStr = prevD.toISOString().split("T")[0];
 
-      const prevActiveUpToDate = records.filter(r => r.date <= prevDateStr);
+      const prevActiveUpToDate = records.filter(r => r.date !== undefined && r.date <= prevDateStr);
       const prevCompletedUpToDate = prevActiveUpToDate.filter(
         r => r.status === "Hoàn thành" || r.status === "Completed"
       );

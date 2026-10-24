@@ -1,4 +1,5 @@
 import { paymentRepository } from "./payment.repository";
+import { config } from "../../config/env";
 
 export interface VietQrConfig {
   bankId: string; // e.g. "MB" or "970422"
@@ -8,10 +9,10 @@ export interface VietQrConfig {
 }
 
 export const DEFAULT_COMPANY_BANK: VietQrConfig = {
-  bankId: "MB",
-  accountNo: "0383111222",
-  accountName: "CONG TY LUAT TNHH ANH DUONG LEGAL",
-  template: "compact2"
+  bankId: config.BANK_ID,
+  accountNo: config.BANK_ACCOUNT_NUMBER,
+  accountName: config.BANK_ACCOUNT_HOLDER,
+  template: config.BANK_QR_TEMPLATE as VietQrConfig["template"]
 };
 
 export class QrEngine {
@@ -24,6 +25,7 @@ export class QrEngine {
     paymentRef: string,
     bankConfig: VietQrConfig = DEFAULT_COMPANY_BANK
   ): string {
+    if (!bankConfig.bankId || !bankConfig.accountNo || !bankConfig.accountName) return "";
     const encodedRef = encodeURIComponent(paymentRef);
     const encodedName = encodeURIComponent(bankConfig.accountName);
     return `https://img.vietqr.io/image/${bankConfig.bankId}-${bankConfig.accountNo}-${bankConfig.template}.png?amount=${amount}&addInfo=${encodedRef}&accountName=${encodedName}`;
@@ -59,7 +61,7 @@ export class QrEngine {
           ...pendingSchedule,
           vietqr_url: vietQrUrl,
           bank_account: DEFAULT_COMPANY_BANK.accountNo,
-          bank_name: "Ngân hàng TMCP Quân Đội (MBBank)",
+          bank_name: config.BANK_NAME || "",
           account_holder: DEFAULT_COMPANY_BANK.accountName,
           transfer_content: pendingSchedule.payment_ref
         },

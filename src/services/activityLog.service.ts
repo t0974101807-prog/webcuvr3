@@ -25,7 +25,6 @@ export const createActivityLog = async (payload: LogPayload): Promise<void> => {
       description,
       ipAddress || "127.0.0.1"
     );
-    console.log(`[AI Activity Log Success]: Đã ghi nhận lịch sử thao tác của người dùng @${username}`);
   } catch (logError) {
     // Chỉ ghi lỗi ra bảng điều khiển Server nội bộ, không quăng lỗi ra màn hình làm đơ Form của Admin
     console.error("[AI Activity Log Error]: Không thể lưu nhật ký hệ thống:", logError);

@@ -1,8 +1,11 @@
+import BrandIdentityManager from './BrandIdentityManager';
+import CmsLogoSettings from './CmsLogoSettings';
+import BusinessCardModal from './BusinessCardModal';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   X, Plus, Edit2, Trash2, Save, Image as ImageIcon, Type, AlignLeft, FileText, Search,
-  LayoutDashboard, Calendar, CalendarDays, FolderOpen, Users, BarChart3, 
+  LayoutDashboard, Calendar, CalendarDays, FolderOpen, Users, BarChart3, CreditCard,
   FileSpreadsheet, ShieldCheck, FileType, Bell, Settings, Briefcase, Scale, 
   Newspaper, UserPlus, Users2, UserCircle, User, MessageSquare, TrendingUp, Check, CheckCircle2,
   Paperclip, Send, Phone, Mail, Shield, Lock, Key, Clock, Smartphone, Info, RefreshCw, Building2,
@@ -16,6 +19,8 @@ import {
 } from 'recharts';
 
 import { fetchApi } from '../utils/api';
+import { getHeroImageOverlayStyle, normalizeContactLogoSettings, normalizeHeroImageOpacity } from '../hooks/useContactSettings';
+import { OFFICIAL_BRAND_LOGO_URL } from '../utils/brandIdentity';
 import { fetchBranches } from '../utils/firestore';
 import { usePersonnel } from '../hooks/usePersonnel';
 import DatePickerInput from './DatePickerInput';
@@ -28,26 +33,37 @@ import { numberToWords } from '../utils/numberToWords';
 import { PROVINCES_DATA } from '../data/provinces';
 import RolePermissionsMatrix from './RolePermissionsMatrix';
 import { useFullscreen } from '../hooks/useFullscreen';
+import EmployeeIDCardModal from './EmployeeIDCardModal';
+import DepartmentPermissionsTable from './adminDashboard/DepartmentPermissionsTable';
+import { CmsPreviewImage, NavItem } from './adminDashboard/AdminDashboardPrimitives';
+import { DEFAULT_DEPARTMENT_PERMISSIONS, PERMISSION_KEYS } from './adminDashboard/departmentPermissions';
+export { DEFAULT_DEPARTMENT_PERMISSIONS, PERMISSION_KEYS } from './adminDashboard/departmentPermissions';
+import { getFilteredPracticeAreas, PRACTICE_AREAS, ROLE_NAMES } from './adminDashboard/personnelConfig';
+export { getFilteredPracticeAreas, PRACTICE_AREAS, ROLE_NAMES } from './adminDashboard/personnelConfig';
+import { getGreetingText } from './adminDashboard/greeting';
+import ClientTestimonialsTab from './adminDashboard/ClientTestimonialsTab';
+import NewsList from './adminDashboard/NewsList';
+import NewsEditorForm from './adminDashboard/NewsEditorForm';
+import ServicesTab from './adminDashboard/ServicesTab';
+import LegalServicesTab from './adminDashboard/LegalServicesTab';
+import TeamEditorForm from './adminDashboard/TeamEditorForm';
+import TeamHeaderEditorPanel from './adminDashboard/TeamHeaderEditorPanel';
+import TeamMemberCard from './adminDashboard/TeamMemberCard';
+import TeamMemberGrid from './adminDashboard/TeamMemberGrid';
+import ProfileSummaryCard from './adminDashboard/ProfileSummaryCard';
+import ProfileEditForm from './adminDashboard/ProfileEditForm';
+import StatisticsSummary from './adminDashboard/StatisticsSummary';
+import WebsiteTrafficChart from './adminDashboard/WebsiteTrafficChart';
+import LegalPerformanceReport from './adminDashboard/LegalPerformanceReport';
+import MonthlyDemandChart from './adminDashboard/MonthlyDemandChart';
+import ServicePerformanceCharts from './adminDashboard/ServicePerformanceCharts';
+import UsersManagementTab from './adminDashboard/UsersManagementTab';
 
 interface AdminDashboardProps {
   onBack: () => void;
   user: User | null;
   onUpdateUser?: (user: any) => void;
   initialTab?: 'services' | 'legal_services' | 'news' | 'recruitment' | 'team' | 'users' | 'clients' | 'messages' | 'stats' | 'profile' | 'settings' | 'offices' | 'contacts' | 'tools' | 'dashboard_overview';
-}
-
-function NavItem({ icon, label, active, onClick }: { icon: React.ReactNode, label: string, active: boolean, onClick: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-colors ${
-        active ? 'bg-[var(--color-primary)] text-white' : 'text-gray-600 hover:bg-gray-50'
-      }`}
-    >
-      {React.cloneElement(icon as React.ReactElement<any>, { size: 18 })}
-      {label}
-    </button>
-  );
 }
 
 interface Service {
@@ -115,7 +131,7 @@ interface User {
   salary?: string;
   bonus?: string;
   manager_id?: string;
-  password?: string; // For editing
+  password?: string;
   avatar?: string;
   phone?: string;
   email?: string;
@@ -135,6 +151,7 @@ const SYSTEM_TITLES = [
   'Kiểm soát viên',
   'Kiểm soát chất lượng',
   'Kế toán',
+  'Hành chính nhân sự',
   'Luật sư',
   'Chuyên viên pháp lý',
   'Trợ lý pháp lý',
@@ -148,362 +165,12 @@ const SYSTEM_TITLES = [
 
 import { translateRole } from './ERP';
 import { filterNonAdminPersonnel, isAdminAccount } from '../utils/personnelFilters';
-
-export const ROLE_NAMES: Record<string, string> = {
-  admin: 'Quản trị viên',
-  director: 'Giám đốc',
-  deputyDirector: 'Phó giám đốc',
-  deputy_director: 'Phó giám đốc',
-  head_of_department: 'Trưởng phòng',
-  manager: 'Quản lý',
-  manage: 'Quản lý',
-  prosecutor: 'Kiểm soát chất lượng',
-  controller: 'Kiểm soát viên',
-  lawyer: 'Luật sư',
-  specialist: 'Chuyên viên pháp lý',
-  legal_associate: 'Trợ lý pháp lý',
-  accountant: 'Kế toán',
-  editor: 'Biên tập viên',
-  trainee_lawyer: 'Luật sư Tập sự',
-  legal_intern: 'Thực tập sinh',
-  uploader: 'IT - Quản trị hồ sơ',
-  user: 'Người dùng',
-  client: 'Khách hàng',
-};
-
-export const PRACTICE_AREAS = [
-  {
-    key: 'ban_giam_doc',
-    label: 'Ban Giám đốc',
-    department: 'Ban Giám đốc',
-    desc: 'Chỉ đạo, điều hành tổng thể toàn bộ hoạt động Hãng luật, chiến lược phát triển và quyết định điều hành.'
-  },
-  {
-    key: 'phong_van_hanh',
-    label: 'Phòng Vận hành',
-    department: 'Phòng Vận hành',
-    desc: 'Điều phối quy trình vận hành, giám sát SLA, quy định hoạt động và hạ tầng cơ sở vật chất.'
-  },
-  {
-    key: 'hanh_chinh_nhan_su',
-    label: 'Hành chính – Nhân sự',
-    department: 'Hành chính – Nhân sự',
-    desc: 'Quản lý nhân sự, tuyển dụng, chấm công, đào tạo CPD, chế độ chính sách và thủ tục hành chính.'
-  },
-  {
-    key: 'ke_toan_tai_chinh',
-    label: 'Kế toán – Tài chính',
-    department: 'Kế toán – Tài chính',
-    desc: 'Quản lý thu chi, ngân sách, hóa đơn, bảng lương, báo cáo tài chính và phê duyệt chi tiêu tài chính.'
-  },
-  {
-    key: 'phong_nghiep_vu',
-    label: 'Phòng Nghiệp vụ (Khối Chuyên môn)',
-    department: 'Phòng Nghiệp vụ',
-    desc: 'Khối chuyên môn luật: Tranh tụng, Tư vấn, Đại diện ngoài tố tụng, Pháp chế nội bộ, Trọng tài/Hòa giải.'
-  },
-  {
-    key: 'tranh_tung',
-    label: 'Phòng Nghiệp vụ - Tranh tụng',
-    department: 'Phòng Nghiệp vụ',
-    desc: 'Tham gia bảo vệ, bào chữa tại Tòa án, Trọng tài; Đại diện khách hàng trong các vụ án dân sự, hình sự, hành chính, kinh doanh thương mại, lao động…'
-  },
-  {
-    key: 'tu_van',
-    label: 'Phòng Nghiệp vụ - Tư vấn Pháp luật',
-    department: 'Phòng Nghiệp vụ',
-    desc: 'Tư vấn pháp luật cho cá nhân, doanh nghiệp; Soạn thảo hợp đồng, ý kiến pháp lý, xử lý rủi ro, tuân thủ pháp luật'
-  },
-  {
-    key: 'dai_dien_ngoai_to_tung',
-    label: 'Phòng Nghiệp vụ - Đại diện ngoài tố tụng',
-    department: 'Phòng Nghiệp vụ',
-    desc: 'Đại diện khách hàng làm việc với cơ quan nhà nước, đối tác, ngân hàng, cơ quan thuế... Đàm phán, thương lượng, hòa giải.'
-  },
-  {
-    key: 'noi_bo',
-    label: 'Phòng Nghiệp vụ - Pháp chế & Nội bộ',
-    department: 'Phòng Nghiệp vụ',
-    desc: 'Không tham gia phiên tòa với tư cách luật sư tranh tụng; Làm việc cho doanh nghiệp, tập đoàn; Phụ trách pháp chế, quản trị rủi ro, tuân thủ, hợp đồng.'
-  },
-  {
-    key: 'trong_tai_hoa_giai',
-    label: 'Phòng Nghiệp vụ - Trọng tài / Hòa giải',
-    department: 'Phòng Nghiệp vụ',
-    desc: 'Tham gia giải quyết tranh chấp bằng trọng tài hoặc hòa giải; Đại diện cho khách hàng hoặc kiêm trọng tài viên, hòa giải viên.'
-  },
-  {
-    key: 'kinh_doanh_cskh',
-    label: 'Kinh doanh – Chăm sóc khách hàng',
-    department: 'Kinh doanh – Chăm sóc khách hàng',
-    desc: 'Phát triển thị trường, tiếp nhận thông tin yêu cầu dịch vụ pháp lý, tư vấn ban đầu và chăm sóc khách hàng.'
-  },
-  {
-    key: 'cong_nghe_thong_tin',
-    label: 'Công nghệ thông tin (IT)',
-    department: 'Công nghệ thông tin (IT)',
-    desc: 'Quản trị hạ tầng mạng, bảo mật WAF, hỗ trợ kỹ thuật, vận hành hệ thống phần mềm ERP & AI Studio.'
-  }
-];
-
-export function getFilteredPracticeAreas(role: string, title: string = '') {
-  const roleLower = (role || '').toLowerCase();
-  const titleLower = (title || '').toLowerCase();
-
-  // Ban Giám đốc, Admin, Trưởng phòng, Quản lý có thể chọn mọi phòng ban
-  if (['admin', 'director', 'deputydirector', 'deputy_director', 'head_of_department', 'manager', 'manage'].includes(roleLower) ||
-      titleLower.includes('giám đốc') || titleLower.includes('trưởng phòng') || titleLower.includes('quản lý')) {
-    return PRACTICE_AREAS;
-  }
-
-  // Hành chính - Nhân sự
-  if (roleLower === 'hr' || titleLower.includes('nhân sự') || titleLower.includes('hành chính')) {
-    return PRACTICE_AREAS.filter(area => area.key === 'hanh_chinh_nhan_su');
-  }
-
-  // Kế toán - Tài chính
-  if (roleLower === 'accountant' || titleLower.includes('kế toán') || titleLower.includes('tài chính')) {
-    return PRACTICE_AREAS.filter(area => area.key === 'ke_toan_tai_chinh');
-  }
-
-  // IT / Quản trị hồ sơ
-  if (roleLower === 'it' || roleLower === 'uploader' || roleLower === 'it_admin' || titleLower.includes('it') || titleLower.includes('công nghệ') || titleLower.includes('kỹ thuật') || titleLower.includes('quản trị hồ sơ')) {
-    return PRACTICE_AREAS.filter(area => area.key === 'cong_nghe_thong_tin');
-  }
-
-  // Kinh doanh - CSKH
-  if (roleLower === 'consultant' || titleLower.includes('tư vấn') || titleLower.includes('kinh doanh') || titleLower.includes('cskh')) {
-    return PRACTICE_AREAS.filter(area => area.key === 'kinh_doanh_cskh');
-  }
-
-  // Biên tập viên / Truyền thông
-  if (roleLower === 'editor' || titleLower.includes('biên tập') || titleLower.includes('báo chí') || titleLower.includes('truyền thông')) {
-    return PRACTICE_AREAS.filter(area => area.key === 'phong_van_hanh');
-  }
-
-  // Luật sư, Luật sư tập sự, Chuyên viên pháp lý, Trợ lý pháp lý, Thực tập sinh, Kiểm soát viên, Kiểm soát chất lượng
-  if (
-    ['lawyer', 'trainee_lawyer', 'traineelawyer', 'legal_intern', 'intern', 'prosecutor', 'controller', 'specialist', 'legal_associate'].includes(roleLower) ||
-    titleLower.includes('luật sư') || 
-    titleLower.includes('chuyên viên') || 
-    titleLower.includes('trợ lý') || 
-    titleLower.includes('thực tập') || 
-    titleLower.includes('kiểm soát') ||
-    titleLower.includes('pháp lý')
-  ) {
-    // Phòng Nghiệp vụ (gồm cả các phòng nghiệp vụ chuyên môn sâu)
-    return PRACTICE_AREAS.filter(area => 
-      ['phong_nghiep_vu', 'tranh_tung', 'tu_van', 'dai_dien_ngoai_to_tung', 'noi_bo', 'trong_tai_hoa_giai'].includes(area.key)
-    );
-  }
-
-  // Mặc định: hiện các phòng ban vận hành và nghiệp vụ thông thường (không hiện ban giám đốc cho user thường)
-  return PRACTICE_AREAS.filter(area => area.key !== 'ban_giam_doc');
-}
-
-export const PERMISSION_KEYS = [
-  { key: 'litigation', label: 'Hồ sơ Tranh tụng', desc: 'Xem & quản trị hồ sơ vụ án tranh tụng, tố tụng' },
-  { key: 'advisory', label: 'Tư vấn Pháp luật', desc: 'Xem & quản trị hồ sơ tư vấn pháp luật, hợp đồng' },
-  { key: 'external_rep', label: 'Đại diện Ngoài tố tụng', desc: 'Xem & quản trị hồ sơ đại diện đàm phán, thương lượng' },
-  { key: 'in_house', label: 'Pháp chế & Nội bộ', desc: 'Xem & quản trị hồ sơ tư vấn pháp chế doanh nghiệp' },
-  { key: 'arbitration', label: 'Trọng tài / Hòa giải', desc: 'Xem & giải quyết các tranh chấp trọng tài, hòa giải' },
-  { key: 'reports_finance', label: 'Báo cáo & Tài chính', desc: 'Xem thống kê doanh thu, báo cáo thu chi, bảng lương' },
-  { key: 'expense_approvals', label: 'Phê duyệt Chi tiêu', desc: 'Duyệt các khoản chi tiêu tài chính, tạm ứng, thanh toán' },
-  { key: 'user_management', label: 'Quản trị Người dùng', desc: 'Thêm, sửa, xóa tài khoản nhân sự và phân quyền' },
-  { key: 'hr_recruitment', label: 'Nhân sự & Tuyển dụng', desc: 'Xem thông tin CPD, chấm công, tuyển dụng, đào tạo' },
-  { key: 'news_editor', label: 'Quản lý Tin tức', desc: 'Đăng tải tin tức, sự kiện, chỉnh sửa nội dung website' },
-];
-
-export const DEFAULT_DEPARTMENT_PERMISSIONS = {
-  ban_giam_doc: {
-    label: 'Ban Giám đốc',
-    permissions: {
-      litigation: true,
-      advisory: true,
-      external_rep: true,
-      in_house: true,
-      arbitration: true,
-      reports_finance: true,
-      expense_approvals: true,
-      user_management: true,
-      hr_recruitment: true,
-      news_editor: true,
-    }
-  },
-  phong_van_hanh: {
-    label: 'Phòng Vận hành',
-    permissions: {
-      litigation: false,
-      advisory: false,
-      external_rep: false,
-      in_house: false,
-      arbitration: false,
-      reports_finance: true,
-      expense_approvals: false,
-      user_management: false,
-      hr_recruitment: true,
-      news_editor: true,
-    }
-  },
-  hanh_chinh_nhan_su: {
-    label: 'Hành chính – Nhân sự',
-    permissions: {
-      litigation: false,
-      advisory: false,
-      external_rep: false,
-      in_house: false,
-      arbitration: false,
-      reports_finance: false,
-      expense_approvals: false,
-      user_management: false,
-      hr_recruitment: true,
-      news_editor: false,
-    }
-  },
-  ke_toan_tai_chinh: {
-    label: 'Kế toán – Tài chính',
-    permissions: {
-      litigation: false,
-      advisory: false,
-      external_rep: false,
-      in_house: false,
-      arbitration: false,
-      reports_finance: true,
-      expense_approvals: true,
-      user_management: false,
-      hr_recruitment: false,
-      news_editor: false,
-    }
-  },
-  phong_nghiep_vu: {
-    label: 'Phòng Nghiệp vụ',
-    permissions: {
-      litigation: true,
-      advisory: true,
-      external_rep: true,
-      in_house: true,
-      arbitration: true,
-      reports_finance: false,
-      expense_approvals: false,
-      user_management: false,
-      hr_recruitment: false,
-      news_editor: false,
-    }
-  },
-  kinh_doanh_cskh: {
-    label: 'Kinh doanh – CSKH',
-    permissions: {
-      litigation: false,
-      advisory: false,
-      external_rep: false,
-      in_house: false,
-      arbitration: false,
-      reports_finance: false,
-      expense_approvals: false,
-      user_management: false,
-      hr_recruitment: false,
-      news_editor: false,
-    }
-  },
-  cong_nghe_thong_tin: {
-    label: 'Công nghệ thông tin (IT)',
-    permissions: {
-      litigation: false,
-      advisory: false,
-      external_rep: false,
-      in_house: false,
-      arbitration: false,
-      reports_finance: true,
-      expense_approvals: false,
-      user_management: true,
-      hr_recruitment: false,
-      news_editor: true,
-    }
-  }
-};
-
-function getGreetingText(user: any, language: string = 'vi') {
-  if (!user) return "Kính chào Quý khách";
-  
-  const role = user.role || '';
-  let titleStr = '';
-  
-  if (role === 'admin') {
-    titleStr = user.title || 'Quản trị viên';
-  } else {
-    const rawTitle = user.title || (role ? ROLE_NAMES[role] : '') || role || 'Biên tập viên';
-    titleStr = String(rawTitle).trim();
-  }
-  
-  let translatedTitle = titleStr;
-  const t = titleStr.toLowerCase();
-  if (language === 'vi') {
-    if (t === 'admin' || t === 'quản trị viên') translatedTitle = 'Quản trị viên';
-    else if (t === 'manager' || t === 'manage' || t === 'quản lý') translatedTitle = 'Quản lý';
-    else if (t === 'deputy_director' || t === 'deputy director' || t === 'deputydirector' || t === 'phó giám đốc') translatedTitle = 'Phó giám đốc';
-    else if (t === 'director' || t === 'giám đốc') translatedTitle = 'Giám đốc';
-    else if (t === 'head_of_department' || t === 'head of department' || t === 'headofdept' || t === 'trưởng phòng') translatedTitle = 'Trưởng phòng';
-    else if (t === 'lawyer' || t === 'luật sư') translatedTitle = 'Luật sư';
-    else if (t === 'traineelawyer' || t === 'trainee lawyer' || t === 'trainee_lawyer' || t === 'luật sư tập sự') translatedTitle = 'Luật sư Tập sự';
-    else if (t === 'legal_associate' || t === 'legal associate' || t === 'trợ lý pháp lý') translatedTitle = 'Trợ lý pháp lý';
-    else if (t === 'specialist' || t === 'chuyên viên pháp lý') translatedTitle = 'Chuyên viên pháp lý';
-    else if (t === 'accountant' || t === 'kế toán') translatedTitle = 'Kế toán';
-    else if (t === 'prosecutor' || t === 'kiểm soát viên' || t === 'kiểm soát chất lượng') translatedTitle = 'Kiểm soát chất lượng';
-    else if (t === 'controller' || t === 'kiểm soát viên') translatedTitle = 'Kiểm soát viên';
-    else if (t === 'editor' || t === 'biên tập viên') translatedTitle = 'Biên tập viên';
-    else if (t === 'intern' || t === 'legal_intern' || t === 'thực tập sinh') translatedTitle = 'Thực tập sinh';
-    else if (t === 'user' || t === 'người dùng') translatedTitle = 'Người dùng';
-  } else {
-    if (t === 'admin' || t === 'quản trị viên') translatedTitle = 'Admin';
-    else if (t === 'manager' || t === 'manage' || t === 'quản lý') translatedTitle = 'Manager';
-    else if (t === 'deputy_director' || t === 'deputy director' || t === 'deputydirector' || t === 'phó giám đốc') translatedTitle = 'Deputy Director';
-    else if (t === 'director' || t === 'giám đốc') translatedTitle = 'Director';
-    else if (t === 'head_of_department' || t === 'head of department' || t === 'headofdept' || t === 'trưởng phòng') translatedTitle = 'Head of Department';
-    else if (t === 'lawyer' || t === 'luật sư') translatedTitle = 'Lawyer';
-    else if (t === 'traineelawyer' || t === 'trainee lawyer' || t === 'trainee_lawyer' || t === 'luật sư tập sự') translatedTitle = 'Trainee Lawyer';
-    else if (t === 'legal_associate' || t === 'legal associate' || t === 'trợ lý pháp lý') translatedTitle = 'Legal Associate';
-    else if (t === 'specialist' || t === 'chuyên viên pháp lý') translatedTitle = 'Specialist';
-    else if (t === 'accountant' || t === 'kế toán') translatedTitle = 'Accountant';
-    else if (t === 'prosecutor' || t === 'kiểm soát viên' || t === 'kiểm soát chất lượng') translatedTitle = 'Quality Controller';
-    else if (t === 'controller' || t === 'kiểm soát viên') translatedTitle = 'Controller';
-    else if (t === 'editor' || t === 'biên tập viên') translatedTitle = 'Editor';
-    else if (t === 'intern' || t === 'legal_intern' || t === 'thực tập sinh') translatedTitle = 'Intern';
-    else if (t === 'user' || t === 'người dùng') translatedTitle = 'User';
-  }
-
-  const capitalizedTitle = typeof translatedTitle === 'string' && translatedTitle.length > 0
-    ? translatedTitle.charAt(0).toUpperCase() + translatedTitle.slice(1)
-    : 'Biên tập viên';
-    
-  const userName = (user.name || '').trim();
-  const userNameLower = userName.toLowerCase();
-  
-  const defaultNames = ["admin", "administrator", "system", "quản trị viên", "quantrivien", "root", "user", "người dùng", "nguoidung", "director", "giám đốc", "giamdoc", "deputy_director", "phó giám đốc", "phogiamdoc", "manager", "quản lý", "quanly", "lawyer", "luật sư", "luatsu", "editor", "biên tập viên", "bientapvien"];
-  const isDefaultName = defaultNames.includes(userNameLower) || userNameLower === "";
-  
-  if (language === 'vi') {
-    if (isDefaultName) {
-      return `Xin chào, ${capitalizedTitle}`;
-    }
-    if (userNameLower.startsWith(capitalizedTitle.toLowerCase())) {
-      return `Xin chào, ${userName}`;
-    }
-    return `Xin chào, ${capitalizedTitle} ${userName}`;
-  } else {
-    if (isDefaultName) {
-      return `Hello, ${capitalizedTitle}`;
-    }
-    if (userNameLower.startsWith(capitalizedTitle.toLowerCase())) {
-      return `Hello, ${userName}`;
-    }
-    return `Hello, ${capitalizedTitle} ${userName}`;
-  }
-}
+import { mapRoleToDb } from '../utils/role';
 
 export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab = 'dashboard_overview' }: AdminDashboardProps) {
   const cmsContentRef = useRef<HTMLElement | null>(null);
   const { isFullscreen: isCmsFullscreen, toggleFullscreen: toggleCmsFullscreen, virtualClass: cmsFullscreenClass } = useFullscreen(cmsContentRef);
-  const [activeTab, setActiveTab] = useState<'services' | 'legal_services' | 'news' | 'recruitment' | 'team' | 'users' | 'clients' | 'messages' | 'stats' | 'profile' | 'settings' | 'offices' | 'contacts' | 'tools' | 'dashboard_overview'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'services' | 'legal_services' | 'news' | 'recruitment' | 'team' | 'users' | 'clients' | 'messages' | 'stats' | 'profile' | 'settings' | 'offices' | 'contacts' | 'brand' | 'tools' | 'dashboard_overview'>(initialTab);
   const [messages, setMessages] = useState<any[]>([]);
   const [formMessages, setFormMessages] = useState<any[]>([]);
   const [activeMessageTab, setActiveMessageTab] = useState<'live' | 'form'>('live');
@@ -511,7 +178,6 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
   const [statsRange, setStatsRange] = useState<'7d' | '14d' | '30d' | 'all'>('30d');
   const [websiteChartType, setWebsiteChartType] = useState<'area' | 'line' | 'bar'>('area');
   const [serviceChartMetric, setServiceChartMetric] = useState<'cases' | 'revenue' | 'conversion'>('cases');
-
   const rawChartData = stats?.chartData || [];
   const filteredChartData = React.useMemo(() => {
     if (!rawChartData.length) return [];
@@ -520,9 +186,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
     if (statsRange === '30d') return rawChartData.slice(-30);
     return rawChartData;
   }, [rawChartData, statsRange]);
-
   const legalPerfData = stats?.legalServicesPerformance || [];
-
   const monthlyTrendData = stats?.monthlyServicesTrend || [];
   const [activeVisitorId, setActiveVisitorId] = useState<string | null>(null);
   const [visitorMessages, setVisitorMessages] = useState<any[]>([]);
@@ -545,22 +209,21 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
     return () => window.removeEventListener("global-theme-changed", handleGlobalThemeEvent);
   }, [darkMode]);
 
-  const handleToggleDarkMode = (val: boolean) => {
-    setDarkMode(val);
-    if (val) {
+  const handleToggleDarkMode = (value: boolean) => {
+    setDarkMode(value);
+    if (value) {
       document.documentElement.classList.add('dark');
       localStorage.setItem('lawfirm_theme_mode', 'dark');
     } else {
       document.documentElement.classList.remove('dark');
       localStorage.setItem('lawfirm_theme_mode', 'light');
     }
-    window.dispatchEvent(new CustomEvent('global-theme-changed', { detail: { isDarkMode: val } }));
+    window.dispatchEvent(new CustomEvent('global-theme-changed', { detail: { isDarkMode: value } }));
   };
-
 
   const [services, setServices] = useState<Service[]>([]);
   const [legalServices, setLegalServices] = useState<Service[]>([]);
-  const [news, setNews] = useState<Service[]>([]); // Using Service type for simplicity as structure is similar
+  const [news, setNews] = useState<Service[]>([]);
   const [recruitment, setRecruitment] = useState<Recruitment[]>([]);
   const [recruitmentBenefits, setRecruitmentBenefits] = useState<RecruitmentBenefit[]>([]);
   const [recruitmentProcess, setRecruitmentProcess] = useState<RecruitmentProcessStep[]>([]);
@@ -570,8 +233,6 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
   const [records, setRecords] = useState<any[]>([]);
   const [events, setEvents] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  
-  // Editing state
   const [editingService, setEditingService] = useState<Service | null>(null);
   const [editingLegalService, setEditingLegalService] = useState<Service | null>(null);
   const [editingNews, setEditingNews] = useState<Service | null>(null);
@@ -587,209 +248,177 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
   const [departmentPermissions, setDepartmentPermissions] = useState<any>(() => {
     const saved = localStorage.getItem('dept_permissions');
     if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        // Fallback
-      }
+      try { return JSON.parse(saved); } catch { /* Keep the defaults for invalid saved data. */ }
     }
     return DEFAULT_DEPARTMENT_PERMISSIONS;
   });
 
-  // Legal tools & Testimonials state
   const [legalForms, setLegalForms] = useState<any[]>([]);
   const [judgments, setJudgments] = useState<any[]>([]);
   const [precedents, setPrecedents] = useState<any[]>([]);
   const [testimonials, setTestimonials] = useState<any[]>([]);
+  const [testimonialSourceFilter, setTestimonialSourceFilter] = useState<'all' | 'internal' | 'web'>('all');
   const [landPrices, setLandPrices] = useState<any[]>([]);
   const [subdivisionLimits, setSubdivisionLimits] = useState<any[]>([]);
   const [landDocuments, setLandDocuments] = useState<any[]>([]);
   const [isSavingLandDoc, setIsSavingLandDoc] = useState(false);
-
-  // Editing state for legal tools & Testimonials
   const [editingLegalForm, setEditingLegalForm] = useState<any | null>(null);
   const [editingJudgment, setEditingJudgment] = useState<any | null>(null);
   const [editingPrecedent, setEditingPrecedent] = useState<any | null>(null);
   const [editingTestimonial, setEditingTestimonial] = useState<any | null>(null);
   const [editingLandPrice, setEditingLandPrice] = useState<any | null>(null);
   const [editingSubdivisionLimit, setEditingSubdivisionLimit] = useState<any | null>(null);
-
   const [toolsSubTab, setToolsSubTab] = useState<'forms' | 'judgments' | 'precedents' | 'land' | 'subdivision'>('forms');
-  const [profileForm, setProfileForm] = useState({ 
-    name: '', password: '', phone: '', email: '', dob: '', gender: 'other', address: '' 
-  });
+  const [profileForm, setProfileForm] = useState({ name: '', password: '', phone: '', email: '', dob: '', gender: 'other', address: '' });
   const [isAdding, setIsAdding] = useState(false);
   const [legalServiceSearch, setLegalServiceSearch] = useState('');
   const [adminNewsFilter, setAdminNewsFilter] = useState<'ALL' | 'TIN_TUC_CHUNG' | 'LINH_VUC_HOAT_DONG' | 'DICH_VU_PHAP_LY' | 'CHUC_MUNG_SINH_NHAT' | 'HOAT_DONG_NOI_BO'>('ALL');
-  const [adminNewsSubFilter, setAdminNewsSubFilter] = useState<string>('ALL');
-  const [confirmDialog, setConfirmDialog] = useState<{isOpen: boolean, title: string, message: string, onConfirm: () => void} | null>(null);
-  
-  // Contact Settings state
+  const [adminNewsSubFilter, setAdminNewsSubFilter] = useState('ALL');
+  const [confirmDialog, setConfirmDialog] = useState<{ isOpen: boolean; title: string; message: string; onConfirm: () => void } | null>(null);
+  const [employeeCardUser, setEmployeeCardUser] = useState<User | null>(null);
+  const [businessCardUser, setBusinessCardUser] = useState<User | null>(null);
+  const [isUploadingEmployeeAvatar, setIsUploadingEmployeeAvatar] = useState(false);
+
   const [contactSettings, setContactSettings] = useState({
-    hotline_consult: '',
-    hotline_accounting: '',
-    hotline_feedback: '',
-    email: '',
-    facebook_url: '',
-    messenger_url: '',
-    zalo_url: '',
-    youtube_url: '',
-    tiktok_url: '',
-    instagram_url: '',
-    twitter_url: '',
-    linkedin_url: '',
-    logo_url: '/logo.svg',
-    logo_cms_url: '/logo.svg',
-    logo_portal_url: '/logo.svg',
+    hotline_consult: '', hotline_accounting: '', hotline_feedback: '', email: '',
+    facebook_url: '', messenger_url: '', zalo_url: '', youtube_url: '', tiktok_url: '',
+    instagram_url: '', twitter_url: '', linkedin_url: '', logo_url: OFFICIAL_BRAND_LOGO_URL,
+    logo_cms_url: OFFICIAL_BRAND_LOGO_URL, logo_portal_url: OFFICIAL_BRAND_LOGO_URL,
     hero_image_url: 'https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?q=60&w=1280&auto=format&fit=crop',
-    hero_subtitle: 'Công ty Luật TNHH Ánh Dương',
-    hero_title_1: 'Vững Pháp Lý',
-    hero_title_2: 'Sáng Tương Lai',
+    hero_image_opacity: 100, hero_subtitle: 'Công ty Luật TNHH Ánh Dương',
+    hero_title_1: 'Vững Pháp Lý', hero_title_2: 'Sáng Tương Lai',
     hero_description: 'Kiến tạo giải pháp pháp lý toàn diện, đẳng cấp và tận tâm. Đối tác tin cậy cho sự thịnh vượng bền vững.',
     about_image_url: 'https://images.unsplash.com/photo-1556761175-5973dc0f32e7?q=60&w=800&auto=format&fit=crop',
-    about_years_exp: '15+',
-    about_years_label: 'NĂM KINH NGHIỆM VỮNG CHẮC',
-    about_vision_title: '1. Tầm nhìn (Vision)',
-    about_vision_text: '"Trở thành định chế pháp lý biểu tượng cho sự Tin cậy và Sáng tạo."',
-    about_mission_title: '2. Sứ mệnh (Mission)',
-    about_mission_text: '"Chiếu sáng lộ trình pháp lý - Bảo vệ giá trị thịnh vượng."',
+    about_years_exp: '15+', about_years_label: 'NĂM KINH NGHIỆM VỮNG CHẮC',
+    about_vision_title: '1. Tầm nhìn (Vision)', about_vision_text: '"Trở thành định chế pháp lý biểu tượng cho sự Tin cậy và Sáng tạo."',
+    about_mission_title: '2. Sứ mệnh (Mission)', about_mission_text: '"Chiếu sáng lộ trình pháp lý - Bảo vệ giá trị thịnh vượng."',
   });
-  const [cmsSubTab, setCmsSubTab] = useState<'logo' | 'hero' | 'about' | 'contact'>('logo');
+  const [cmsSubTab, setCmsSubTab] = useState<'logo' | 'hero' | 'about' | 'contact'>('hero');
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [isSavingContacts, setIsSavingContacts] = useState(false);
   const [saveContactsSuccess, setSaveContactsSuccess] = useState<boolean | null>(null);
+  const [imageUploadError, setImageUploadError] = useState('');
 
-  const handleCmsFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, fieldName: string) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setIsUploadingImage(true);
+  const persistContactSettings = async (nextSettings: typeof contactSettings) => {
     try {
-      let uploadedUrl = '';
-      const formData = new FormData();
-      formData.append('file', file);
-      const res = await fetchApi('/api/secure-upload', {
-        method: 'POST',
-        body: formData,
-      });
-      if (res.ok) {
-        const data = await res.json();
-        uploadedUrl = data.fileUrl || data.url || '';
-      }
-      
-      if (!uploadedUrl) {
-        uploadedUrl = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = (evt) => resolve((evt.target?.result as string) || '');
-          reader.onerror = () => resolve('');
-          reader.readAsDataURL(file);
-        });
-      }
-
-      if (uploadedUrl) {
-        if (fieldName === 'logo_url') {
-          try { localStorage.setItem('lawfirm_custom_logo', uploadedUrl); } catch (e) {}
-        }
-        const updatedSettings = { ...contactSettings, [fieldName]: uploadedUrl };
-        setContactSettings(updatedSettings);
-        
-        // Auto-save immediately to database so settings persist across reloads
-        await fetchApi('/api/settings', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(updatedSettings)
-        });
-        window.dispatchEvent(new Event('contact-settings-updated'));
-        setSaveContactsSuccess(true);
-        setTimeout(() => setSaveContactsSuccess(null), 3000);
-      }
-    } catch (err) {
-      console.error("Image upload error:", err);
-    } finally {
-      setIsUploadingImage(false);
+      const response = await fetchApi('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(nextSettings) });
+      if (!response.ok) return false;
+      window.dispatchEvent(new Event('contact-settings-updated'));
+      return true;
+    } catch (error) {
+      console.error('Failed to persist contact settings:', error);
+      return false;
     }
   };
 
-  // AI Module & API Settings state
-  const [aiSettings, setAiSettings] = useState({
-    api_key: '',
-    provider: 'gemini-2.5-flash',
-    model: 'gemini-2.5-flash',
-    temperature: '0.2',
-    max_tokens: '2048',
-    auto_summary: true,
-    contract_ocr: true,
-    legal_search: true,
-    consultation_bot: true,
-  });
+  const restoreDefaultCmsImage = async (fieldName: keyof typeof contactSettings, fallbackUrl: string) => {
+    setImageUploadError('');
+    const nextSettings = { ...contactSettings, [fieldName]: fallbackUrl };
+    setContactSettings(nextSettings);
+    const saved = await persistContactSettings(nextSettings);
+    setSaveContactsSuccess(saved);
+    if (saved) setTimeout(() => setSaveContactsSuccess(null), 2500);
+  };
+
+  const saveCmsLogoSettings = async () => {
+    setIsSavingContacts(true);
+    setSaveContactsSuccess(null);
+    try {
+      const saved = await persistContactSettings(contactSettings);
+      setSaveContactsSuccess(saved);
+      if (saved) setTimeout(() => setSaveContactsSuccess(null), 3000);
+    } finally {
+      setIsSavingContacts(false);
+    }
+  };
+
+  const handleCmsFileUpload = async (event: React.ChangeEvent<HTMLInputElement>, fieldName: keyof typeof contactSettings) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setImageUploadError('');
+    if (!file.type.startsWith('image/') || file.size > 20 * 1024 * 1024) {
+      setImageUploadError('Chỉ hỗ trợ tệp hình ảnh tối đa 20 MB.');
+      event.target.value = '';
+      return;
+    }
+    setIsUploadingImage(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const response = await fetchApi('/api/secure-upload', { method: 'POST', body: formData });
+      if (!response.ok) throw new Error('Máy chủ từ chối tải ảnh.');
+      const data = await response.json();
+      const imageUrl = data.fileUrl || data.url || '';
+      if (!imageUrl) throw new Error('Máy chủ không trả về đường dẫn ảnh.');
+      if (fieldName === 'logo_url') localStorage.setItem('lawfirm_custom_logo', imageUrl);
+      const nextSettings = { ...contactSettings, [fieldName]: imageUrl };
+      setContactSettings(nextSettings);
+      const saved = await persistContactSettings(nextSettings);
+      setSaveContactsSuccess(saved);
+      if (!saved) setImageUploadError('Ảnh đã tải lên nhưng chưa lưu được cấu hình. Vui lòng bấm Lưu tất cả cấu hình CMS.');
+      else setTimeout(() => setSaveContactsSuccess(null), 3000);
+    } catch (error) {
+      console.error('Image upload error:', error);
+      setImageUploadError(error instanceof Error ? error.message : 'Không thể tải ảnh lên. Vui lòng thử lại.');
+    } finally {
+      setIsUploadingImage(false);
+      event.target.value = '';
+    }
+  };
+
+  const [aiSettings, setAiSettings] = useState({ api_key: '', provider: 'gemini-2.5-flash', model: 'gemini-2.5-flash', temperature: '0.2', max_tokens: '2048', auto_summary: true, contract_ocr: true, legal_search: true, consultation_bot: true });
+  const [aiApiKeyConfigured, setAiApiKeyConfigured] = useState(false);
   const [showAiKey, setShowAiKey] = useState(false);
   const [isSavingAiSettings, setIsSavingAiSettings] = useState(false);
   const [saveAiSuccess, setSaveAiSuccess] = useState<boolean | null>(null);
-
-  // Team Header Settings state
+  const [saveAiError, setSaveAiError] = useState('');
+  const [isTestingAiSettings, setIsTestingAiSettings] = useState(false);
+  const [aiConnectionResult, setAiConnectionResult] = useState<{ success: boolean; message: string } | null>(null);
   const [isEditingTeamHeader, setIsEditingTeamHeader] = useState(false);
   const [isSavingTeamHeader, setIsSavingTeamHeader] = useState(false);
-  const [teamHeaderSettings, setTeamHeaderSettings] = useState({
-    team_subtitle: 'Hội Đồng Luật Sư',
-    team_title: 'Đội Ngũ **Luật Sư Cộng Sự** Cấp Cao',
-    team_description: 'Hội tụ những chuyên gia luật học hàng đầu tốt nghiệp tại các trường đại học danh tiếng tại Pháp, Singapore, tận tâm và dạn dày kinh nghiệm lâm trận thực tế.'
-  });
+  const [teamHeaderSettings, setTeamHeaderSettings] = useState({ team_subtitle: 'Hội Đồng Luật Sư', team_title: 'Đội Ngũ **Luật Sư Cộng Sự** Cấp Cao', team_description: 'Hội tụ những chuyên gia luật học hàng đầu tốt nghiệp tại các trường đại học danh tiếng tại Pháp, Singapore, tận tâm và dạn dày kinh nghiệm lâm trận thực tế.' });
 
   useEffect(() => {
     const fetchSettings = async () => {
       try {
-        const res = await fetchApi('/api/settings');
-        if (res.ok) {
-          const data = await res.json();
-          if (data) {
-            setContactSettings({
-              hotline_consult: data.hotline_consult || '1900 3330',
-              hotline_accounting: data.hotline_accounting || '084.696.7979',
-              hotline_feedback: data.hotline_feedback || '090.999.3330',
-              email: data.email || 'info@anhduonglaw.vn',
-              facebook_url: data.facebook_url || '',
-              messenger_url: data.messenger_url || '',
-              zalo_url: data.zalo_url || '',
-              youtube_url: data.youtube_url || '',
-              tiktok_url: data.tiktok_url || '',
-              instagram_url: data.instagram_url || '',
-              twitter_url: data.twitter_url || '',
-              linkedin_url: data.linkedin_url || '',
-              logo_url: data.logo_url || '/logo.svg',
-              logo_cms_url: data.logo_cms_url || data.logo_url || '/logo.svg',
-              logo_portal_url: data.logo_portal_url || data.logo_url || '/logo.svg',
-              hero_image_url: data.hero_image_url || 'https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?q=60&w=1280&auto=format&fit=crop',
-              hero_subtitle: data.hero_subtitle || 'Công ty Luật TNHH Ánh Dương',
-              hero_title_1: data.hero_title_1 || 'Vững Pháp Lý',
-              hero_title_2: data.hero_title_2 || 'Sáng Tương Lai',
-              hero_description: data.hero_description || 'Kiến tạo giải pháp pháp lý toàn diện, đẳng cấp và tận tâm. Đối tác tin cậy cho sự thịnh vượng bền vững.',
-              about_image_url: data.about_image_url || 'https://images.unsplash.com/photo-1556761175-5973dc0f32e7?q=60&w=800&auto=format&fit=crop',
-              about_years_exp: data.about_years_exp || '15+',
-              about_years_label: data.about_years_label || 'NĂM KINH NGHIỆM VỮNG CHẮC',
-              about_vision_title: data.about_vision_title || '1. Tầm nhìn (Vision)',
-              about_vision_text: data.about_vision_text || '"Trở thành định chế pháp lý biểu tượng cho sự Tin cậy và Sáng tạo."',
-              about_mission_title: data.about_mission_title || '2. Sứ mệnh (Mission)',
-              about_mission_text: data.about_mission_text || '"Chiếu sáng lộ trình pháp lý - Bảo vệ giá trị thịnh vượng."',
-            });
-            setAiSettings({
-              api_key: data.ai_api_key || '',
-              provider: data.ai_provider || 'gemini-2.5-flash',
-              model: data.ai_model || 'gemini-2.5-flash',
-              temperature: data.ai_temperature || '0.2',
-              max_tokens: data.ai_max_tokens || '2048',
-              auto_summary: data.ai_auto_summary !== 'false',
-              contract_ocr: data.ai_contract_ocr !== 'false',
-              legal_search: data.ai_legal_search !== 'false',
-              consultation_bot: data.ai_consultation_bot !== 'false',
-            });
-            setTeamHeaderSettings({
-              team_subtitle: data.team_subtitle || 'Hội Đồng Luật Sư',
-              team_title: data.team_title || 'Đội Ngũ **Luật Sư Cộng Sự** Cấp Cao',
-              team_description: data.team_description || 'Hội tụ những chuyên gia luật học hàng đầu tốt nghiệp tại các trường đại học danh tiếng tại Pháp, Singapore, tận tâm và dạn dày kinh nghiệm lâm trận thực tế.'
-            });
-          }
-        }
-      } catch (e) {
-        console.error("Error fetching settings:", e);
+        const response = await fetchApi('/api/settings');
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!data) return;
+        setContactSettings((current) => ({
+          ...current,
+          hotline_consult: data.hotline_consult || current.hotline_consult,
+          hotline_accounting: data.hotline_accounting || current.hotline_accounting,
+          hotline_feedback: data.hotline_feedback || current.hotline_feedback,
+          email: data.email || current.email,
+          facebook_url: data.facebook_url || '',
+          messenger_url: data.messenger_url || '',
+          zalo_url: data.zalo_url || '',
+          youtube_url: data.youtube_url || '',
+          tiktok_url: data.tiktok_url || '',
+          instagram_url: data.instagram_url || '',
+          twitter_url: data.twitter_url || '',
+          linkedin_url: data.linkedin_url || '',
+          ...normalizeContactLogoSettings(data),
+          hero_image_url: data.hero_image_url || current.hero_image_url,
+          hero_image_opacity: normalizeHeroImageOpacity(data.hero_image_opacity ?? current.hero_image_opacity),
+          hero_subtitle: data.hero_subtitle || current.hero_subtitle,
+          hero_title_1: data.hero_title_1 || current.hero_title_1,
+          hero_title_2: data.hero_title_2 || current.hero_title_2,
+          hero_description: data.hero_description || current.hero_description,
+          about_image_url: data.about_image_url || current.about_image_url,
+          about_years_exp: data.about_years_exp || current.about_years_exp,
+          about_years_label: data.about_years_label || current.about_years_label,
+          about_vision_title: data.about_vision_title || current.about_vision_title,
+          about_vision_text: data.about_vision_text || current.about_vision_text,
+          about_mission_title: data.about_mission_title || current.about_mission_title,
+          about_mission_text: data.about_mission_text || current.about_mission_text,
+        }));
+        setAiSettings((current) => ({ ...current, api_key: '', provider: data.ai_provider || current.provider, model: data.ai_model || current.model, temperature: data.ai_temperature || current.temperature, max_tokens: data.ai_max_tokens || current.max_tokens, auto_summary: data.ai_auto_summary !== 'false', contract_ocr: data.ai_contract_ocr !== 'false', legal_search: data.ai_legal_search !== 'false', consultation_bot: data.ai_consultation_bot !== 'false' }));
+        setAiApiKeyConfigured(Boolean(data.ai_api_key_configured));
+        setTeamHeaderSettings((current) => ({ team_subtitle: data.team_subtitle || current.team_subtitle, team_title: data.team_title || current.team_title, team_description: data.team_description || current.team_description }));
+      } catch (error) {
+        console.error('Error fetching settings:', error);
       }
     };
     fetchSettings();
@@ -799,32 +428,48 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
     setIsSavingAiSettings(true);
     setSaveAiSuccess(null);
     try {
-      const payload = {
-        ai_api_key: aiSettings.api_key,
-        ai_provider: aiSettings.provider,
-        ai_model: aiSettings.model,
-        ai_temperature: aiSettings.temperature,
-        ai_max_tokens: aiSettings.max_tokens,
-        ai_auto_summary: String(aiSettings.auto_summary),
-        ai_contract_ocr: String(aiSettings.contract_ocr),
-        ai_legal_search: String(aiSettings.legal_search),
-        ai_consultation_bot: String(aiSettings.consultation_bot),
-      };
-      const res = await fetchApi('/api/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (res.ok) {
+      const payload = { ai_api_key: aiSettings.api_key, ai_provider: aiSettings.provider, ai_model: aiSettings.model, ai_temperature: aiSettings.temperature, ai_max_tokens: aiSettings.max_tokens, ai_auto_summary: String(aiSettings.auto_summary), ai_contract_ocr: String(aiSettings.contract_ocr), ai_legal_search: String(aiSettings.legal_search), ai_consultation_bot: String(aiSettings.consultation_bot) };
+      const response = await fetchApi('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      if (response.ok) {
+        const result = await response.json().catch(() => ({}));
+        setAiApiKeyConfigured(Boolean(result.ai_api_key_configured || aiApiKeyConfigured || aiSettings.api_key.trim()));
+        setAiSettings((current) => ({ ...current, api_key: '' }));
         setSaveAiSuccess(true);
         setTimeout(() => setSaveAiSuccess(null), 3500);
       } else {
+        const errorData = await response.json().catch(() => ({}));
+        setSaveAiError(errorData.error || `Máy chủ từ chối lưu cấu hình (HTTP ${response.status}).`);
         setSaveAiSuccess(false);
       }
-    } catch (e) {
+    } catch (error: any) {
+      setSaveAiError(error.message || 'Không thể kết nối máy chủ để lưu cấu hình.');
       setSaveAiSuccess(false);
     } finally {
       setIsSavingAiSettings(false);
+    }
+  };
+
+  const handleTestAiConnection = async () => {
+    setIsTestingAiSettings(true);
+    setAiConnectionResult(null);
+    try {
+      const response = await fetchApi("/api/ai/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: "Reply with exactly: AI connection test successful." })
+      });
+      const data = await response.json().catch(() => ({}));
+      const success = response.ok && typeof data.text === "string" && data.text.trim().length > 0;
+      setAiConnectionResult({
+        success,
+        message: success
+          ? `AI hoạt động thực tế${data.providerUsed ? ` qua ${data.providerUsed}` : ""}.`
+          : data.error || data.message || "AI chưa trả nội dung. Hãy kiểm tra API key, model và trạng thái gateway."
+      });
+    } catch (error: any) {
+      setAiConnectionResult({ success: false, message: error.message || "Không kết nối được AI Gateway." });
+    } finally {
+      setIsTestingAiSettings(false);
     }
   };
 
@@ -981,21 +626,35 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
   const [myPermissions, setMyPermissions] = useState<any>(null);
 
   useEffect(() => {
-    fetchApi('/api/permissions/me').then(res => res.json()).then(setMyPermissions).catch(() => {});
+    fetchApi('/api/permissions/me').then(async (res) => {
+      try {
+        const data = await res.json();
+        setMyPermissions(data || {});
+      } catch {
+        setMyPermissions({});
+      }
+    }).catch(() => {
+      setMyPermissions({});
+    });
   }, []);
 
-  const isSystemAdminOrDirector = ['admin', 'director', 'deputydirector', 'deputy_director', 'deputy director', 'giám đốc', 'phó giám đốc', 'quản trị viên'].includes((user?.role || '').toLowerCase());
-  const canManageUsers = isSystemAdminOrDirector || (myPermissions ? myPermissions.manageUsers : ['admin', 'director', 'deputyDirector', 'deputy_director', 'manager', 'manage', 'head_of_department', 'controller'].includes(user?.role || ''));
-  const canEditContent = isSystemAdminOrDirector || (myPermissions ? myPermissions.manageWeb : ['admin', 'director', 'deputyDirector', 'deputy_director', 'manager', 'manage', 'head_of_department', 'controller', 'editor'].includes(user?.role || ''));
+  const normalizedRole = mapRoleToDb(String(user?.role || ''));
+  const isSystemAdminOrDirector = ['admin', 'director', 'deputyDirector'].includes(normalizedRole);
+    const canManageBrandIdentity = ['admin', 'director'].includes(normalizedRole);
+  const canManageUsers = isSystemAdminOrDirector || Boolean(myPermissions?.manageUsers) || ['admin', 'director', 'deputyDirector', 'manager', 'head_of_department', 'controller'].includes(normalizedRole);
+  const canCreateUserAccounts = isSystemAdminOrDirector || Boolean(myPermissions?.createUserAccounts) || normalizedRole === 'hr_admin';
+  const canAccessUserWorkspace = canManageUsers || canCreateUserAccounts;
+  const createOnlyUserAccounts = canCreateUserAccounts && !canManageUsers;
+  const canEditContent = isSystemAdminOrDirector || Boolean(myPermissions?.manageWeb) || ['admin', 'director', 'deputyDirector', 'manager', 'head_of_department', 'controller', 'editor'].includes(normalizedRole);
 
   // Users without edit content access will only have access to allowed tabs
   useEffect(() => {
-    if (!canEditContent && canManageUsers && !['users', 'settings', 'profile', 'contacts'].includes(activeTab)) {
+    if (!canEditContent && canAccessUserWorkspace && !['users', 'settings', 'profile', 'contacts'].includes(activeTab)) {
       setActiveTab('users');
-    } else if (!canEditContent && !canManageUsers && activeTab !== 'profile') {
+    } else if (!canEditContent && !canAccessUserWorkspace && activeTab !== 'profile') {
       setActiveTab('profile');
     }
-  }, [canEditContent, canManageUsers, activeTab]);
+  }, [canEditContent, canAccessUserWorkspace, activeTab]);
 
 
   const fetchThreadMessages = async (vid: string) => {
@@ -1124,6 +783,8 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
           console.error('Failed to fetch users:', await usersRes.text());
           setUsers([]);
         }
+      } else {
+        setUsers([]);
       }
 
       // Fetch messages and stats
@@ -1214,9 +875,55 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
     return `${prefix}${String(userIndex).padStart(3, '0')}`;
   };
 
-  const handleSaveUser = async (e: React.FormEvent) => {
+      const handleEmployeeAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const input = e.currentTarget;
+        const file = input.files?.[0];
+        input.value = '';
+        if (!file || !editingUser) return;
+        if (!file.type.startsWith('image/')) {
+          alert('Vui lòng chọn tệp ảnh.');
+          return;
+        }
+        if (file.size > 5 * 1024 * 1024) {
+          alert('Ảnh đại diện tối đa 5 MB.');
+          return;
+        }
+
+        setIsUploadingEmployeeAvatar(true);
+        try {
+          const formData = new FormData();
+          formData.append('image', file);
+          const response = await fetchApi('/api/upload', { method: 'POST', body: formData });
+          const result = await response.json();
+          if (!response.ok || !result.imageUrl) throw new Error(result.error || 'Không thể tải ảnh lên.');
+          setEditingUser(current => current ? { ...current, avatar: result.imageUrl } : current);
+        } catch (error: any) {
+          alert(error.message || 'Không thể tải ảnh lên.');
+        } finally {
+          setIsUploadingEmployeeAvatar(false);
+        }
+      };
+
+      const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingUser) return;
+
+    const payload: any = { ...editingUser };
+    if (createOnlyUserAccounts) {
+      const allowedRoles = ['lawyer', 'specialist', 'legal_associate', 'trainee_lawyer', 'legal_intern', 'consultant', 'user'];
+      if (payload.id) {
+        alert('Tài khoản hành chính nhân sự chỉ được tạo mới, không được sửa quyền quản trị hoặc cấp phép admin.');
+        return;
+      }
+      if (!allowedRoles.includes(String(payload.role || '').toLowerCase())) {
+        alert('Hành chính nhân sự chỉ được tạo tài khoản nhân viên theo danh sách cho phép.');
+        return;
+      }
+      delete payload.salary;
+      delete payload.bonus;
+      delete payload.rolePermissions;
+      delete payload.manager_id;
+    }
 
     const method = editingUser.id ? 'PUT' : 'POST';
     const url = editingUser.id ? `/api/users/${editingUser.id}` : '/api/users';
@@ -1225,7 +932,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
       const res = await fetchApi(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editingUser),
+        body: JSON.stringify(payload),
       });
       
       if (!res.ok) {
@@ -1250,7 +957,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
     setConfirmDialog({
       isOpen: true,
       title: 'Khôi phục tài khoản',
-      message: 'Bạn có chắc chắn muốn khôi phục tài khoản người dùng này về mặc định (Mật khẩu: Abcd@12345, xoá liên kết thiết bị)? Hành động này không thể hoàn tác.',
+      message: 'Bạn có chắc chắn muốn đặt lại thông tin đăng nhập và xoá liên kết thiết bị? Mật khẩu tạm thời mới chỉ hiển thị một lần.',
       onConfirm: async () => {
         setConfirmDialog(null);
         try {
@@ -1263,7 +970,11 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
             } catch(e) {}
             throw new Error(msg);
           }
-          alert('Khôi phục tài khoản thành công. Mật khẩu mới là Abcd@12345');
+          const data = await res.json();
+          if (typeof data.temporaryPassword !== 'string' || !data.temporaryPassword) {
+            throw new Error('Máy chủ không trả về mật khẩu tạm thời. Hãy đặt lại tài khoản lần nữa.');
+          }
+          alert(`Đặt lại tài khoản thành công. Hãy gửi mật khẩu tạm thời an toàn cho người dùng và khuyến nghị đổi ngay:\n\n${data.temporaryPassword}`);
           fetchData();
         } catch (error: any) {
           console.error('Failed to reset user account', error);
@@ -1706,6 +1417,20 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
     } catch (error: any) {
       console.error('Failed to save testimonial', error);
       alert('Lưu đánh giá thất bại: ' + (error.message || error));
+    }
+  };
+
+  const handleModerateTestimonial = async (testimonial: any, approved: boolean) => {
+    try {
+      const res = await fetchApi(`/api/cms/testimonials/${testimonial.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...testimonial, is_approved: approved })
+      });
+      if (!res.ok) throw new Error(await res.text());
+      fetchData();
+    } catch (error: any) {
+      alert('Không thể cập nhật trạng thái đánh giá: ' + (error.message || error));
     }
   };
 
@@ -2204,6 +1929,25 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
     });
   };
 
+  const cmsLogoSettingsPanel = (
+    <CmsLogoSettings
+      values={{
+        logo_url: contactSettings.logo_url,
+        logo_cms_url: contactSettings.logo_cms_url,
+        logo_portal_url: contactSettings.logo_portal_url
+      }}
+      onChange={(field, value) => setContactSettings(current => ({ ...current, [field]: value }))}
+      onUpload={handleCmsFileUpload}
+      onRestore={restoreDefaultCmsImage}
+      onSave={() => void saveCmsLogoSettings()}
+      isUploading={isUploadingImage}
+      isSaving={isSavingContacts}
+      saveResult={saveContactsSuccess}
+      error={imageUploadError}
+      showSaveButton={false}
+    />
+  );
+
   return (
     <div className="h-screen flex flex-col bg-slate-50 font-sans text-slate-900 overflow-hidden">
 
@@ -2241,17 +1985,14 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between h-16 items-center">
             <div className="flex items-center gap-4">
-              <img 
-                src={contactSettings.logo_cms_url || contactSettings.logo_url || "/logo.svg"} 
-                alt="Logo" 
-                className="h-10 w-auto object-contain"
-                onError={(e) => {
-                  const target = e.currentTarget;
-                  if (!target.src.endsWith('/logo.svg')) {
-                    target.src = '/logo.svg';
-                  }
-                }}
-              />
+              {contactSettings.logo_cms_url && (
+                <img
+                  src={contactSettings.logo_cms_url}
+                  alt="Logo"
+                  className="h-10 w-auto object-contain"
+                  onError={event => { event.currentTarget.style.display = 'none'; }}
+                />
+              )}
               <div className="flex flex-col py-1">
                 <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 bg-emerald-500 rounded-full animate-pulse shrink-0"></span>
@@ -2277,10 +2018,10 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
         </div>
       </header>
 
-      <div className="flex-1 flex max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-col md:flex-row gap-6 overflow-hidden">
+      <div className="min-h-0 flex-1 flex max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-col md:flex-row gap-6 overflow-y-auto md:overflow-hidden">
           {/* Sidebar Navigation */}
-          <aside className="w-full md:w-64 flex-shrink-0 flex flex-col bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
-          <nav className="flex-1 overflow-y-auto space-y-1 p-4 custom-scrollbar">
+          <aside className="h-[38vh] min-h-44 max-h-[420px] w-full flex-shrink-0 flex flex-col bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden md:h-auto md:max-h-none md:w-64">
+          <nav className="min-h-0 flex-1 overflow-y-auto space-y-1 p-4 custom-scrollbar">
             {canEditContent && (
               <>
                 <div className="mb-2 px-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Tổng quan</div>
@@ -2311,19 +2052,20 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
               </>
             )}
 
-            {canManageUsers && (
+            {canAccessUserWorkspace && (
               <>
                 <div className="mt-6 mb-2 px-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Hệ thống</div>
-                <NavItem icon={<Users />} label="Người dùng" active={activeTab === 'users'} onClick={() => { setActiveTab('users'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />
-                <NavItem icon={<Building2 />} label="Hệ thống văn phòng" active={activeTab === 'offices'} onClick={() => { setActiveTab('offices'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />
+                <NavItem icon={<Users />} label="Người dùng" active={activeTab === 'users'} onClick={() => { setActiveTab('users'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(createOnlyUserAccounts ? { id: 0, username: '', name: '', role: 'specialist', title: 'Chuyên viên pháp lý', password: '', practice_areas: '' } : null); setEditingOffice(null); setIsAdding(createOnlyUserAccounts); }} />
+                {canManageUsers && <NavItem icon={<Building2 />} label="Hệ thống văn phòng" active={activeTab === 'offices'} onClick={() => { setActiveTab('offices'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
               </>
             )}
 
-            {(canManageUsers || canEditContent) && (
+            {(canManageUsers || canEditContent || canManageBrandIdentity) && (
               <>
                 <div className="mt-6 mb-2 px-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Cấu hình</div>
-                <NavItem icon={<Phone />} label="Quản lý liên hệ" active={activeTab === 'contacts'} onClick={() => { setActiveTab('contacts'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />
-                <NavItem icon={<Settings />} label="Cài đặt" active={activeTab === 'settings'} onClick={() => { setActiveTab('settings'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />
+                {(canManageUsers || canEditContent) && <NavItem icon={<Phone />} label="Quản lý liên hệ" active={activeTab === 'contacts'} onClick={() => { setActiveTab('contacts'); setCmsSubTab('hero'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
+                {(canManageUsers || canEditContent || canManageBrandIdentity) && <NavItem icon={<ImageIcon />} label="Logo & bộ nhận diện thương hiệu" active={activeTab === 'brand'} onClick={() => { setActiveTab('brand'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
+                {(canManageUsers || canEditContent) && <NavItem icon={<Settings />} label="Cài đặt" active={activeTab === 'settings'} onClick={() => { setActiveTab('settings'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
               </>
             )}
             
@@ -2333,7 +2075,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
         </aside>
 
         {/* Main Content Area */}
-        <main ref={cmsContentRef} className={`relative flex-1 min-w-0 flex flex-col bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden ${cmsFullscreenClass}`}>
+        <main ref={cmsContentRef} className={`relative min-h-[50vh] flex-1 min-w-0 flex flex-col bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden md:min-h-0 ${cmsFullscreenClass}`}>
           <div className="flex-1 p-6 overflow-auto custom-scrollbar">
             <div className="flex justify-end mb-2">
               <button
@@ -3515,512 +3257,51 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
 
                 {/* Testimonials / Clients Tab (Đối tác và Khách hàng) */}
                 {activeTab === 'clients' && (
-                  <div className="space-y-6 animate-fade-in">
-                    {/* Header */}
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-100 pb-5">
-                      <div>
-                        <h3 className="text-xl font-bold text-slate-900 font-serif">Đánh giá từ Đối tác & Khách hàng</h3>
-                        <p className="text-slate-500 text-xs mt-1 font-medium font-sans">Quản lý các nhận xét, chia sẻ và đánh giá chất lượng dịch vụ từ các doanh nghiệp đối tác và cá nhân</p>
-                      </div>
-                      
-                      {!isAdding && !editingTestimonial && canEditContent && (
-                        <button
-                          onClick={() => {
-                            setIsAdding(true);
-                            setEditingTestimonial({ id: 0, name: '', role: '', company: '', rating: 5, content: '', avatar: '' });
-                          }}
-                          className="flex items-center gap-2 px-4 py-2 bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-light)] transition-colors text-sm font-semibold shadow-sm shrink-0 self-start sm:self-center"
-                        >
-                          <Plus size={16} /> Đăng nhận xét mới
-                        </button>
-                      )}
-                    </div>
-
-                    {isAdding || editingTestimonial ? (
-                      <form onSubmit={handleSaveTestimonial} className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm space-y-4">
-                        <h4 className="font-bold text-slate-800 text-lg mb-4">{editingTestimonial?.id ? 'Hiệu chỉnh đánh giá' : 'Thêm nhận xét / đánh giá mới'}</h4>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">Tên khách hàng / Đối tác</label>
-                            <input
-                              type="text"
-                              required
-                              value={editingTestimonial?.name || ''}
-                              onChange={(e) => setEditingTestimonial({ ...editingTestimonial!, name: e.target.value })}
-                              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-sm"
-                              placeholder="Ví dụ: Ông Lê Ánh Dương..."
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">Chức vụ / Vị trí</label>
-                            <input
-                              type="text"
-                              required
-                              value={editingTestimonial?.role || ''}
-                              onChange={(e) => setEditingTestimonial({ ...editingTestimonial!, role: e.target.value })}
-                              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-sm"
-                              placeholder="Ví dụ: Giám đốc Điều hành..."
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">Tên công ty / Doanh nghiệp</label>
-                            <input
-                              type="text"
-                              value={editingTestimonial?.company || ''}
-                              onChange={(e) => setEditingTestimonial({ ...editingTestimonial!, company: e.target.value })}
-                              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-sm"
-                              placeholder="Ví dụ: Công ty TNHH Ánh Dương (không bắt buộc)..."
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-bold text-slate-700 mb-1">Đánh giá xếp hạng (Số sao)</label>
-                            <select
-                              value={editingTestimonial?.rating || 5}
-                              onChange={(e) => setEditingTestimonial({ ...editingTestimonial!, rating: Number(e.target.value) })}
-                              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-sm"
-                            >
-                              <option value="5">⭐⭐⭐⭐⭐ (5 sao)</option>
-                              <option value="4">⭐⭐⭐⭐ (4 sao)</option>
-                              <option value="3">⭐⭐⭐ (3 sao)</option>
-                              <option value="2">⭐⭐ (2 sao)</option>
-                              <option value="1">⭐ (1 sao)</option>
-                            </select>
-                          </div>
-                          <div className="md:col-span-2">
-                            <label className="block text-xs font-bold text-slate-700 mb-1">Ảnh đại diện / Logo doanh nghiệp (URL)</label>
-                            <input
-                              type="text"
-                              value={editingTestimonial?.avatar || ''}
-                              onChange={(e) => setEditingTestimonial({ ...editingTestimonial!, avatar: e.target.value })}
-                              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-sm"
-                              placeholder="Ví dụ: https://images.unsplash.com/... hoặc để trống để sử dụng avatar mặc định"
-                            />
-                          </div>
-                        </div>
-                        <div>
-                          <label className="block text-xs font-bold text-slate-700 mb-1">Nội dung đánh giá, chia sẻ</label>
-                          <textarea
-                            required
-                            rows={4}
-                            value={editingTestimonial?.content || ''}
-                            onChange={(e) => setEditingTestimonial({ ...editingTestimonial!, content: e.target.value })}
-                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-sm"
-                            placeholder="Nhập nội dung chia sẻ thực tế từ khách hàng..."
-                          />
-                        </div>
-                        <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
-                          <button
-                            type="button"
-                            onClick={() => { setEditingTestimonial(null); setIsAdding(false); }}
-                            className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg transition-colors text-sm font-semibold"
-                          >
-                            Hủy bỏ
-                          </button>
-                          <button
-                            type="submit"
-                            className="flex items-center gap-2 px-6 py-2 bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-light)] transition-colors text-sm font-semibold"
-                          >
-                            <Save size={16} /> Lưu thay đổi
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                        {testimonials.map((t) => (
-                          <div key={t.id} className="bg-white p-5 rounded-xl shadow-sm border border-slate-200/80 hover:shadow-md transition-all flex flex-col justify-between relative overflow-hidden">
-                            <div className="absolute top-2 right-4 text-slate-100 pointer-events-none font-serif text-8xl font-bold">“</div>
-                            <div className="relative z-10">
-                              <div className="flex gap-0.5 text-amber-400 mb-3">
-                                {Array.from({ length: Number(t.rating || 5) }).map((_, idx) => (
-                                  <span key={idx} className="text-sm">★</span>
-                                ))}
-                              </div>
-                              <p className="text-slate-600 text-xs italic leading-relaxed mb-4 line-clamp-4">"{t.content}"</p>
-                              <div className="flex items-center gap-3">
-                                <img
-                                  src={t.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=60&w=150&auto=format&fit=crop'}
-                                  alt={t.name}
-                                  className="w-10 h-10 object-cover rounded-full border border-slate-100"
-                                />
-                                <div>
-                                  <h5 className="font-bold text-xs text-slate-800">{t.name}</h5>
-                                  <p className="text-[10px] text-slate-500 font-medium">{t.role} {t.company ? `• ${t.company}` : ''}</p>
-                                </div>
-                              </div>
-                            </div>
-                            {canEditContent && (
-                              <div className="border-t border-slate-100 pt-4 mt-5 flex items-center justify-between gap-3 w-full relative z-10">
-                                <button
-                                  onClick={() => setEditingTestimonial(t)}
-                                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-xl transition-colors"
-                                >
-                                  <Edit2 size={13} /> HIỆU CHỈNH
-                                </button>
-                                <button
-                                  onClick={() => handleDeleteTestimonial(t.id)}
-                                  className="p-2.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl transition-colors"
-                                  title="Xóa nhận xét"
-                                >
-                                  <Trash2 size={15} />
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                        {testimonials.length === 0 && (
-                          <div className="col-span-full bg-slate-50 py-12 px-4 rounded-xl border-2 border-dashed border-slate-200 text-center text-slate-400 text-sm font-semibold">
-                            Chưa có nhận xét hay đánh giá nào từ khách hàng được đăng tải.
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                  <ClientTestimonialsTab
+                    isAdding={isAdding}
+                    setIsAdding={setIsAdding}
+                    editingTestimonial={editingTestimonial}
+                    setEditingTestimonial={setEditingTestimonial}
+                    canEditContent={canEditContent}
+                    testimonials={testimonials}
+                    testimonialSourceFilter={testimonialSourceFilter}
+                    setTestimonialSourceFilter={setTestimonialSourceFilter}
+                    onSaveTestimonial={handleSaveTestimonial}
+                    onModerateTestimonial={handleModerateTestimonial}
+                    onDeleteTestimonial={handleDeleteTestimonial}
+                  />
                 )}
 
                 {/* Services Tab (Lĩnh Vực Hoạt Động) */}
                 {activeTab === 'services' && (
-                  <div className="space-y-6">
-                    <div className="flex justify-between items-center">
-                      <h3 className="text-xl font-bold text-[var(--color-text-dark)]">Danh sách lĩnh vực hoạt động</h3>
-                        {!isAdding && !editingService && canEditContent && (
-                          <button
-                            onClick={() => {
-                              setEditingService({ id: 0, title: '', description: '', icon: 'Leaf' });
-                              setIsAdding(true);
-                            }}
-                            className="flex items-center gap-2 px-4 py-2 bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-light)] transition-colors"
-                          >
-                            <Plus size={18} /> Thêm mới
-                          </button>
-                        )}
-                      </div>
-
-                      {(isAdding || editingService) ? (
-                        <form onSubmit={handleSaveService} className="bg-white p-6 rounded-lg shadow-md space-y-4">
-                          <h4 className="font-bold text-lg mb-4">{isAdding ? 'Thêm lĩnh vực mới' : 'Chỉnh sửa lĩnh vực'}</h4>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Tên lĩnh vực</label>
-                              <div className="relative">
-                                <Type className="absolute left-3 top-3 text-gray-400" size={18} />
-                                <input
-                                  type="text"
-                                  required
-                                  value={editingService?.title || ''}
-                                  onChange={(e) => setEditingService({ ...editingService!, title: e.target.value })}
-                                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                                />
-                              </div>
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Icon (Lucide Name)</label>
-                              <select
-                                value={editingService?.icon || 'Leaf'}
-                                onChange={(e) => setEditingService({ ...editingService!, icon: e.target.value })}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                              >
-                                <option value="Leaf">Leaf (Môi trường/ATTP)</option>
-                                <option value="Globe">Globe (Du lịch/Đầu tư)</option>
-                                <option value="Building2">Building2 (BĐS/Doanh nghiệp)</option>
-                                <option value="Briefcase">Briefcase (Lao động/Kinh doanh)</option>
-                                <option value="Gavel">Gavel (Tranh tụng/Hình sự)</option>
-                                <option value="Scale">Scale (Sở hữu trí tuệ/Khác)</option>
-                                <option value="Shield">Shield (Bảo mật)</option>
-                                <option value="Users">Users (Nhân sự/Dân sự)</option>
-                                <option value="Heart">Heart (Hôn nhân gia đình)</option>
-                                <option value="FileText">FileText (Hợp đồng/Hành chính)</option>
-                              </select>
-                            </div>
-                          </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Mô tả ngắn</label>
-                              <div className="relative">
-                                <AlignLeft className="absolute left-3 top-3 text-gray-400" size={18} />
-                                <textarea
-                                  required
-                                  rows={2}
-                                  value={editingService?.description || ''}
-                                  onChange={(e) => setEditingService({ ...editingService!, description: e.target.value })}
-                                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                                ></textarea>
-                              </div>
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Nội dung chi tiết</label>
-                              <div className="relative">
-                                <AlignLeft className="absolute left-3 top-3 text-gray-400" size={18} />
-                                <textarea
-                                  rows={5}
-                                  value={editingService?.content || ''}
-                                  onChange={(e) => setEditingService({ ...editingService!, content: e.target.value })}
-                                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                                  placeholder="Nhập nội dung chi tiết bài viết..."
-                                ></textarea>
-                              </div>
-                            </div>
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">Tài liệu đính kèm</label>
-                            <div className="space-y-2">
-                                <input 
-                                    type="file" 
-                                    onChange={handleServiceFileUpload}
-                                    className="block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-[var(--color-primary)] file:text-white hover:file:bg-[var(--color-primary-light)]"
-                                />
-                                {editingService?.file_name && (
-                                    <div className="text-sm text-gray-600 flex items-center gap-2">
-                                        <span>File hiện tại: <strong>{editingService.file_name}</strong></span>
-                                        <button 
-                                            type="button"
-                                            onClick={() => setEditingService({...editingService, file_url: '', file_name: ''})}
-                                            className="text-red-500 hover:text-red-700"
-                                        >
-                                            <Trash2 size={14} />
-                                        </button>
-                                    </div>
-                                )}
-                            </div>
-                          </div>
-                          <div className="flex justify-end gap-3 pt-4">
-                            <button
-                              type="button"
-                              onClick={() => { setEditingService(null); setIsAdding(false); }}
-                              className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-                            >
-                              Hủy bỏ
-                            </button>
-                            <button
-                              type="submit"
-                              className="flex items-center gap-2 px-6 py-2 bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-light)] transition-colors"
-                            >
-                              <Save size={18} /> Lưu thay đổi
-                            </button>
-                          </div>
-                        </form>
-                      ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                          {services.map((service) => (
-                            <div key={service.id} className="bg-white p-4 rounded-lg shadow-sm border border-gray-100 flex flex-col justify-between">
-                              <div>
-                                <div className="flex items-center gap-2 mb-2 text-[var(--color-primary)]">
-                                  <span className="font-bold">{service.icon}</span>
-                                </div>
-                                <h4 className="font-bold text-[var(--color-text-dark)] mb-2">{service.title}</h4>
-                                <p className="text-sm text-gray-600 line-clamp-2 mb-2">{service.description}</p>
-                                {service.file_name && (
-                                  <div className="flex items-center gap-2 text-xs text-blue-600 bg-blue-50 p-2 rounded-lg mt-auto">
-                                    <FileText size={14} />
-                                    <span className="truncate max-w-[200px]">{service.file_name}</span>
-                                  </div>
-                                )}
-                              </div>
-                              {canEditContent && (
-                                <div className="border-t border-gray-100 pt-4 mt-5 flex items-center justify-between gap-3 w-full">
-                                  <button
-                                    onClick={() => setEditingService(service)}
-                                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-xl transition-colors"
-                                  >
-                                    <Edit2 size={13} /> HIỆU CHỈNH
-                                  </button>
-                                  <button
-                                    onClick={() => service.id && handleDeleteService(service.id)}
-                                    className="p-2.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl transition-colors"
-                                    title="Xóa lĩnh vực"
-                                  >
-                                    <Trash2 size={15} />
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                  <ServicesTab
+                    services={services}
+                    isAdding={isAdding}
+                    editingService={editingService}
+                    canEditContent={canEditContent}
+                    setIsAdding={setIsAdding}
+                    setEditingService={setEditingService}
+                    onSave={handleSaveService}
+                    onFileUpload={handleServiceFileUpload}
+                    onDelete={handleDeleteService}
+                  />
                   )}
 
                   {/* Legal Services Tab (Dịch Vụ) */}
                   {activeTab === 'legal_services' && (
-                    <div className="space-y-6">
-                      <div className="flex justify-between items-center">
-                        <h3 className="text-xl font-bold text-[var(--color-text-dark)]">Danh sách dịch vụ</h3>
-                        {!isAdding && !editingLegalService && canEditContent && (
-                          <button
-                            onClick={() => {
-                              setEditingLegalService({ id: 0, title: '', description: '', icon: 'Leaf' });
-                              setIsAdding(true);
-                            }}
-                            className="flex items-center gap-2 px-4 py-2 bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-light)] transition-colors"
-                          >
-                            <Plus size={18} /> Thêm mới
-                          </button>
-                        )}
-                      </div>
-
-                      {!isAdding && !editingLegalService && (
-                        <div className="relative">
-                          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={18} />
-                          <input
-                            type="text"
-                            placeholder="Tìm kiếm dịch vụ..."
-                            value={legalServiceSearch}
-                            onChange={(e) => setLegalServiceSearch(e.target.value)}
-                            className="w-full pl-10 pr-10 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                          />
-                          {legalServiceSearch && (
-                            <button
-                              onClick={() => setLegalServiceSearch('')}
-                              className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                            >
-                              <X size={16} />
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {(isAdding || editingLegalService) ? (
-                        <form onSubmit={handleSaveLegalService} className="bg-white p-6 rounded-lg shadow-md space-y-4">
-                          <h4 className="font-bold text-lg mb-4">{isAdding ? 'Thêm dịch vụ mới' : 'Chỉnh sửa dịch vụ'}</h4>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Tên dịch vụ</label>
-                              <div className="relative">
-                                <Type className="absolute left-3 top-3 text-gray-400" size={18} />
-                                <input
-                                  type="text"
-                                  required
-                                  value={editingLegalService?.title || ''}
-                                  onChange={(e) => setEditingLegalService({ ...editingLegalService!, title: e.target.value })}
-                                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                                />
-                              </div>
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Icon (Lucide Name)</label>
-                              <select
-                                value={editingLegalService?.icon || 'Leaf'}
-                                onChange={(e) => setEditingLegalService({ ...editingLegalService!, icon: e.target.value })}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                              >
-                                <option value="Leaf">Leaf (Môi trường/ATTP)</option>
-                                <option value="Globe">Globe (Du lịch/Đầu tư)</option>
-                                <option value="Building2">Building2 (BĐS/Doanh nghiệp)</option>
-                                <option value="Briefcase">Briefcase (Lao động/Kinh doanh)</option>
-                                <option value="Gavel">Gavel (Tranh tụng/Hình sự)</option>
-                                <option value="Scale">Scale (Sở hữu trí tuệ/Khác)</option>
-                                <option value="Shield">Shield (Bảo mật)</option>
-                                <option value="Users">Users (Nhân sự/Dân sự)</option>
-                                <option value="Heart">Heart (Hôn nhân gia đình)</option>
-                                <option value="FileText">FileText (Hợp đồng/Hành chính)</option>
-                              </select>
-                            </div>
-                          </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Mô tả ngắn</label>
-                              <div className="relative">
-                                <AlignLeft className="absolute left-3 top-3 text-gray-400" size={18} />
-                                <textarea
-                                  required
-                                  rows={2}
-                                  value={editingLegalService?.description || ''}
-                                  onChange={(e) => setEditingLegalService({ ...editingLegalService!, description: e.target.value })}
-                                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                                ></textarea>
-                              </div>
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Nội dung chi tiết</label>
-                              <div className="relative">
-                                <AlignLeft className="absolute left-3 top-3 text-gray-400" size={18} />
-                                <textarea
-                                  rows={5}
-                                  value={editingLegalService?.content || ''}
-                                  onChange={(e) => setEditingLegalService({ ...editingLegalService!, content: e.target.value })}
-                                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                                  placeholder="Nhập nội dung chi tiết bài viết..."
-                                ></textarea>
-                              </div>
-                            </div>
-                          <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">Tài liệu đính kèm</label>
-                            <div className="space-y-2">
-                                <input 
-                                    type="file" 
-                                    onChange={handleLegalServiceFileUpload}
-                                    className="block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-[var(--color-primary)] file:text-white hover:file:bg-[var(--color-primary-light)]"
-                                />
-                                {editingLegalService?.file_name && (
-                                    <div className="text-sm text-gray-600 flex items-center gap-2">
-                                        <span>File hiện tại: <strong>{editingLegalService.file_name}</strong></span>
-                                        <button 
-                                            type="button"
-                                            onClick={() => setEditingLegalService({...editingLegalService, file_url: '', file_name: ''})}
-                                            className="text-red-500 hover:text-red-700"
-                                        >
-                                            <Trash2 size={14} />
-                                        </button>
-                                    </div>
-                                )}
-                            </div>
-                          </div>
-                          <div className="flex justify-end gap-3 pt-4">
-                            <button
-                              type="button"
-                              onClick={() => { setIsAdding(false); }}
-                              className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-                            >
-                              Hủy bỏ
-                            </button>
-                            <button
-                              type="submit"
-                              className="flex items-center gap-2 px-6 py-2 bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-light)] transition-colors"
-                            >
-                              <Save size={18} /> Lưu thay đổi
-                            </button>
-                          </div>
-                        </form>
-                      ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                          {legalServices
-                            .filter(service => 
-                              (service.title || '').toLowerCase().includes(legalServiceSearch.toLowerCase()) || 
-                              (service.description || '').toLowerCase().includes(legalServiceSearch.toLowerCase())
-                            )
-                            .map((service) => (
-                            <div key={service.id} className="bg-white p-4 rounded-lg shadow-sm border border-gray-100 flex flex-col justify-between">
-                              <div>
-                                <div className="flex items-center gap-2 mb-2 text-[var(--color-primary)]">
-                                  <span className="font-bold">{service.icon}</span>
-                                </div>
-                                <h4 className="font-bold text-[var(--color-text-dark)] mb-2">{service.title}</h4>
-                                <p className="text-sm text-gray-600 line-clamp-2 mb-2">{service.description}</p>
-                                {service.file_name && (
-                                  <div className="flex items-center gap-2 text-xs text-blue-600 bg-blue-50 p-2 rounded-lg mt-auto">
-                                    <FileText size={14} />
-                                    <span className="truncate max-w-[200px]">{service.file_name}</span>
-                                  </div>
-                                )}
-                              </div>
-                              {canEditContent && (
-                                <div className="border-t border-gray-100 pt-4 mt-5 flex items-center justify-between gap-3 w-full">
-                                  <button
-                                    onClick={() => setEditingLegalService(service)}
-                                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-xl transition-colors"
-                                  >
-                                    <Edit2 size={13} /> HIỆU CHỈNH
-                                  </button>
-                                  <button
-                                    onClick={() => service.id && handleDeleteLegalService(service.id)}
-                                    className="p-2.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl transition-colors"
-                                    title="Xóa dịch vụ"
-                                  >
-                                    <Trash2 size={15} />
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                    <LegalServicesTab
+                      legalServices={legalServices}
+                      isAdding={isAdding}
+                      editingLegalService={editingLegalService}
+                      legalServiceSearch={legalServiceSearch}
+                      canEditContent={canEditContent}
+                      setIsAdding={setIsAdding}
+                      setEditingLegalService={setEditingLegalService}
+                      setLegalServiceSearch={setLegalServiceSearch}
+                      onSave={handleSaveLegalService}
+                      onFileUpload={handleLegalServiceFileUpload}
+                      onDelete={handleDeleteLegalService}
+                    />
                   )}
 
                   {/* News Tab (Tin tức và sự kiện) */}
@@ -4042,212 +3323,16 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                       </div>
 
                       {(isAdding || editingNews) ? (
-                        <form onSubmit={handleSaveNews} className="bg-white p-6 rounded-lg shadow-md space-y-4">
-                          <div className="flex items-center justify-between border-b pb-3 mb-2">
-                            <h4 className="font-bold text-lg">{isAdding ? 'Thêm bài viết mới' : 'Chỉnh sửa bài viết'}</h4>
-                            <div className="flex gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingNews({
-                                    ...editingNews,
-                                    title: '🎂 CHÚC MỪNG SINH NHẬT THÀNH VIÊN ÁNH DƯƠNG LAW',
-                                    category: 'CHÚC MỪNG SINH NHẬT',
-                                    description: 'Công ty Luật TNHH Ánh Dương xin gửi lời chúc mừng sinh nhật chân thành và ấm áp nhất đến thành viên thân yêu!',
-                                    content: '🎉 Nhân dịp sinh nhật, Đại gia đình Ánh Dương Law xin kính chúc Anh/Chị tuổi mới thật nhiều Sức khỏe - Hạnh phúc - Thành công rực rỡ và luôn giữ vững ngọn lửa nhiệt huyết với nghề Luật!\n\nCảm ơn Anh/Chị đã luôn đồng hành, cống hiến và gắn bó cùng sự phát triển vững mạnh của Công ty. Chúc Anh/Chị có một ngày sinh nhật thật ý nghĩa bên gia đình, đồng nghiệp và người thân!',
-                                    icon: 'Heart',
-                                    file_url: 'https://images.unsplash.com/photo-1513151233558-d860c5398176?q=80&w=1000&auto=format&fit=crop',
-                                    file_name: 'sinhnhat.jpg'
-                                  });
-                                }}
-                                className="px-3 py-1.5 bg-pink-50 text-pink-700 hover:bg-pink-100 rounded-lg text-xs font-bold border border-pink-200 flex items-center gap-1 transition-colors cursor-pointer"
-                              >
-                                🎂 Mẫu Bài Đăng Sinh Nhật
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingNews({
-                                    ...editingNews,
-                                    title: '📸 HOẠT ĐỘNG NỘI BỘ & TEAM BUILDING ÁNH DƯƠNG LAW',
-                                    category: 'HOẠT ĐỘNG NỘI BỘ',
-                                    description: 'Cùng nhìn lại những khoảnh khắc đáng nhớ và không khí sôi nổi trong chuỗi hoạt động nội bộ vừa qua.',
-                                    content: '📸 Nhằm gắn kết tinh thần đồng đội và tái tạo năng lượng làm việc, Ánh Dương Law đã tổ chức thành công chương trình Hoạt động Nội bộ & Team Building.\n\nSự kiện diễn ra tràn ngập tiếng cười, tinh thần đoàn kết và sự sáng tạo nhiệt huyết của toàn thể Luật sư, Chuyên viên và Chuyên gia. Đây là dịp để tất cả thành viên hiểu nhau hơn và cùng hướng tới những mục tiêu bứt phá tiếp theo!',
-                                    icon: 'Users',
-                                    file_url: 'https://images.unsplash.com/photo-1522071820081-009f0129c71c?q=80&w=1000&auto=format&fit=crop',
-                                    file_name: 'teambuilding.jpg'
-                                  });
-                                }}
-                                className="px-3 py-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg text-xs font-bold border border-indigo-200 flex items-center gap-1 transition-colors cursor-pointer"
-                              >
-                                📸 Mẫu Hoạt Động Nội Bộ
-                              </button>
-                            </div>
-                          </div>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Tiêu đề bài viết</label>
-                              <div className="relative">
-                                <Type className="absolute left-3 top-3 text-gray-400" size={18} />
-                                <input
-                                  type="text"
-                                  required
-                                  value={editingNews?.title || ''}
-                                  onChange={(e) => setEditingNews({ ...editingNews!, title: e.target.value })}
-                                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                                />
-                              </div>
-                            </div>
-                            <div>
-                              <div className="flex flex-col md:flex-row gap-4">
-                                <div className="flex-1">
-                                  <label className="block text-sm font-medium text-gray-700 mb-1">Danh mục chung</label>
-                                  <select
-                                    value={editingNews?.category || 'TIN TỨC'}
-                                    onChange={(e) => {
-                                      setEditingNews({ ...editingNews!, category: e.target.value, related_service: '' })
-                                    }}
-                                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none font-medium text-sm"
-                                  >
-                                    <option value="TIN TỨC">TIN TỨC</option>
-                                    <option value="SỰ KIỆN">SỰ KIỆN</option>
-                                    <option value="THÔNG BÁO">THÔNG BÁO</option>
-                                    <option value="TRUYỀN THÔNG">TRUYỀN THÔNG</option>
-                                    <option value="CHÚC MỪNG SINH NHẬT">🎂 CHÚC MỪNG SINH NHẬT</option>
-                                    <option value="HOẠT ĐỘNG NỘI BỘ">📸 HOẠT ĐỘNG NỘI BỘ</option>
-                                    <option value="Lĩnh vực hoạt động">Lĩnh vực hoạt động</option>
-                                    <option value="Dịch vụ">Dịch vụ</option>
-                                  </select>
-                                </div>
-                                {(editingNews?.category === 'Lĩnh vực hoạt động' || editingNews?.category === 'Dịch vụ') && (
-                                  <div className="flex-1">
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Chi tiết {editingNews?.category?.toLowerCase()}</label>
-                                    <select
-                                      value={editingNews?.related_service || ''}
-                                      onChange={(e) => setEditingNews({ ...editingNews!, related_service: e.target.value })}
-                                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                                    >
-                                      <option value="">-- Chọn nội dung --</option>
-                                      {editingNews?.category === 'Lĩnh vực hoạt động' && services.map(s => (
-                                        <option key={`service-${s.id}`} value={s.title}>{s.title}</option>
-                                      ))}
-                                      {editingNews?.category === 'Dịch vụ' && legalServices.map(l => (
-                                        <option key={`legal-${l.id}`} value={l.title}>{l.title}</option>
-                                      ))}
-                                    </select>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Icon (Lucide Name)</label>
-                              <select
-                                value={editingNews?.icon || 'FileText'}
-                                onChange={(e) => setEditingNews({ ...editingNews!, icon: e.target.value })}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                              >
-                                <option value="FileText">FileText (Tin tức)</option>
-                                <option value="BookOpen">BookOpen (Tài liệu)</option>
-                                <option value="MessageCircle">MessageCircle (Tư vấn)</option>
-                                <option value="Megaphone">Megaphone (Thông báo)</option>
-                                <option value="Radio">Radio (Truyền thông)</option>
-                                <option value="Calendar">Calendar (Sự kiện)</option>
-                                <option value="Award">Award (Thành tựu)</option>
-                                <option value="Star">Star (Nổi bật)</option>
-                                <option value="Globe">Globe (Quốc tế/Du lịch)</option>
-                                <option value="Briefcase">Briefcase (Công việc)</option>
-                                <option value="Users">Users (Nhân sự/Nội bộ)</option>
-                                <option value="Building2">Building2 (Doanh nghiệp)</option>
-                                <option value="Leaf">Leaf (Môi trường)</option>
-                                <option value="Gavel">Gavel (Pháp lý)</option>
-                                <option value="Shield">Shield (Bảo mật)</option>
-                                <option value="Heart">Heart (Sinh nhật/Đời sống)</option>
-                              </select>
-                            </div>
-                          </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Mô tả ngắn</label>
-                              <div className="relative">
-                                <AlignLeft className="absolute left-3 top-3 text-gray-400" size={18} />
-                                <textarea
-                                  required
-                                  rows={2}
-                                  value={editingNews?.description || ''}
-                                  onChange={(e) => setEditingNews({ ...editingNews!, description: e.target.value })}
-                                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                                ></textarea>
-                              </div>
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Nội dung chi tiết</label>
-                              <div className="relative">
-                                <AlignLeft className="absolute left-3 top-3 text-gray-400" size={18} />
-                                <textarea
-                                  rows={5}
-                                  value={editingNews?.content || ''}
-                                  onChange={(e) => setEditingNews({ ...editingNews!, content: e.target.value })}
-                                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                                  placeholder="Nhập nội dung chi tiết bài viết..."
-                                ></textarea>
-                              </div>
-                            </div>
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                              <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Hình ảnh đính kèm / Đại diện</label>
-                                <div className="space-y-2">
-                                    <input 
-                                        type="file" 
-                                        onChange={handleNewsFileUpload}
-                                        accept="image/*"
-                                        className="block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-[var(--color-primary)] file:text-white hover:file:bg-[var(--color-primary-light)]"
-                                    />
-                                    {editingNews?.file_url && (
-                                        <div className="mt-2">
-                                            <img src={editingNews.file_url} alt="Preview" className="h-20 w-auto rounded-lg object-cover" />
-                                            <div className="text-sm text-gray-600 flex items-center gap-2 mt-1">
-                                                <span>File hiện tại: <strong>{editingNews.file_name}</strong></span>
-                                                <button 
-                                                    type="button"
-                                                    onClick={() => setEditingNews({...editingNews, file_url: '', file_name: ''})}
-                                                    className="text-red-500 hover:text-red-700"
-                                                >
-                                                    <Trash2 size={14} />
-                                                </button>
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                              </div>
-
-                              <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Video đính kèm (URL YouTube / MP4)</label>
-                                <input
-                                  type="text"
-                                  value={editingNews?.video_url || ''}
-                                  onChange={(e) => setEditingNews({ ...editingNews!, video_url: e.target.value })}
-                                  placeholder="Ví dụ: https://www.youtube.com/watch?v=... hoặc link video MP4"
-                                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-sm"
-                                />
-                                <span className="text-xs text-gray-400 mt-1 block">Tùy chọn: Nhập liên kết video cho bài chúc mừng sinh nhật hoặc hoạt động nội bộ</span>
-                              </div>
-                            </div>
-                          <div className="flex justify-end gap-3 pt-4">
-                            <button
-                              type="button"
-                              onClick={() => { setEditingNews(null); setIsAdding(false); }}
-                              className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-                            >
-                              Hủy bỏ
-                            </button>
-                            <button
-                              type="submit"
-                              className="flex items-center gap-2 px-6 py-2 bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-light)] transition-colors"
-                            >
-                              <Save size={18} /> Lưu thay đổi
-                            </button>
-                          </div>
-                        </form>
+                        <NewsEditorForm
+                          isAdding={isAdding}
+                          editingNews={editingNews}
+                          services={services}
+                          legalServices={legalServices}
+                          onNewsChange={setEditingNews}
+                          onFileUpload={handleNewsFileUpload}
+                          onSubmit={handleSaveNews}
+                          onCancel={() => { setEditingNews(null); setIsAdding(false); }}
+                        />
                       ) : (
                         <div className="space-y-4">
                           <div className="flex bg-gray-100 p-1 rounded-lg w-full md:w-fit overflow-x-auto gap-1">
@@ -4315,143 +3400,17 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                           
                           
 
-<div className="bg-white rounded-lg shadow-sm border border-gray-100 overflow-hidden">
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-left border-collapse min-w-[800px]">
-                              <thead>
-                                <tr className="bg-gray-50 border-b border-gray-100 text-sm text-gray-600">
-                                  <th className="p-4 font-medium w-24">Hình ảnh</th>
-                                  <th className="p-4 font-medium">Tiêu đề & Mô tả</th>
-                                  <th className="p-4 font-medium w-64">
-                                    {adminNewsFilter === 'ALL' ? 'Phân loại' : (
-                                       adminNewsFilter === 'TIN_TUC_CHUNG' ? (
-                                         <select 
-                                            value={adminNewsSubFilter} 
-                                            onChange={(e) => setAdminNewsSubFilter(e.target.value)}
-                                            className="px-2 py-1.5 border border-gray-200 rounded-lg text-sm outline-none focus:ring-1 focus:ring-blue-500 bg-white w-full font-medium"
-                                        >
-                                            <option value="ALL">Phân loại: TẤT CẢ DỮ LIỆU</option>
-                                            <option value="TIN TỨC">TIN TỨC</option>
-                                            <option value="SỰ KIỆN">SỰ KIỆN</option>
-                                            <option value="THÔNG BÁO">THÔNG BÁO</option>
-                                            <option value="TRUYỀN THÔNG">TRUYỀN THÔNG</option>
-                                        </select>
-                                       ) : adminNewsFilter === 'LINH_VUC_HOAT_DONG' ? (
-                                         <select 
-                                            value={adminNewsSubFilter} 
-                                            onChange={(e) => setAdminNewsSubFilter(e.target.value)}
-                                            className="px-2 py-1.5 border border-gray-200 rounded-lg text-sm outline-none focus:ring-1 focus:ring-[var(--color-primary)] bg-white w-full font-medium"
-                                        >
-                                            <option value="ALL">Phân loại: TẤT CẢ DỮ LIỆU</option>
-                                            {services.map(s => (
-                                                <option key={s.id} value={s.title}>{s.title}</option>
-                                            ))}
-                                        </select>
-                                       ) : (
-                                        <select 
-                                            value={adminNewsSubFilter} 
-                                            onChange={(e) => setAdminNewsSubFilter(e.target.value)}
-                                            className="px-2 py-1.5 border border-gray-200 rounded-lg text-sm outline-none focus:ring-1 focus:ring-purple-500 bg-white w-full font-medium"
-                                        >
-                                            <option value="ALL">Phân loại: TẤT CẢ DỮ LIỆU</option>
-                                            {legalServices.map(ls => (
-                                                <option key={ls.id} value={ls.title}>{ls.title}</option>
-                                            ))}
-                                        </select>
-                                       )
-                                    )}
-                                  </th>
-                                  {canEditContent && <th className="p-4 font-medium text-right w-24">Thao tác</th>}
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {news.filter(item => {
-                                  // Update logic for ALL view so it renders based on ALL drop down.  Wait, ALL doesn't have a dropdown.
-
-                                  if (adminNewsFilter === 'ALL') {
-                                      return true;
-                                  }
-
-                                  if (adminNewsFilter === 'TIN_TUC_CHUNG') {
-                                      if (['Lĩnh vực hoạt động', 'Dịch vụ', 'CHÚC MỪNG SINH NHẬT', 'HOẠT ĐỘNG NỘI BỘ'].includes(item.category || '')) return false;
-                                      if (adminNewsSubFilter !== 'ALL' && item.category !== adminNewsSubFilter) return false;
-                                      return true;
-                                  }
-                                  if (adminNewsFilter === 'CHUC_MUNG_SINH_NHAT') {
-                                      return item.category === 'CHÚC MỪNG SINH NHẬT';
-                                  }
-                                  if (adminNewsFilter === 'HOAT_DONG_NOI_BO') {
-                                      return item.category === 'HOẠT ĐỘNG NỘI BỘ';
-                                  }
-                                  if (adminNewsFilter === 'LINH_VUC_HOAT_DONG') {
-                                      if (item.category !== 'Lĩnh vực hoạt động') return false;
-                                      if (adminNewsSubFilter !== 'ALL' && item.related_service !== adminNewsSubFilter) return false;
-                                      return true;
-                                  }
-                                  if (adminNewsFilter === 'DICH_VU_PHAP_LY') {
-                                      if (item.category !== 'Dịch vụ') return false;
-                                      if (adminNewsSubFilter !== 'ALL' && item.related_service !== adminNewsSubFilter) return false;
-                                      return true;
-                                  }
-                                  return true;
-
-                                }).map((item) => (
-                                  <tr key={item.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
-                                    <td className="p-4 align-top">
-                                      {item.file_url ? (
-                                        <img src={item.file_url} alt={item.title} className="w-16 h-16 object-cover rounded-full border border-gray-200" />
-                                      ) : (
-                                        <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center text-gray-400">
-                                          <FileText size={24} />
-                                        </div>
-                                      )}
-                                    </td>
-                                    <td className="p-4 align-top">
-                                      <h4 className="font-bold text-[var(--color-text-dark)] text-sm mb-1 line-clamp-2">{item.title}</h4>
-                                      <p className="text-xs text-gray-600 line-clamp-2">{item.description}</p>
-                                    </td>
-                                    <td className="p-4 align-top">
-                                      <div className="flex flex-col items-start gap-1">
-                                        <span className="px-2 py-1 bg-gray-100 text-gray-600 text-xs rounded-lg font-medium">
-                                          {item.category || 'TIN TỨC'}
-                                        </span>
-                                        {item.related_service && (
-                                          <span className="px-2 py-1 bg-blue-50 text-blue-600 text-xs rounded-lg font-medium truncate max-w-[180px]" title={item.related_service}>
-                                            🔗 {item.related_service}
-                                          </span>
-                                        )}
-                                      </div>
-                                    </td>
-                                    {canEditContent && (
-                                      <td className="p-4 align-top text-right">
-                                        <div className="flex justify-end items-center gap-2">
-                                          <button
-                                            onClick={() => setEditingNews(item)}
-                                            className="flex items-center gap-1.5 py-1.5 px-3 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-lg transition-colors"
-                                          >
-                                            <Edit2 size={13} /> HIỆU CHỈNH
-                                          </button>
-                                          <button
-                                            onClick={() => item.id && handleDeleteNews(item.id)}
-                                            className="p-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg transition-colors"
-                                            title="Xóa tin tức"
-                                          >
-                                            <Trash2 size={13} />
-                                          </button>
-                                        </div>
-                                      </td>
-                                    )}
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                            {news.length === 0 && (
-                              <div className="p-8 text-center text-gray-600">
-                                Chưa có bài viết nào
-                              </div>
-                            )}
-                          </div>
-                        </div>
+<NewsList
+                          news={news}
+                          services={services}
+                          legalServices={legalServices}
+                          canEditContent={canEditContent}
+                          filter={adminNewsFilter}
+                          subFilter={adminNewsSubFilter}
+                          onSubFilterChange={setAdminNewsSubFilter}
+                          onEdit={setEditingNews}
+                          onDelete={handleDeleteNews}
+                        />
                         </div>
                       )}
                     </div>
@@ -4931,141 +3890,14 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                       </div>
 
                       {(isAdding || editingTeam) ? (
-                        <form onSubmit={handleSaveTeam} className="bg-white p-8 rounded-2xl border border-gray-150 shadow-sm space-y-6 max-w-4xl">
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                            <div>
-                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">HỌ VÀ TÊN LUẬT SƯ</label>
-                              <input
-                                type="text"
-                                required
-                                placeholder="VD: Luật sư Lê Ánh Dương"
-                                value={editingTeam?.name || ''}
-                                onChange={(e) => setEditingTeam({ ...editingTeam!, name: e.target.value })}
-                                className="w-full px-4 py-2.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] focus:border-transparent outline-none text-sm text-slate-800"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">CHỨC VỤ / HỌC VỊ</label>
-                              <select
-                                required
-                                value={editingTeam?.title || ''}
-                                onChange={(e) => setEditingTeam({ ...editingTeam!, title: e.target.value })}
-                                className="w-full px-4 py-2.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] focus:border-transparent outline-none text-sm text-slate-850 bg-white"
-                              >
-                                <option value="">Chọn chức vụ hệ thống...</option>
-                                {SYSTEM_TITLES.map((title, index) => (
-                                  <option key={index} value={title}>{title}</option>
-                                ))}
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">EMAIL LIÊN HỆ</label>
-                              <input
-                                type="email"
-                                placeholder="VD: duong.le@anhduonglaw.vn"
-                                value={editingTeam?.email || ''}
-                                onChange={(e) => setEditingTeam({ ...editingTeam!, email: e.target.value })}
-                                className="w-full px-4 py-2.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] focus:border-transparent outline-none text-sm text-slate-800"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">SỐ ĐIỆN THOẠI DI ĐỘNG</label>
-                              <input
-                                type="text"
-                                placeholder="VD: 0988.123.456"
-                                value={editingTeam?.phone || ''}
-                                onChange={(e) => setEditingTeam({ ...editingTeam!, phone: e.target.value })}
-                                className="w-full px-4 py-2.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] focus:border-transparent outline-none text-sm text-slate-800"
-                              />
-                            </div>
-                          </div>
-
-                          <div>
-                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">ĐƯỜNG DẪN ẢNH CHÂN DUNG CHUYÊN NGHIỆP</label>
-                            <div className="space-y-3">
-                              <input
-                                type="text"
-                                required
-                                value={editingTeam?.image || ''}
-                                onChange={(e) => setEditingTeam({ ...editingTeam!, image: e.target.value })}
-                                className="w-full px-4 py-2.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] focus:border-transparent outline-none text-sm text-slate-800"
-                                placeholder="https://... hoặc tải ảnh lên"
-                              />
-                              
-                              <div className="flex items-center gap-3">
-                                <span className="text-xs text-slate-500 font-medium">Hoặc tải tệp lên từ thiết bị:</span>
-                                <label className="cursor-pointer px-4 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg transition-colors border border-gray-200">
-                                  <span>Chọn tệp ảnh</span>
-                                  <input 
-                                    type="file" 
-                                    accept="image/*"
-                                    onChange={handleImageUpload}
-                                    className="hidden"
-                                  />
-                                </label>
-                              </div>
-
-                              {editingTeam?.image && (
-                                <div className="mt-3 flex items-center gap-4 bg-slate-50 p-3 rounded-xl border border-gray-150 w-fit">
-                                  <div className="w-16 h-16 rounded-full overflow-hidden border border-gray-200 shrink-0">
-                                    <img src={editingTeam.image} alt="Preview" className="w-full h-full object-cover" />
-                                  </div>
-                                  <div>
-                                    <span className="text-xs text-emerald-600 font-semibold flex items-center gap-1">✔ Đã liên kết ảnh</span>
-                                    <p className="text-[10px] text-slate-400 mt-0.5 truncate max-w-xs">{editingTeam.image}</p>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-
-                          <div>
-                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">MÔ TẢ TIỂU SỬ TÓM TẮT</label>
-                            <textarea
-                              value={editingTeam?.description || ''}
-                              onChange={(e) => setEditingTeam({ ...editingTeam!, description: e.target.value })}
-                              className="w-full px-4 py-2.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] focus:border-transparent outline-none text-sm text-slate-800 min-h-[100px]"
-                              placeholder="Nhập châm ngôn hoặc tóm tắt tiểu sử luật sư..."
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">CHUYÊN MÔN CHÍNH (PHÂN TÁCH BẰNG DẤU PHẨY)</label>
-                            <input
-                              type="text"
-                              placeholder="VD: Tư vấn M&A, Đầu tư nước ngoài (FDI), Bản quyền công nghệ"
-                              value={editingTeam?.specialties || ''}
-                              onChange={(e) => setEditingTeam({ ...editingTeam!, specialties: e.target.value })}
-                              className="w-full px-4 py-2.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] focus:border-transparent outline-none text-sm text-slate-800"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">HỌC VỊ & BẰNG CẤP DANH GIÁ (MỖI DÒNG MỘT VĂN BẰNG)</label>
-                            <textarea
-                              value={editingTeam?.degrees || ''}
-                              onChange={(e) => setEditingTeam({ ...editingTeam!, degrees: e.target.value })}
-                              className="w-full px-4 py-2.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] focus:border-transparent outline-none text-sm text-slate-800 min-h-[100px]"
-                              placeholder="VD: Thạc sĩ Luật chuyên ngành Luật Kinh tế quốc tế - Đại học Paris 1 Panthéon-Sorbonne (Pháp)&#10;Cử nhân Luật chất lượng cao - Đại học Luật Hà Nội"
-                            />
-                          </div>
-
-                          <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
-                            <button
-                              type="button"
-                              onClick={() => { setEditingTeam(null); setIsAdding(false); }}
-                              className="px-5 py-2.5 text-sm text-slate-600 hover:bg-slate-100 rounded-xl transition-colors font-medium"
-                            >
-                              Đóng
-                            </button>
-                            <button
-                              type="submit"
-                              className="flex items-center gap-2 px-8 py-2.5 bg-[#c2a278]/25 hover:bg-[#c2a278]/40 text-[#5c4018] font-bold rounded-xl shadow-sm transition-colors text-sm"
-                            >
-                              <Save size={16} /> LƯU THÔNG TIN
-                            </button>
-                          </div>
-                        </form>
+                        <TeamEditorForm
+                          member={editingTeam}
+                          systemTitles={SYSTEM_TITLES}
+                          onMemberChange={setEditingTeam}
+                          onImageUpload={handleImageUpload}
+                          onSubmit={handleSaveTeam}
+                          onCancel={() => { setEditingTeam(null); setIsAdding(false); }}
+                        />
                       ) : (
                         <div className="space-y-6">
                           {canEditContent && (
@@ -5134,73 +3966,12 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                             </div>
                           )}
 
-                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                            {team.map((member) => {
-                              const specialtyList = member.specialties 
-                                ? member.specialties.split(',').map(s => s.trim()).filter(Boolean)
-                                : [];
-                              
-                              return (
-                                <div 
-                                  key={member.id} 
-                                  className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-all duration-300 flex flex-col justify-between"
-                                  id={`member-admin-card-${member.id}`}
-                                >
-                                  <div>
-                                    <div className="flex items-start gap-4">
-                                      <div className="w-16 h-16 rounded-full overflow-hidden border border-gray-150 shrink-0">
-                                        <img src={member.image} alt={member.name} className="w-full h-full object-cover" />
-                                      </div>
-                                      <div className="min-w-0">
-                                        <h4 className="font-serif font-bold text-lg text-slate-900 truncate leading-snug">{member.name}</h4>
-                                        <p className="text-[10px] font-bold text-[#0e3b32] uppercase tracking-wider mt-1 truncate">{member.title}</p>
-                                        {member.email && (
-                                          <span className="text-xs text-slate-400 mt-1 block truncate font-medium">{member.email}</span>
-                                        )}
-                                      </div>
-                                    </div>
-
-                                    {member.description && (
-                                      <p className="text-slate-500 italic text-xs leading-relaxed mt-4 line-clamp-2">
-                                        &ldquo;{member.description}&rdquo;
-                                      </p>
-                                    )}
-
-                                    {specialtyList.length > 0 && (
-                                      <div className="flex flex-wrap gap-1.5 mt-4">
-                                        {specialtyList.map((spec, idx) => (
-                                          <span 
-                                            key={idx}
-                                            className="bg-slate-50 border border-slate-100 text-slate-600 text-[10px] font-medium px-2 py-0.5 rounded"
-                                          >
-                                            {spec}
-                                          </span>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
-
-                                  {canEditContent && (
-                                    <div className="border-t border-gray-100 pt-4 mt-5 flex items-center justify-between gap-3">
-                                      <button
-                                        onClick={() => setEditingTeam(member)}
-                                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-xl transition-colors"
-                                      >
-                                        <Edit2 size={13} /> HIỆU CHỈNH
-                                      </button>
-                                      <button
-                                        onClick={() => handleDeleteTeam(member.id)}
-                                        className="p-2.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl transition-colors"
-                                        title="Xóa thành viên"
-                                      >
-                                        <Trash2 size={15} />
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
+                          <TeamMemberGrid
+                            members={team}
+                            canEdit={canEditContent}
+                            onEdit={setEditingTeam}
+                            onDelete={handleDeleteTeam}
+                          />
                         </div>
                       )}
                     </div>
@@ -5306,10 +4077,11 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                              href={msg.file_url || msg.fileUrl} 
                                              target="_blank" 
                                              rel="noopener noreferrer"
+                                             aria-label={`Mở tệp đính kèm: ${msg.file_name || msg.fileName || 'Tệp đính kèm'}`}
                                              className={`mt-2 flex items-center gap-2 p-2 rounded-lg ${isAdmin ? 'bg-black/10' : 'bg-gray-50 border border-gray-100'} hover:opacity-80 transition-opacity`}
                                            >
                                              {(msg.file_url || msg.fileUrl).match(/\.(jpeg|jpg|gif|png|webp)$/i) ? (
-                                               <img src={msg.file_url || msg.fileUrl} alt="attachment" className="max-w-[250px] rounded-lg object-cover cursor-pointer" />
+                                               <div aria-hidden="true" className="h-[150px] w-[250px] rounded-lg bg-black/10 cursor-pointer" />
                                              ) : (
                                                <>
                                                 <FileText size={16} />
@@ -5514,954 +4286,56 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                         </div>
                       </div>
 
-                      {/* Summary KPI Metrics */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                        <div className="bg-white p-5 rounded-xl border border-gray-100 shadow-sm relative overflow-hidden group hover:shadow-md transition-all">
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Khách truy cập (Visitors)</span>
-                            <div className="p-2 bg-emerald-50 text-emerald-600 rounded-lg">
-                              <UserPlus size={18} />
-                            </div>
-                          </div>
-                          <div className="text-3xl font-extrabold text-gray-900">
-                            {filteredChartData.length > 0 ? filteredChartData.reduce((acc: number, d: any) => acc + (d.visitors || 0), 0).toLocaleString() : 0}
-                          </div>
-                          <div className="text-xs text-emerald-600 font-medium mt-2 flex items-center gap-1">
-                            <TrendingUp size={14} /> Chưa có dữ liệu đối chiếu
-                          </div>
-                          <div className="absolute top-0 right-0 w-1.5 h-full bg-emerald-500"></div>
-                        </div>
+                      <StatisticsSummary chartData={filteredChartData} legalPerformance={legalPerfData} />
 
-                        <div className="bg-white p-5 rounded-xl border border-gray-100 shadow-sm relative overflow-hidden group hover:shadow-md transition-all">
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Lượt xem trang (Page Views)</span>
-                            <div className="p-2 bg-blue-50 text-blue-600 rounded-lg">
-                              <Eye size={18} />
-                            </div>
-                          </div>
-                          <div className="text-3xl font-extrabold text-gray-900">
-                            {filteredChartData.length > 0 ? filteredChartData.reduce((acc: number, d: any) => acc + (d.page_views || 0), 0).toLocaleString() : 0}
-                          </div>
-                          <div className="text-xs text-blue-600 font-medium mt-2 flex items-center gap-1">
-                            <TrendingUp size={14} /> Trung bình {filteredChartData.length > 0 ? Math.round(filteredChartData.reduce((acc: number, d: any) => acc + (d.page_views || 0), 0) / filteredChartData.length) : 0} lượt/ngày
-                          </div>
-                          <div className="absolute top-0 right-0 w-1.5 h-full bg-blue-500"></div>
-                        </div>
-
-                        <div className="bg-white p-5 rounded-xl border border-gray-100 shadow-sm relative overflow-hidden group hover:shadow-md transition-all">
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Yêu cầu tư vấn (Chats)</span>
-                            <div className="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
-                              <MessageSquare size={18} />
-                            </div>
-                          </div>
-                          <div className="text-3xl font-extrabold text-indigo-600">
-                            {filteredChartData.length > 0 ? filteredChartData.reduce((acc: number, d: any) => acc + (d.chats || 0), 0).toLocaleString() : 0}
-                          </div>
-                          <div className="text-xs text-indigo-600 font-medium mt-2 flex items-center gap-1">
-                            <CheckCircle2 size={14} /> Số liệu ghi nhận theo ngày
-                          </div>
-                          <div className="absolute top-0 right-0 w-1.5 h-full bg-indigo-500"></div>
-                        </div>
-
-                        <div className="bg-white p-5 rounded-xl border border-gray-100 shadow-sm relative overflow-hidden group hover:shadow-md transition-all">
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Doanh thu Dịch vụ Pháp lý</span>
-                            <div className="p-2 bg-amber-50 text-amber-600 rounded-lg">
-                              <Scale size={18} />
-                            </div>
-                          </div>
-                          <div className="text-2xl font-extrabold text-gray-900">
-                            {(legalPerfData.reduce((acc: number, item: any) => acc + (item.revenue || 0), 0) / 1000000000).toFixed(2)} Tỷ VNĐ
-                          </div>
-                          <div className="text-xs text-amber-600 font-medium mt-2 flex items-center gap-1">
-                            <Award size={14} /> {legalPerfData.reduce((acc: number, item: any) => acc + (item.casesCount || 0), 0)} Vụ việc / Hồ sơ
-                          </div>
-                          <div className="absolute top-0 right-0 w-1.5 h-full bg-amber-500"></div>
-                        </div>
-                      </div>
-
-                      {/* Chart 1: Biểu đồ Lượt truy cập & Tương tác Khách hàng hàng ngày */}
-                      <div className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-                          <div>
-                            <h4 className="font-bold text-lg text-[var(--color-text-dark)] flex items-center gap-2">
-                            <CheckCircle2 size={14} /> Chưa có dữ liệu chuyển đổi
-                              Lưu Lượng Khách Hàng Truy Cập Website Hàng Ngày
-                            </h4>
-                            <p className="text-xs text-gray-500 mt-0.5">Theo dõi số lượt xem trang, khách truy cập độc nhất và lượt gửi yêu cầu tư vấn</p>
-                          </div>
-
-                          <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-lg text-xs font-medium">
-                            <button
-                              type="button"
-                              onClick={() => setWebsiteChartType('area')}
-                              className={`px-2.5 py-1 rounded transition-all cursor-pointer ${websiteChartType === 'area' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-500'}`}
-                            >
-                              Biểu đồ Miền
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setWebsiteChartType('line')}
-                              className={`px-2.5 py-1 rounded transition-all cursor-pointer ${websiteChartType === 'line' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-500'}`}
-                            >
-                              Biểu đồ Đường
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setWebsiteChartType('bar')}
-                              className={`px-2.5 py-1 rounded transition-all cursor-pointer ${websiteChartType === 'bar' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-500'}`}
-                            >
-                              Biểu đồ Cột
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="h-80 w-full">
-                          <ResponsiveContainer width="100%" height="100%">
-                            {websiteChartType === 'area' ? (
-                              <AreaChart data={filteredChartData}>
-                                <defs>
-                                  <linearGradient id="colorPageViews" x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4}/>
-                                    <stop offset="95%" stopColor="#3b82f6" stopOpacity={0}/>
-                                  </linearGradient>
-                                  <linearGradient id="colorVisitors" x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.4}/>
-                                    <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
-                                  </linearGradient>
-                                  <linearGradient id="colorChats" x1="0" y1="0" x2="0" y2="1">
-                                    <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.4}/>
-                                    <stop offset="95%" stopColor="#f43f5e" stopOpacity={0}/>
-                                  </linearGradient>
-                                </defs>
-                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9"/>
-                                <XAxis dataKey="date" tick={{fontSize: 11, fill: '#64748b'}} tickMargin={8} minTickGap={20} />
-                                <YAxis tick={{fontSize: 11, fill: '#64748b'}} axisLine={false} tickLine={false} />
-                                <RechartsTooltip 
-                                  contentStyle={{ backgroundColor: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }}
-                                  labelStyle={{ fontWeight: 'bold', color: '#1e293b' }}
-                                />
-                                <Legend wrapperStyle={{ paddingTop: '15px', fontSize: '12px' }} />
-                                <Area type="monotone" name="Lượt xem trang (Page Views)" dataKey="page_views" stroke="#3b82f6" strokeWidth={2.5} fillOpacity={1} fill="url(#colorPageViews)" />
-                                <Area type="monotone" name="Khách truy cập độc nhất (Visitors)" dataKey="visitors" stroke="#10b981" strokeWidth={2.5} fillOpacity={1} fill="url(#colorVisitors)" />
-                                <Area type="monotone" name="Yêu cầu tư vấn (Chats)" dataKey="chats" stroke="#f43f5e" strokeWidth={2.5} fillOpacity={1} fill="url(#colorChats)" />
-                              </AreaChart>
-                            ) : websiteChartType === 'line' ? (
-                              <LineChart data={filteredChartData}>
-                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9"/>
-                                <XAxis dataKey="date" tick={{fontSize: 11, fill: '#64748b'}} tickMargin={8} minTickGap={20} />
-                                <YAxis tick={{fontSize: 11, fill: '#64748b'}} axisLine={false} tickLine={false} />
-                                <RechartsTooltip 
-                                  contentStyle={{ backgroundColor: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }}
-                                />
-                                <Legend wrapperStyle={{ paddingTop: '15px', fontSize: '12px' }} />
-                                <Line type="monotone" name="Lượt xem trang (Page Views)" dataKey="page_views" stroke="#3b82f6" strokeWidth={3} dot={{r: 3}} activeDot={{r: 6}} />
-                                <Line type="monotone" name="Khách truy cập độc nhất (Visitors)" dataKey="visitors" stroke="#10b981" strokeWidth={3} dot={{r: 3}} activeDot={{r: 6}} />
-                                <Line type="monotone" name="Yêu cầu tư vấn (Chats)" dataKey="chats" stroke="#f43f5e" strokeWidth={3} dot={{r: 3}} activeDot={{r: 6}} />
-                              </LineChart>
-                            ) : (
-                              <BarChart data={filteredChartData}>
-                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9"/>
-                                <XAxis dataKey="date" tick={{fontSize: 11, fill: '#64748b'}} tickMargin={8} minTickGap={20} />
-                                <YAxis tick={{fontSize: 11, fill: '#64748b'}} axisLine={false} tickLine={false} />
-                                <RechartsTooltip 
-                                  contentStyle={{ backgroundColor: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }}
-                                />
-                                <Legend wrapperStyle={{ paddingTop: '15px', fontSize: '12px' }} />
-                                <Bar name="Lượt xem trang" dataKey="page_views" fill="#3b82f6" radius={[4, 4, 0, 0]} />
-                                <Bar name="Khách truy cập" dataKey="visitors" fill="#10b981" radius={[4, 4, 0, 0]} />
-                                <Bar name="Yêu cầu tư vấn" dataKey="chats" fill="#f43f5e" radius={[4, 4, 0, 0]} />
-                              </BarChart>
-                            )}
-                          </ResponsiveContainer>
-                        </div>
-                      </div>
+                      <WebsiteTrafficChart
+                        data={filteredChartData}
+                        chartType={websiteChartType}
+                        onChartTypeChange={setWebsiteChartType}
+                      />
 
                       {/* Chart 2 & 3: Hiệu Suất Các Dịch Vụ Pháp Lý */}
-                      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                        {/* Bar Chart - So sánh Số vụ việc & Doanh thu các Dịch vụ */}
-                        <div className="lg:col-span-2 bg-white p-6 rounded-xl border border-gray-100 shadow-sm">
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-                            <div>
-                              <h4 className="font-bold text-lg text-[var(--color-text-dark)] flex items-center gap-2">
-                                <Briefcase className="text-[var(--color-primary)]" size={20} />
-                                Đánh Giá Hiệu Suất Các Dịch Vụ Pháp Lý
-                              </h4>
-                              <p className="text-xs text-gray-500 mt-0.5">So sánh khối lượng hồ sơ và doanh thu đã được ghi nhận</p>
-                            </div>
-
-                            <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-lg text-xs font-medium">
-                              <button
-                                type="button"
-                                onClick={() => setServiceChartMetric('cases')}
-                                className={`px-2.5 py-1 rounded transition-all cursor-pointer ${serviceChartMetric === 'cases' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-500'}`}
-                              >
-                                Số vụ việc
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setServiceChartMetric('revenue')}
-                                className={`px-2.5 py-1 rounded transition-all cursor-pointer ${serviceChartMetric === 'revenue' ? 'bg-white text-gray-900 shadow-xs font-bold' : 'text-gray-500'}`}
-                              >
-                                Doanh thu (Tr VNĐ)
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="h-80 w-full">
-                            <ResponsiveContainer width="100%" height="100%">
-                              <BarChart data={legalPerfData.map((item: any) => ({
-                                ...item,
-                                revenueInMillions: Math.round(item.revenue / 1000000)
-                              }))} margin={{ top: 10, right: 10, left: 10, bottom: 25 }}>
-                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9"/>
-                                <XAxis 
-                                  dataKey="name" 
-                                  tick={{fontSize: 10, fill: '#64748b'}} 
-                                  interval={0}
-                                  angle={-15}
-                                  textAnchor="end"
-                                />
-                                <YAxis tick={{fontSize: 11, fill: '#64748b'}} axisLine={false} tickLine={false} />
-                                <RechartsTooltip 
-                                  formatter={(value: any, name: any) => {
-                                    if (name.includes('Doanh thu')) return [`${value.toLocaleString()} Triệu VNĐ`, 'Doanh Thu'];
-                                    return [`${value} Hồ sơ`, 'Số Vụ Việc'];
-                                  }}
-                                  contentStyle={{ backgroundColor: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }}
-                                />
-                                {serviceChartMetric === 'cases' && (
-                                  <Bar name="Số vụ việc / Hồ sơ" dataKey="casesCount" fill="var(--color-primary)" radius={[6, 6, 0, 0]}>
-                                    {legalPerfData.map((entry: any, index: number) => (
-                                      <Cell key={`cell-${index}`} fill={entry.color || 'var(--color-primary)'} />
-                                    ))}
-                                  </Bar>
-                                )}
-                                {serviceChartMetric === 'revenue' && (
-                                  <Bar name="Doanh thu (Triệu VNĐ)" dataKey="revenueInMillions" fill="#10b981" radius={[6, 6, 0, 0]}>
-                                    {legalPerfData.map((entry: any, index: number) => (
-                                      <Cell key={`cell-${index}`} fill={entry.color || '#10b981'} />
-                                    ))}
-                                  </Bar>
-                                )}
-                              </BarChart>
-                            </ResponsiveContainer>
-                          </div>
-                        </div>
-
-                        {/* Pie Chart - Phân Bổ Tỷ Trọng Doanh Thu Theo Dịch Vụ */}
-                        <div className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm flex flex-col justify-between">
-                          <div>
-                            <h4 className="font-bold text-lg text-[var(--color-text-dark)] flex items-center gap-2">
-                              <Scale className="text-[var(--color-primary)]" size={20} />
-                              Cơ Cấu Doanh Thu
-                            </h4>
-                            <p className="text-xs text-gray-500 mt-0.5">Tỷ trọng đóng góp doanh thu của các nhóm dịch vụ pháp lý</p>
-                          </div>
-
-                          <div className="h-52 my-2 w-full flex items-center justify-center">
-                            <ResponsiveContainer width="100%" height="100%">
-                              <PieChart>
-                                <Pie
-                                  data={legalPerfData.map((item: any) => ({
-                                    name: item.name,
-                                    value: item.revenue
-                                  }))}
-                                  cx="50%"
-                                  cy="50%"
-                                  innerRadius={50}
-                                  outerRadius={75}
-                                  paddingAngle={4}
-                                  dataKey="value"
-                                >
-                                  {legalPerfData.map((entry: any, index: number) => (
-                                    <Cell key={`pie-cell-${index}`} fill={entry.color || '#3b82f6'} />
-                                  ))}
-                                </Pie>
-                                <RechartsTooltip 
-                                  formatter={(val: any) => [`${(val / 1000000).toLocaleString()} Tr VNĐ`, 'Doanh Thu']}
-                                />
-                              </PieChart>
-                            </ResponsiveContainer>
-                          </div>
-
-                          <div className="space-y-1.5 text-xs max-h-36 overflow-y-auto pr-1">
-                            {legalPerfData.map((item: any, idx: number) => (
-                              <div key={idx} className="flex items-center justify-between">
-                                <div className="flex items-center gap-2 truncate">
-                                  <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: item.color }}></span>
-                                  <span className="text-gray-700 truncate">{item.name}</span>
-                                </div>
-                                <span className="font-bold text-gray-900 flex-shrink-0 ml-2">
-                                  {(item.revenue / 1000000).toLocaleString()} Tr
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
+                      <ServicePerformanceCharts
+                        legalPerformance={legalPerfData}
+                        metric={serviceChartMetric}
+                        onMetricChange={setServiceChartMetric}
+                      />
 
                       {/* Chart 4: Xu Hướng Nhu Cầu Dịch Vụ Pháp Lý Theo Tháng */}
-                      <div className="bg-white p-6 rounded-xl border border-gray-100 shadow-sm">
-                        <div className="flex items-center justify-between mb-6">
-                          <div>
-                            <h4 className="font-bold text-lg text-[var(--color-text-dark)] flex items-center gap-2">
-                              <Calendar className="text-[var(--color-primary)]" size={20} />
-                              Xu Hướng Nhu Cầu Tư Vấn Theo Tháng
-                            </h4>
-                            <p className="text-xs text-gray-500 mt-0.5">Thống kê sự tăng trưởng lượt đăng ký tư vấn từng nhóm dịch vụ pháp lý qua các tháng</p>
-                          </div>
-                        </div>
-
-                        <div className="h-72 w-full">
-                          <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={monthlyTrendData}>
-                              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9"/>
-                              <XAxis dataKey="month" tick={{fontSize: 12, fill: '#64748b'}} />
-                              <YAxis tick={{fontSize: 11, fill: '#64748b'}} axisLine={false} tickLine={false} />
-                              <RechartsTooltip 
-                                contentStyle={{ backgroundColor: '#ffffff', borderRadius: '10px', border: '1px solid #e2e8f0', boxShadow: '0 10px 15px -3px rgba(0,0,0,0.1)' }}
-                              />
-                              <Legend wrapperStyle={{ paddingTop: '15px', fontSize: '12px' }} />
-                              <Bar name="Tranh tụng" dataKey="Tranh tụng" fill="#a855f7" stackId="a" />
-                              <Bar name="Tư vấn Pháp luật" dataKey="Tư vấn Pháp luật" fill="#3b82f6" stackId="a" />
-                              <Bar name="Đại diện Ngoài tố tụng" dataKey="Đại diện Ngoài tố tụng" fill="#06b6d4" stackId="a" />
-                              <Bar name="Pháp chế & Nội bộ" dataKey="Pháp chế & Nội bộ" fill="#10b981" stackId="a" />
-                              <Bar name="Trọng tài & Hòa giải" dataKey="Trọng tài & Hòa giải" fill="#f59e0b" stackId="a" radius={[6, 6, 0, 0]} />
-                              <Bar name="Chưa phân loại" dataKey="Chưa phân loại" fill="#94a3b8" stackId="a" radius={[6, 6, 0, 0]} />
-                            </BarChart>
-                          </ResponsiveContainer>
-                        </div>
-                      </div>
+                      <MonthlyDemandChart data={monthlyTrendData} />
 
                       {/* Bảng Chi Tiết Hiệu Suất Dịch Vụ Pháp Lý */}
-                      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
-                        <div className="p-6 border-b border-gray-100 flex items-center justify-between">
-                          <div>
-                            <h4 className="font-bold text-lg text-[var(--color-text-dark)]">Bảng Báo Cáo Hiệu Suất Chi Tiết Dịch Vụ Pháp Lý</h4>
-                            <p className="text-xs text-gray-500 mt-0.5">Tổng hợp số hồ sơ, hồ sơ đang xử lý và doanh thu đã được ghi nhận</p>
-                          </div>
-                        </div>
-
-                        <div className="overflow-x-auto">
-                          <table className="w-full text-left text-sm">
-                            <thead className="bg-gray-50 text-xs font-semibold text-gray-600 uppercase tracking-wider">
-                              <tr>
-                                <th className="px-6 py-3.5">Dịch Vụ Pháp Lý</th>
-                                <th className="px-6 py-3.5 text-center">Số Vụ Việc / Hồ Sơ</th>
-                                <th className="px-6 py-3.5 text-center">Đang Tư Vấn</th>
-                                <th className="px-6 py-3.5 text-right">Doanh Thu Đã Ghi Nhận</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-gray-100">
-                              {legalPerfData.map((item: any, idx: number) => (
-                                <tr key={idx} className="hover:bg-gray-50/80 transition-colors">
-                                  <td className="px-6 py-4 font-semibold text-gray-900 flex items-center gap-2.5">
-                                    <span className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: item.color }}></span>
-                                    {item.name}
-                                  </td>
-                                  <td className="px-6 py-4 text-center font-bold text-gray-800">
-                                    {item.casesCount}
-                                  </td>
-                                  <td className="px-6 py-4 text-center">
-                                    <span className="px-2.5 py-1 bg-blue-50 text-blue-700 font-semibold text-xs rounded-full">
-                                      {item.activeConsultations} hồ sơ
-                                    </span>
-                                  </td>
-                                  <td className="px-6 py-4 text-right font-bold text-emerald-600">
-                                    {(item.revenue / 1000000).toLocaleString()} Tr VNĐ
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
+                      <LegalPerformanceReport items={legalPerfData} />
 
                     </div>
                   )}
 
-                  {/* Users Tab */}
-                  {activeTab === 'users' && canManageUsers && (
-                    <div className="space-y-6">
-                      {/* ... existing users content ... */}
-                      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                        <div>
-                          <h3 className="text-xl font-bold text-[var(--color-text-dark)]">Quản lý tài khoản & Phân quyền</h3>
-                          <p className="text-sm text-gray-500">Quản lý thông tin tài khoản nhân sự và điều chỉnh quyền truy cập phòng ban</p>
-                        </div>
-                        {!isAdding && !editingUser && (
-                          <div className="flex gap-2">
-                            {usersSubTab === 'list' && (
-                              <button
-                                onClick={() => {
-                                  setEditingUser({ id: 0, username: '', name: '', role: 'user', password: '', practice_areas: '' });
-                                  setIsAdding(true);
-                                }}
-                                className="flex items-center gap-2 px-4 py-2 bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-light)] transition-colors text-sm font-semibold cursor-pointer shadow-sm"
-                              >
-                                <Plus size={18} /> Thêm mới
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      {!isAdding && !editingUser && (
-                        <div className="flex border-b border-gray-200">
-                          <button
-                            onClick={() => setUsersSubTab('list')}
-                            className={`px-4 py-2 font-medium text-sm border-b-2 transition-colors cursor-pointer ${
-                              usersSubTab === 'list'
-                                ? 'border-[var(--color-primary)] text-[var(--color-primary)] font-semibold'
-                                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-                            }`}
-                          >
-                            Danh sách tài khoản
-                          </button>
-                          <button
-                            onClick={() => setUsersSubTab('vertical')}
-                            className={`px-4 py-2 font-medium text-sm border-b-2 transition-colors cursor-pointer ${
-                              usersSubTab === 'vertical'
-                                ? 'border-[var(--color-primary)] text-[var(--color-primary)] font-semibold'
-                                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-                            }`}
-                          >
-                            Phân quyền dọc · Chức danh
-                          </button>
-                          <button
-                            onClick={() => setUsersSubTab('horizontal')}
-                            className={`px-4 py-2 font-medium text-sm border-b-2 transition-colors cursor-pointer ${
-                              usersSubTab === 'horizontal'
-                                ? 'border-[var(--color-primary)] text-[var(--color-primary)] font-semibold'
-                                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-                            }`}
-                          >
-                            Phân quyền ngang · Phòng ban
-                          </button>
-                        </div>
-                      )}
-
-                      {(isAdding || editingUser) ? (
-                        <form onSubmit={handleSaveUser} className="bg-white p-6 rounded-lg shadow-md space-y-4">
-                          <h4 className="font-bold text-lg mb-4">{isAdding ? 'Thêm người dùng mới' : 'Chỉnh sửa người dùng'}</h4>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Tên đăng nhập</label>
-                              <div className="relative">
-                                <Type className="absolute left-3 top-3 text-gray-400" size={18} />
-                                <input
-                                  type="text"
-                                  required
-                                  value={editingUser?.username || ''}
-                                  onChange={(e) => setEditingUser({ ...editingUser!, username: e.target.value })}
-                                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                                />
-                              </div>
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Họ và tên</label>
-                              <div className="relative">
-                                <Type className="absolute left-3 top-3 text-gray-400" size={18} />
-                                <input
-                                  type="text"
-                                  required
-                                  value={editingUser?.name || ''}
-                                  onChange={(e) => setEditingUser({ ...editingUser!, name: e.target.value })}
-                                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                                />
-                              </div>
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Mật khẩu {editingUser?.id ? '(Để trống nếu không đổi)' : ''}</label>
-                              <div className="relative">
-                                <Type className="absolute left-3 top-3 text-gray-400" size={18} />
-                                <input
-                                  type="password"
-                                  required={!editingUser?.id}
-                                  value={editingUser?.password || ''}
-                                  onChange={(e) => setEditingUser({ ...editingUser!, password: e.target.value })}
-                                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                                />
-                              </div>
-                              {editingUser?.password && <PasswordStrengthMeter password={editingUser.password} />}
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Vai trò</label>
-                              <select
-                                value={editingUser?.role || 'user'}
-                                onChange={(e) => {
-                                  const newRole = e.target.value;
-                                  const filtered = getFilteredPracticeAreas(newRole, editingUser?.title || '');
-                                  let newAreas = editingUser?.practice_areas || '';
-                                  if (!newAreas && filtered.length > 0 && !['admin', 'director', 'deputyDirector', 'deputy_director'].includes(newRole)) {
-                                    newAreas = filtered[0].key;
-                                  }
-                                  setEditingUser({ ...editingUser!, role: newRole, practice_areas: newAreas });
-                                }}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                              >
-                                <option value="admin">Admin (Quản trị viên)</option>
-                                <option value="director">Director (Giám đốc)</option>
-                                <option value="deputyDirector">Deputy Director (Phó giám đốc)</option>
-                                <option value="head_of_department">Head of Department (Trưởng phòng)</option>
-                                <option value="manager">Manager (Quản lý)</option>
-                                <option value="prosecutor">Quality Controller (Kiểm soát chất lượng)</option>
-                                <option value="controller">Controller (Kiểm soát viên)</option>
-                                <option value="lawyer">Lawyer (Luật sư)</option>
-                                <option value="specialist">Specialist (Chuyên viên pháp lý)</option>
-                                <option value="legal_associate">Legal Associate (Trợ lý pháp lý)</option>
-                                <option value="accountant">Accountant (Kế toán)</option>
-                                <option value="editor">Editor (Biên tập viên)</option>
-                                <option value="trainee_lawyer">Trainee Lawyer (Luật sư Tập sự)</option>
-                                <option value="legal_intern">Legal Intern (Thực tập sinh)</option>
-                                <option value="consultant">Consultant (Nhân viên tư vấn)</option>
-                                <option value="uploader">Uploader (IT - Quản trị hồ sơ)</option>
-                                <option value="user">User (Người dùng)</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Chức danh</label>
-                              <select
-                                value={editingUser?.title || ''}
-                                onChange={(e) => {
-                                  const newTitle = e.target.value;
-                                  setEditingUser(prev => {
-                                    if (!prev) return prev;
-                                    const nextId = prev.id || (users.length > 0 ? Math.max(...users.map(u => u.id)) + 1 : 1);
-                                    
-                                    const filtered = getFilteredPracticeAreas(prev.role || 'user', newTitle);
-                                    let newAreas = prev.practice_areas || '';
-                                    if (!newAreas && filtered.length > 0 && !['admin', 'director', 'deputyDirector', 'deputy_director'].includes(prev.role || '')) {
-                                      newAreas = filtered[0].key;
-                                    }
-
-                                    return {
-                                      ...prev,
-                                      title: newTitle,
-                                      practice_areas: newAreas,
-                                      staff_code: prev.id && prev.staff_code ? prev.staff_code : generateStaffCode(newTitle, nextId)
-                                    };
-                                  });
-                                }}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                              >
-                                <option value="">Chọn chức danh</option>
-                                {SYSTEM_TITLES.map((title, index) => (
-                                  <option key={index} value={title}>{title}</option>
-                                ))}
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Mã nhân sự</label>
-                              <input
-                                type="text"
-                                value={editingUser?.staff_code || ''}
-                                onChange={(e) => setEditingUser(prev => prev ? { ...prev, staff_code: e.target.value } : prev)}
-                                placeholder="(Sẽ tạo tự động theo chức danh)"
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Bảng lương</label>
-                              <input
-                                type="text"
-                                value={editingUser?.salary ? Number(String(editingUser.salary).replace(/[^0-9]/g, '')).toLocaleString('en-US') : ''}
-                                onChange={(e) => setEditingUser({ ...editingUser!, salary: e.target.value.replace(/[^0-9]/g, '') })}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none font-mono"
-                                placeholder="VD: 10,000,000"
-                              />
-                              {(editingUser?.salary && Number(String(editingUser.salary).replace(/[^0-9]/g, '')) > 0) ? (
-                                <p className="text-xs text-gray-500 mt-1 italic">
-                                  Bằng chữ: {numberToWords(Number(String(editingUser.salary).replace(/[^0-9]/g, '')))}
-                                </p>
-                              ) : null}
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Phần thưởng (Bonus)</label>
-                              <input
-                                type="text"
-                                value={editingUser?.bonus ? Number(String(editingUser.bonus).replace(/[^0-9]/g, '')).toLocaleString('en-US') : ''}
-                                onChange={(e) => setEditingUser({ ...editingUser!, bonus: e.target.value.replace(/[^0-9]/g, '') })}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none font-mono"
-                                placeholder="VD: 2,000,000"
-                              />
-                              {(editingUser?.bonus && Number(String(editingUser.bonus).replace(/[^0-9]/g, '')) > 0) ? (
-                                <p className="text-xs text-gray-500 mt-1 italic">
-                                  Bằng chữ: {numberToWords(Number(String(editingUser.bonus).replace(/[^0-9]/g, '')))}
-                                </p>
-                              ) : null}
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Chi nhánh</label>
-                              <select
-                                value={editingUser?.branch || ''}
-                                onChange={(e) => setEditingUser({ ...editingUser!, branch: e.target.value })}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                              >
-                                <option value="">-- Chọn chi nhánh --</option>
-                                {offices && offices.length > 0 ? (
-                                  offices.map((off: any) => (
-                                    <option key={off.id} value={off.name}>
-                                      {off.name}
-                                    </option>
-                                  ))
-                                ) : (
-                                  <>
-                                    <option value="Chi nhánh Hà Nội">Chi nhánh Hà Nội</option>
-                                    <option value="Chi nhánh Đà Nẵng">Chi nhánh Đà Nẵng</option>
-                                    <option value="Trụ sở chính TP. Hồ Chí Minh">Trụ sở chính TP. Hồ Chí Minh</option>
-                                  </>
-                                )}
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Ngày vào làm</label>
-                              <DatePickerInput
-                                value={editingUser?.start_date || ''}
-                                onChange={(val: string) => setEditingUser({ ...editingUser!, start_date: val })}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Loại HĐLĐ</label>
-                              <select
-                                value={editingUser?.contract_type || ''}
-                                onChange={(e) => setEditingUser({ ...editingUser!, contract_type: e.target.value })}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none bg-white font-medium text-slate-800"
-                              >
-                                <option value="">-- Chọn loại hợp đồng --</option>
-                                <option value="Chính thức">Chính thức</option>
-                                <option value="Thử việc">Thử việc</option>
-                                <option value="Cộng tác viên">Cộng tác viên</option>
-                                <option value="Thời vụ">Thời vụ</option>
-                                <option value="Khác">Khác</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Ngày ký HĐLĐ</label>
-                              <DatePickerInput
-                                value={editingUser?.contract_sign_date || ''}
-                                onChange={(val: string) => setEditingUser({ ...editingUser!, contract_sign_date: val })}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Người quản lý trực tiếp</label>
-                              <select
-                                value={editingUser?.manager_id || ''}
-                                onChange={(e) => setEditingUser({ ...editingUser!, manager_id: e.target.value })}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none bg-white text-slate-800 font-medium"
-                              >
-                                <option value="">-- Không có (Hoặc tự quản lý) --</option>
-                                {users
-                                  .filter((u: any) => u.id !== editingUser?.id && u.role !== 'admin' && u.username !== 'admin' && ["director", "deputy_director", "deputyDirector", "head_of_department", "manager", "controller"].includes(u.role))
-                                  .map((u: any) => (
-                                    <option key={u.id} value={u.id}>{u.name} ({u.title || u.role})</option>
-                                  ))}
-                              </select>
-                            </div>
-
-                            {/* Phòng, Ban / Lĩnh vực chuyên môn */}
-                            <div className="relative">
-                              <label className="block text-sm font-medium text-gray-700 mb-1">Phòng, Ban / Lĩnh vực chuyên môn</label>
-                              <button
-                                type="button"
-                                onClick={() => setShowPracticeDropdown(!showPracticeDropdown)}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none bg-white text-slate-800 font-medium text-left flex justify-between items-center cursor-pointer min-h-[42px]"
-                              >
-                                <span className="truncate">
-                                  {editingUser?.practice_areas ? (
-                                    editingUser.practice_areas.split(',').filter(Boolean).map((key: string) => {
-                                      const areaObj = PRACTICE_AREAS.find(pa => pa.key === key);
-                                      return areaObj ? areaObj.label : key;
-                                    }).join(', ')
-                                  ) : '-- Chọn phòng ban / lĩnh vực chuyên môn --'}
-                                </span>
-                                <ChevronDown size={18} className={`text-gray-500 transition-transform ${showPracticeDropdown ? 'rotate-180' : ''}`} />
-                              </button>
-                              {showPracticeDropdown && (
-                                <>
-                                  <div 
-                                    className="fixed inset-0 z-40" 
-                                    onClick={() => setShowPracticeDropdown(false)} 
-                                  />
-                                  <div className="absolute right-0 left-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-xl z-50 max-h-80 overflow-y-auto p-3 space-y-3">
-                                    {(() => {
-                                      const filtered = getFilteredPracticeAreas(editingUser?.role || 'user', editingUser?.title || '');
-                                      const currentKeys = editingUser?.practice_areas ? editingUser.practice_areas.split(',').filter(Boolean) : [];
-                                      const displayedAreas = PRACTICE_AREAS.filter(area => 
-                                        filtered.some(fa => fa.key === area.key) || currentKeys.includes(area.key)
-                                      );
-                                      return displayedAreas.map((area) => {
-                                        const currentAreas = editingUser?.practice_areas ? editingUser.practice_areas.split(',').filter(Boolean) : [];
-                                        const isChecked = currentAreas.includes(area.key);
-                                        return (
-                                          <label key={area.key} className="flex items-start gap-3 p-2 rounded-lg hover:bg-slate-50 cursor-pointer transition-colors border border-transparent hover:border-slate-100">
-                                            <input
-                                              type="checkbox"
-                                              checked={isChecked}
-                                              onChange={(e) => {
-                                                let newAreas: string[];
-                                                if (e.target.checked) {
-                                                  newAreas = [...currentAreas, area.key];
-                                                } else {
-                                                  newAreas = currentAreas.filter(k => k !== area.key);
-                                                }
-                                                setEditingUser({ ...editingUser!, practice_areas: newAreas.join(',') });
-                                              }}
-                                              className="mt-1 rounded border-gray-300 text-[var(--color-primary)] focus:ring-[var(--color-primary)] h-4 w-4 shrink-0"
-                                            />
-                                            <div className="flex flex-col">
-                                              <span className="font-semibold text-slate-800 text-sm">{area.label}</span>
-                                            </div>
-                                          </label>
-                                        );
-                                      });
-                                    })()}
-                                  </div>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                          <div className="flex justify-end gap-3 pt-4">
-                            <button
-                              type="button"
-                              onClick={() => { setEditingUser(null); setIsAdding(false); }}
-                              className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-                            >
-                              Hủy bỏ
-                            </button>
-                            <button
-                              type="submit"
-                              className="flex items-center gap-2 px-6 py-2 bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-light)] transition-colors"
-                            >
-                              <Save size={18} /> Lưu thay đổi
-                            </button>
-                          </div>
-                        </form>
-                      ) : usersSubTab === 'vertical' ? (
-                        <RolePermissionsMatrix />
-                      ) : usersSubTab === 'horizontal' ? (
-                        <div className="bg-white p-6 rounded-lg shadow-md border border-gray-100 space-y-6">
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 pb-4">
-                            <div>
-                              <h4 className="font-bold text-lg text-slate-800">Ma trận phân quyền theo Phòng ban</h4>
-                              <p className="text-sm text-slate-500">Cấu hình các module chức năng được phép truy cập cho từng phòng ban chuyên môn và vận hành.</p>
-                            </div>
-                            <div className="flex gap-2">
-                              <button
-                                onClick={() => {
-                                  if (confirm('Bạn có chắc chắn muốn khôi phục ma trận quyền về mặc định không?')) {
-                                    setDepartmentPermissions(DEFAULT_DEPARTMENT_PERMISSIONS);
-                                    localStorage.setItem('dept_permissions', JSON.stringify(DEFAULT_DEPARTMENT_PERMISSIONS));
-                                  }
-                                }}
-                                className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors font-medium cursor-pointer"
-                              >
-                                Khôi phục mặc định
-                              </button>
-                              <button
-                                onClick={() => {
-                                  localStorage.setItem('dept_permissions', JSON.stringify(departmentPermissions));
-                                  alert('Đã lưu cấu hình ma trận phân quyền phòng ban thành công!');
-                                }}
-                                className="px-4 py-2 text-sm bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-light)] transition-colors font-semibold cursor-pointer flex items-center gap-1.5 shadow-sm"
-                              >
-                                <Save size={16} /> Lưu ma trận
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Legend / Info card */}
-                          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-slate-50 p-4 rounded-lg text-sm text-slate-600">
-                            <div className="flex items-start gap-2">
-                              <div className="w-4 h-4 rounded bg-emerald-500 shrink-0 mt-0.5 flex items-center justify-center text-white text-[10px]">✓</div>
-                              <div>
-                                <span className="font-semibold text-slate-700">Có quyền truy cập:</span> Nhân sự thuộc phòng ban này sẽ được tự động kích hoạt module tương ứng trên ERP.
-                              </div>
-                            </div>
-                            <div className="flex items-start gap-2">
-                              <div className="w-4 h-4 rounded border border-gray-300 bg-white shrink-0 mt-0.5" />
-                              <div>
-                                <span className="font-semibold text-slate-700">Không có quyền:</span> Module sẽ bị ẩn hoặc chặn quyền truy cập đối với các tài khoản thông thường.
-                              </div>
-                            </div>
-                            <div className="flex items-start gap-2">
-                              <span className="text-blue-500 shrink-0 font-bold">★</span>
-                              <div>
-                                <span className="font-semibold text-slate-700">Quản trị viên & Ban Giám đốc:</span> Mặc định luôn có toàn quyền truy cập bất kể cấu hình ma trận.
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Main Matrix Table */}
-                          <div className="overflow-x-auto border border-gray-200 rounded-lg shadow-sm">
-                            <table className="w-full text-left border-collapse">
-                              <thead>
-                                <tr className="bg-slate-100 text-slate-700 uppercase text-xs font-bold border-b border-gray-200">
-                                  <th className="p-4 min-w-[200px] bg-slate-100 sticky left-0 z-10 border-r border-gray-200">Phòng ban / Bộ phận</th>
-                                  {PERMISSION_KEYS.map((perm) => (
-                                    <th key={perm.key} className="p-4 text-center min-w-[130px] border-r border-gray-200" title={perm.desc}>
-                                      <div className="flex flex-col items-center gap-0.5">
-                                        <span className="whitespace-nowrap">{perm.label}</span>
-                                        <span className="text-[10px] text-gray-400 normal-case font-normal max-w-[110px] line-clamp-1">{perm.desc}</span>
-                                      </div>
-                                    </th>
-                                  ))}
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-gray-100 text-sm">
-                                {Object.keys(departmentPermissions).map((deptKey) => {
-                                  const dept = departmentPermissions[deptKey];
-                                  return (
-                                    <tr key={deptKey} className="hover:bg-slate-50 transition-colors">
-                                      <td className="p-4 font-semibold text-slate-800 bg-white sticky left-0 z-10 border-r border-gray-200 shadow-[2px_0_5px_rgba(0,0,0,0.02)]">
-                                        <div className="flex flex-col">
-                                          <span>{dept.label}</span>
-                                          <span className="text-xs text-gray-400 font-normal">@{deptKey}</span>
-                                        </div>
-                                      </td>
-                                      {PERMISSION_KEYS.map((perm) => {
-                                        const hasAccess = dept.permissions[perm.key];
-                                        const isBgdoc = deptKey === 'ban_giam_doc';
-                                        return (
-                                          <td key={perm.key} className="p-4 text-center border-r border-gray-200">
-                                            <label className="inline-flex items-center justify-center cursor-pointer p-2 rounded-lg hover:bg-slate-100 transition-colors">
-                                              <input
-                                                type="checkbox"
-                                                checked={hasAccess}
-                                                disabled={isBgdoc} // Management always has access
-                                                onChange={(e) => {
-                                                  const updatedPermissions = {
-                                                    ...departmentPermissions,
-                                                    [deptKey]: {
-                                                      ...dept,
-                                                      permissions: {
-                                                        ...dept.permissions,
-                                                        [perm.key]: e.target.checked
-                                                      }
-                                                    }
-                                                  };
-                                                  setDepartmentPermissions(updatedPermissions);
-                                                }}
-                                                className={`rounded border-gray-300 text-[var(--color-primary)] focus:ring-[var(--color-primary)] h-5 w-5 ${isBgdoc ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
-                                              />
-                                            </label>
-                                          </td>
-                                        );
-                                      })}
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
-
-                          {/* Notice footer */}
-                          <p className="text-xs text-gray-400 italic text-right mt-2">
-                            * Cấu hình ma trận được áp dụng ngay lập tức cho các phân hệ ERP tương ứng của nhân sự sau khi lưu.
-                          </p>
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                          {[...users]
-                            .filter(u => (u.role || '').toLowerCase() !== 'client')
-                            .sort((a, b) => (isAdminAccount(a) ? -1 : 0) - (isAdminAccount(b) ? -1 : 0))
-                            .map((u) => (
-                            <div key={u.id} className="bg-white p-4 rounded-lg shadow-sm border border-gray-100 flex flex-col justify-between">
-                              <div>
-                                <div className="flex items-center gap-2 mb-2 flex-wrap">
-                                  <span className={`px-2 py-1 rounded-lg text-xs font-bold ${u.role === 'pending' || !u.role ? 'bg-yellow-100 text-yellow-700 border border-yellow-200' : 'bg-emerald-100 text-emerald-700 border border-emerald-200 flex items-center gap-1'}`}>
-                                    {u.role === 'pending' || !u.role ? (
-                                      <>
-                                        <span className="w-1.5 h-1.5 rounded-full bg-yellow-500 inline-block animate-pulse"></span> Pending
-                                      </>
-                                    ) : (
-                                      <>
-                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span> Live
-                                      </>
-                                    )}
-                                  </span>
-                                  <span className={`px-2 py-1 rounded-lg text-xs font-bold ${u.role === 'admin' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}`}>
-                                    {u.role === 'admin' ? 'ADMIN' : 'USER'}
-                                  </span>
-                                  {u.title && (
-                                    <span className="px-2 py-1 rounded-lg text-xs font-bold bg-gray-100 text-gray-700">
-                                      {translateRole(u.title, language)}
-                                    </span>
-                                  )}
-                                  {!u.title && u.role && (
-                                    <span className="px-2 py-1 rounded-lg text-xs font-bold bg-gray-100 text-gray-700">
-                                      {translateRole(ROLE_NAMES[u.role] || u.role, language)}
-                                    </span>
-                                  )}
-                                </div>
-                                <h4 className="font-bold text-[var(--color-text-dark)] mb-1">
-                                  {u.name}
-                                </h4>
-                                <p className="text-sm text-gray-600">@{u.username}</p>
-                                {u.practice_areas && (
-                                  <div className="flex flex-wrap gap-1 mt-2">
-                                    {u.practice_areas.split(',').filter(Boolean).map((areaKey: string) => {
-                                      const areaObj = PRACTICE_AREAS.find(pa => pa.key === areaKey);
-                                      return areaObj ? (
-                                        <span key={areaKey} className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-xs font-semibold" title={areaObj.desc}>
-                                          {areaObj.label}
-                                        </span>
-                                      ) : null;
-                                    })}
-                                  </div>
-                                )}
-                                
-                                {canManageUsers && (u.salary || u.bonus) && (
-                                  <div className="mt-3 p-3 bg-gray-50 rounded-lg text-sm border border-gray-100">
-                                    {u.salary && (
-                                      <div className="flex justify-between mb-1">
-                                        <span className="text-gray-600">Lương:</span>
-                                        <span className="font-semibold text-[var(--color-text-dark)]">{Number(String(u.salary).replace(/[^0-9]/g, '')).toLocaleString('en-US')} VNĐ</span>
-                                      </div>
-                                    )}
-                                    {u.bonus && (
-                                      <div className="flex justify-between">
-                                        <span className="text-gray-600">Thưởng:</span>
-                                        <span className="font-semibold text-green-600">{Number(String(u.bonus).replace(/[^0-9]/g, '')).toLocaleString('en-US')} VNĐ</span>
-                                      </div>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                              <div className="flex justify-end gap-2 mt-4 pt-4 border-t border-gray-100">
-                                {!isAdminAccount(u) && (
-                                  <button
-                                    onClick={() => handleResetUserAccount(u.id)}
-                                    className="p-2 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
-                                    title="Khôi phục tài khoản (Reset mật khẩu & Thiết bị)"
-                                  >
-                                    <RefreshCw size={18} />
-                                  </button>
-                                )}
-                                <button
-                                  onClick={() => setEditingUser({ ...u, password: '' })}
-                                  className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                                >
-                                  <Edit2 size={18} />
-                                </button>
-                                {!isAdminAccount(u) && (
-                                  <button
-                                    onClick={() => handleDeleteUser(u.id)}
-                                    className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                                  >
-                                    <Trash2 size={18} />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                  {activeTab === 'users' && canAccessUserWorkspace && (
+                    <UsersManagementTab
+                      users={users}
+                      editingUser={editingUser}
+                      usersSubTab={usersSubTab}
+                      setUsersSubTab={setUsersSubTab}
+                      isAdding={isAdding}
+                      setIsAdding={setIsAdding}
+                      setEditingUser={setEditingUser}
+                      createOnlyUserAccounts={createOnlyUserAccounts}
+                      canManageUsers={canManageUsers}
+                      offices={offices}
+                      language={language}
+                      showPracticeDropdown={showPracticeDropdown}
+                      setShowPracticeDropdown={setShowPracticeDropdown}
+                      departmentPermissions={departmentPermissions}
+                      setDepartmentPermissions={setDepartmentPermissions}
+                      handleSaveUser={handleSaveUser}
+                      handleEmployeeAvatarUpload={handleEmployeeAvatarUpload}
+                      isUploadingEmployeeAvatar={isUploadingEmployeeAvatar}
+                      handleDeleteUser={handleDeleteUser}
+                      handleResetUserAccount={handleResetUserAccount}
+                      setBusinessCardUser={setBusinessCardUser}
+                      setEmployeeCardUser={setEmployeeCardUser}
+                      generateStaffCode={generateStaffCode}
+                    />
                   )}
 
 
@@ -6509,35 +4383,15 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                               <div className="space-y-1">
                                 <label className="block text-sm font-semibold text-slate-700">Tên văn phòng <span className="text-red-500">*</span></label>
-                                <input
-                                  type="text"
-                                  required
-                                  value={editingOffice?.name || ''}
-                                  onChange={e => setEditingOffice({ ...editingOffice, name: e.target.value })}
-                                  placeholder="Ví dụ: Chi nhánh Đà Nẵng"
-                                  className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-500 text-sm"
-                                />
+                                <input type="text" required value={editingOffice?.name || ''} onChange={e => setEditingOffice({ ...editingOffice, name: e.target.value })} placeholder="Ví dụ: Chi nhánh Đà Nẵng" className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-500 text-sm" />
                               </div>
-
                               <div className="space-y-1">
                                 <label className="block text-sm font-semibold text-slate-700">Tên viết tắt (hiển thị tab) <span className="text-red-500">*</span></label>
-                                <input
-                                  type="text"
-                                  required
-                                  value={editingOffice?.short_name || ''}
-                                  onChange={e => setEditingOffice({ ...editingOffice, short_name: e.target.value })}
-                                  placeholder="Ví dụ: Đà Nẵng"
-                                  className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-500 text-sm"
-                                />
+                                <input type="text" required value={editingOffice?.short_name || ''} onChange={e => setEditingOffice({ ...editingOffice, short_name: e.target.value })} placeholder="Ví dụ: Đà Nẵng" className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-500 text-sm" />
                               </div>
-
                               <div className="space-y-1">
                                 <label className="block text-sm font-semibold text-slate-700">Khu vực <span className="text-red-500">*</span></label>
-                                <select
-                                  value={editingOffice?.region || 'south'}
-                                  onChange={e => setEditingOffice({ ...editingOffice, region: e.target.value })}
-                                  className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-500 text-sm"
-                                >
+                                <select value={editingOffice?.region || 'south'} onChange={e => setEditingOffice({ ...editingOffice, region: e.target.value })} className="w-full px-3.5 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-500 text-sm">
                                   <option value="north">Miền Bắc</option>
                                   <option value="central">Miền Trung</option>
                                   <option value="south">Miền Nam</option>
@@ -6742,26 +4596,13 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                     <div className="space-y-6 animate-in fade-in duration-200">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <div>
-                          <h3 className="text-2xl font-bold text-slate-800 font-serif">Quản lý CMS & Thương hiệu Website</h3>
-                          <p className="text-slate-500 mt-1">Cấu hình Logo công ty, hình ảnh Banner Hero, hình ảnh Giới thiệu và thông tin liên hệ Hotline/Email</p>
+                          <h3 className="text-2xl font-bold text-slate-800 font-serif">Quản lý nội dung Website</h3>
+                          <p className="text-slate-500 mt-1">Cập nhật Banner Hero, nội dung Giới thiệu và thông tin liên hệ Hotline/Email</p>
                         </div>
                       </div>
 
                       {/* Sub-tabs bar for CMS */}
                       <div className="flex items-center gap-2 border-b border-slate-200 overflow-x-auto pb-3 custom-scrollbar">
-                        <button
-                          type="button"
-                          onClick={() => setCmsSubTab('logo')}
-                          className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 cursor-pointer transition-all whitespace-nowrap ${
-                            cmsSubTab === 'logo'
-                              ? 'bg-[var(--color-primary)] text-white shadow-md'
-                              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                          }`}
-                        >
-                          <ImageIcon size={16} />
-                          <span>1. Tải Logo Công Ty</span>
-                        </button>
-
                         <button
                           type="button"
                           onClick={() => setCmsSubTab('hero')}
@@ -6772,7 +4613,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                           }`}
                         >
                           <Layout size={16} />
-                          <span>2. Banner Hero</span>
+                          <span>1. Banner Hero</span>
                         </button>
 
                         <button
@@ -6785,7 +4626,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                           }`}
                         >
                           <FileText size={16} />
-                          <span>3. Hình ảnh Giới thiệu</span>
+                          <span>2. Hình ảnh Giới thiệu</span>
                         </button>
 
                         <button
@@ -6798,7 +4639,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                           }`}
                         >
                           <Phone size={16} />
-                          <span>4. Hotline & Mạng Xã Hội</span>
+                          <span>3. Hotline & Mạng Xã Hội</span>
                         </button>
                       </div>
 
@@ -6841,7 +4682,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                   </div>
                                   <div>
                                     <h4 className="text-base font-bold text-slate-800">Cấu hình Logo Hệ thống</h4>
-                                    <p className="text-xs text-slate-500">Tùy chỉnh riêng biệt logo hiển thị trên Website chính, thanh tiêu đề quản trị CMS (Hình 1) và cổng Khách Hàng (Hình 2)</p>
+                                    <p className="text-xs text-slate-500">Tùy chỉnh riêng biệt logo hiển thị trên Website chính, thanh tiêu đề quản trị CMS và cổng Khách Hàng</p>
                                   </div>
                                 </div>
 
@@ -6856,10 +4697,10 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                     <div className="space-y-3">
                                       <div>
                                         <label className="block text-[11px] font-semibold text-slate-600 mb-1">Tải ảnh lên từ máy tính</label>
-                                        <div className="flex items-center gap-3">
+                                        <div className="flex flex-wrap items-center gap-2">
                                           <label className="px-3.5 py-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 rounded-lg font-bold text-xs cursor-pointer flex items-center gap-1.5 transition-all">
                                             <Upload size={14} />
-                                            <span>Chọn tệp ảnh...</span>
+                                            <span>Tải mới</span>
                                             <input 
                                               type="file" 
                                               accept="image/*" 
@@ -6867,6 +4708,13 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                               className="hidden" 
                                             />
                                           </label>
+                                          <button
+                                            type="button"
+                                            onClick={() => restoreDefaultCmsImage('logo_url', OFFICIAL_BRAND_LOGO_URL)}
+                                            className="px-3 py-1.5 border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 rounded-lg text-[11px] font-semibold"
+                                          >
+                                            Khôi phục mặc định
+                                          </button>
                                           {isUploadingImage && <span className="text-[11px] font-semibold text-indigo-600 animate-pulse">Đang tải...</span>}
                                         </div>
                                       </div>
@@ -6877,16 +4725,16 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                           type="text"
                                           value={contactSettings.logo_url || ''}
                                           onChange={(e) => setContactSettings({ ...contactSettings, logo_url: e.target.value })}
-                                          placeholder="Ví dụ: /logo.svg hoặc https://..."
+                                          placeholder={`Ví dụ: ${OFFICIAL_BRAND_LOGO_URL} hoặc https://...`}
                                           className="w-full px-3 py-1.5 rounded-lg border border-slate-200 focus:outline-none focus:border-[var(--color-primary)] text-slate-800 bg-white text-xs font-mono"
                                         />
                                       </div>
                                     </div>
                                     
                                     <div className="bg-slate-900 rounded-lg p-3 flex flex-col justify-between border border-slate-800">
-                                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1.5">Xem trước trên nền tối (Navbar / Website)</span>
+                                      <span className="text-[9px] font-bold text-slate-100 uppercase tracking-wider block mb-1.5">Xem trước trên nền tối (Navbar / Website)</span>
                                       <div className="flex items-center gap-3 bg-slate-950/80 p-2 rounded border border-slate-800">
-                                        <img src={contactSettings.logo_url || '/logo.svg'} alt="Logo Website" className="h-8 object-contain" />
+                                        {contactSettings.logo_url && <CmsPreviewImage src={contactSettings.logo_url} alt="Logo Website" className="h-8 object-contain" loading="eager" />}
                                         <span className="text-white font-serif font-bold text-xs">ÁNH DƯƠNG <span className="text-amber-400">LAW</span></span>
                                       </div>
                                     </div>
@@ -6897,17 +4745,17 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                 <div className="p-4 bg-slate-50/50 rounded-xl border border-slate-150 space-y-4">
                                   <div className="flex items-center gap-2">
                                     <span className="p-1 bg-emerald-50 text-emerald-600 rounded-md"><LayoutDashboard size={14} /></span>
-                                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">2. Logo Hệ thống Quản lý CMS (Hình 1)</span>
+                                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">2. Logo Hệ thống Quản lý CMS</span>
                                   </div>
                                   
                                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div className="space-y-3">
                                       <div>
                                         <label className="block text-[11px] font-semibold text-slate-600 mb-1">Tải ảnh lên từ máy tính</label>
-                                        <div className="flex items-center gap-3">
+                                        <div className="flex flex-wrap items-center gap-2">
                                           <label className="px-3.5 py-1.5 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 rounded-lg font-bold text-xs cursor-pointer flex items-center gap-1.5 transition-all">
                                             <Upload size={14} />
-                                            <span>Chọn tệp ảnh...</span>
+                                            <span>Tải mới</span>
                                             <input 
                                               type="file" 
                                               accept="image/*" 
@@ -6915,6 +4763,13 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                               className="hidden" 
                                             />
                                           </label>
+                                          <button
+                                            type="button"
+                                            onClick={() => restoreDefaultCmsImage('logo_cms_url', contactSettings.logo_url || OFFICIAL_BRAND_LOGO_URL)}
+                                            className="px-3 py-1.5 border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 rounded-lg text-[11px] font-semibold"
+                                          >
+                                            Thay mới / Mặc định
+                                          </button>
                                           {isUploadingImage && <span className="text-[11px] font-semibold text-emerald-600 animate-pulse">Đang tải...</span>}
                                         </div>
                                       </div>
@@ -6925,7 +4780,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                           type="text"
                                           value={contactSettings.logo_cms_url || ''}
                                           onChange={(e) => setContactSettings({ ...contactSettings, logo_cms_url: e.target.value })}
-                                          placeholder="Ví dụ: /logo.svg hoặc https://..."
+                                          placeholder={`Ví dụ: ${OFFICIAL_BRAND_LOGO_URL} hoặc https://...`}
                                           className="w-full px-3 py-1.5 rounded-lg border border-slate-200 focus:outline-none focus:border-[var(--color-primary)] text-slate-800 bg-white text-xs font-mono"
                                         />
                                       </div>
@@ -6934,7 +4789,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                     <div className="bg-slate-100 rounded-lg p-3 flex flex-col justify-between border border-slate-200">
                                       <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Xem trước trên thanh tiêu đề CMS (Nền sáng)</span>
                                       <div className="flex items-center gap-3 bg-white p-2 rounded border border-slate-150 shadow-sm">
-                                        <img src={contactSettings.logo_cms_url || contactSettings.logo_url || '/logo.svg'} alt="Logo CMS" className="h-8 object-contain" />
+                                        {contactSettings.logo_cms_url && <CmsPreviewImage src={contactSettings.logo_cms_url} alt="Logo CMS" className="h-8 object-contain" loading="eager" />}
                                         <span className="text-slate-800 font-serif font-bold text-xs">Ánh Dương <span className="text-amber-600">Law CMS</span></span>
                                       </div>
                                     </div>
@@ -6945,17 +4800,17 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                 <div className="p-4 bg-slate-50/50 rounded-xl border border-slate-150 space-y-4">
                                   <div className="flex items-center gap-2">
                                     <span className="p-1 bg-blue-50 text-blue-600 rounded-md"><Users size={14} /></span>
-                                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">3. Logo Quản lý & Cổng Khách Hàng (Hình 2)</span>
+                                    <span className="text-xs font-bold text-slate-800 uppercase tracking-wider">3. Logo Quản lý & Cổng Khách Hàng</span>
                                   </div>
                                   
                                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div className="space-y-3">
                                       <div>
                                         <label className="block text-[11px] font-semibold text-slate-600 mb-1">Tải ảnh lên từ máy tính</label>
-                                        <div className="flex items-center gap-3">
+                                        <div className="flex flex-wrap items-center gap-2">
                                           <label className="px-3.5 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded-lg font-bold text-xs cursor-pointer flex items-center gap-1.5 transition-all">
                                             <Upload size={14} />
-                                            <span>Chọn tệp ảnh...</span>
+                                            <span>Tải mới</span>
                                             <input 
                                               type="file" 
                                               accept="image/*" 
@@ -6963,6 +4818,13 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                               className="hidden" 
                                             />
                                           </label>
+                                          <button
+                                            type="button"
+                                            onClick={() => restoreDefaultCmsImage('logo_portal_url', contactSettings.logo_url || OFFICIAL_BRAND_LOGO_URL)}
+                                            className="px-3 py-1.5 border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 rounded-lg text-[11px] font-semibold"
+                                          >
+                                            Thay mới / Mặc định
+                                          </button>
                                           {isUploadingImage && <span className="text-[11px] font-semibold text-blue-600 animate-pulse">Đang tải...</span>}
                                         </div>
                                       </div>
@@ -6973,7 +4835,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                           type="text"
                                           value={contactSettings.logo_portal_url || ''}
                                           onChange={(e) => setContactSettings({ ...contactSettings, logo_portal_url: e.target.value })}
-                                          placeholder="Ví dụ: /logo.svg hoặc https://..."
+                                          placeholder={`Ví dụ: ${OFFICIAL_BRAND_LOGO_URL} hoặc https://...`}
                                           className="w-full px-3 py-1.5 rounded-lg border border-slate-200 focus:outline-none focus:border-[var(--color-primary)] text-slate-800 bg-white text-xs font-mono"
                                         />
                                       </div>
@@ -6982,7 +4844,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                     <div className="bg-slate-100 rounded-lg p-3 flex flex-col justify-between border border-slate-200">
                                       <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">Xem trước trên Cổng Khách Hàng (Nền sáng)</span>
                                       <div className="flex items-center gap-3 bg-white p-2 rounded border border-slate-150 shadow-sm">
-                                        <img src={contactSettings.logo_portal_url || contactSettings.logo_url || '/logo.svg'} alt="Logo Portal" className="h-8 object-contain" />
+                                        {contactSettings.logo_portal_url && <CmsPreviewImage src={contactSettings.logo_portal_url} alt="Logo Portal" className="h-8 object-contain" loading="eager" />}
                                         <span className="text-slate-800 font-serif font-bold text-xs">Cổng Khách Hàng</span>
                                       </div>
                                     </div>
@@ -7008,7 +4870,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                   <label className="block text-sm font-semibold text-slate-700 mb-2">
                                     Tải hình ảnh Banner Hero từ máy tính
                                   </label>
-                                  <div className="flex items-center gap-3">
+                                  <div className="flex flex-wrap items-center gap-2">
                                     <label className="px-4 py-2.5 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 rounded-lg font-bold text-xs cursor-pointer flex items-center gap-2 transition-all">
                                       <Upload size={16} />
                                       <span>Tải tệp hình nền Hero...</span>
@@ -7019,6 +4881,9 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                         className="hidden" 
                                       />
                                     </label>
+                                    <button type="button" onClick={() => restoreDefaultCmsImage('hero_image_url', 'https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?q=60&w=1280&auto=format&fit=crop')} className="px-3 py-2 border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 rounded-lg text-xs font-semibold">
+                                      Khôi phục mặc định
+                                    </button>
                                     {isUploadingImage && <span className="text-xs font-semibold text-blue-600 animate-pulse">Đang tải...</span>}
                                   </div>
                                 </div>
@@ -7031,6 +4896,27 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                     onChange={(e) => setContactSettings({ ...contactSettings, hero_image_url: e.target.value })}
                                     className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 focus:outline-none focus:border-blue-500 bg-slate-50/30 font-mono"
                                   />
+                                </div>
+
+                                <div className="space-y-2">
+                                  <div className="flex items-center justify-between gap-3">
+                                    <label htmlFor="hero-image-opacity" className="block text-xs font-semibold text-slate-700">Độ mờ lớp phủ hình nền</label>
+                                    <output htmlFor="hero-image-opacity" className="min-w-12 text-right text-xs font-bold tabular-nums text-blue-700">
+                                      {normalizeHeroImageOpacity(contactSettings.hero_image_opacity)}%
+                                    </output>
+                                  </div>
+                                  <input
+                                    id="hero-image-opacity"
+                                    type="range"
+                                    min={0}
+                                    max={100}
+                                    step={1}
+                                    value={normalizeHeroImageOpacity(contactSettings.hero_image_opacity)}
+                                    onChange={(e) => setContactSettings({ ...contactSettings, hero_image_opacity: Number(e.target.value) })}
+                                    className="w-full accent-blue-700"
+                                    aria-label="Độ mờ lớp phủ Hero từ 0 đến 100 phần trăm"
+                                  />
+                                  <div className="flex justify-between text-[10px] text-slate-400"><span>0% · Không phủ</span><span>100% · Phủ đậm</span></div>
                                 </div>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -7094,7 +4980,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                   <label className="block text-sm font-semibold text-slate-700 mb-2">
                                     Tải hình ảnh Giới thiệu từ máy tính
                                   </label>
-                                  <div className="flex items-center gap-3">
+                                  <div className="flex flex-wrap items-center gap-2">
                                     <label className="px-4 py-2.5 bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 rounded-lg font-bold text-xs cursor-pointer flex items-center gap-2 transition-all">
                                       <Upload size={16} />
                                       <span>Tải tệp hình ảnh Giới thiệu...</span>
@@ -7105,6 +4991,9 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                         className="hidden" 
                                       />
                                     </label>
+                                    <button type="button" onClick={() => restoreDefaultCmsImage('about_image_url', 'https://images.unsplash.com/photo-1556761175-5973dc0f32e7?q=60&w=800&auto=format&fit=crop')} className="px-3 py-2 border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 rounded-lg text-xs font-semibold">
+                                      Khôi phục mặc định
+                                    </button>
                                     {isUploadingImage && <span className="text-xs font-semibold text-purple-600 animate-pulse">Đang tải...</span>}
                                   </div>
                                 </div>
@@ -7289,6 +5178,9 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
 
                             <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-4">
                               <div>
+                                {imageUploadError && (
+                                  <span role="alert" className="text-xs font-semibold text-red-600">{imageUploadError}</span>
+                                )}
                                 {saveContactsSuccess === true && (
                                   <span className="text-sm font-semibold text-emerald-600 flex items-center gap-1.5 animate-bounce">
                                     <CheckCircle2 size={16} /> Lưu cấu hình thành công trên toàn bộ hệ thống!
@@ -7326,51 +5218,51 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                         <div className="lg:col-span-5 bg-slate-50 rounded-xl p-6 border border-slate-200 space-y-6">
                           <div>
                             <h4 className="text-lg font-bold text-slate-800 font-serif">Xem trước thực tế CMS</h4>
-                            <p className="text-xs text-slate-500 mt-0.5">Hiển thị thời gian thực nội dung Logo, Banner, Giới thiệu & Hotline</p>
+                            <p className="text-xs text-slate-500 mt-0.5">Hiển thị thời gian thực Banner, Giới thiệu & Hotline</p>
                           </div>
 
                           <div className="space-y-4">
-                             {/* Logo Card Preview */}
-                             <div className="bg-slate-900 text-white p-4 rounded-xl border border-slate-800 space-y-4">
+                             {/* Logo preview is managed in the dedicated brand identity section. */}
+                             {cmsSubTab === 'logo' && <div className="bg-slate-900 text-white p-4 rounded-xl border border-slate-800 space-y-4">
                                <div>
                                  <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider block">1. Xem trước các Logo Hệ thống</span>
-                                 <p className="text-[10px] text-slate-400 mt-0.5">Tải tệp ảnh hoặc đổi đường dẫn để cập nhật trực tiếp</p>
+                                 <p className="text-[10px] text-slate-200 mt-0.5">Tải tệp ảnh hoặc đổi đường dẫn để cập nhật trực tiếp</p>
                                </div>
                                
                                <div className="space-y-3">
                                  {/* 1.1 Website Logo */}
                                  <div className="space-y-1">
-                                   <span className="text-[9px] text-slate-400 font-semibold block">Logo Website chính (Navbar/Footer):</span>
+                                   <span className="text-[9px] text-slate-200 font-semibold block">Logo Website chính (Navbar/Footer):</span>
                                    <div className="flex items-center gap-2.5 bg-slate-950 p-2 rounded-lg border border-slate-800">
-                                     <img src={contactSettings.logo_url || '/logo.svg'} alt="Logo Website Preview" className="h-6 object-contain" />
+                                     {contactSettings.logo_url && <CmsPreviewImage src={contactSettings.logo_url} alt="Logo Website Preview" className="h-6 object-contain" loading="eager" />}
                                      <span className="text-xs font-serif font-bold text-white">ÁNH DƯƠNG <span className="text-amber-400">LAW</span></span>
                                    </div>
                                  </div>
 
                                  {/* 1.2 CMS Logo */}
                                  <div className="space-y-1">
-                                   <span className="text-[9px] text-slate-400 font-semibold block">Logo Hệ thống CMS (Hình 1):</span>
+                                   <span className="text-[9px] text-slate-200 font-semibold block">Logo Hệ thống CMS:</span>
                                    <div className="flex items-center gap-2.5 bg-slate-950 p-2 rounded-lg border border-slate-800">
-                                     <img src={contactSettings.logo_cms_url || contactSettings.logo_url || '/logo.svg'} alt="Logo CMS Preview" className="h-6 object-contain" />
+                                     {contactSettings.logo_cms_url && <CmsPreviewImage src={contactSettings.logo_cms_url} alt="Logo CMS Preview" className="h-6 object-contain" loading="eager" />}
                                      <span className="text-xs font-serif font-bold text-white">Ánh Dương <span className="text-emerald-400">Law CMS</span></span>
                                    </div>
                                  </div>
 
                                  {/* 1.3 Portal Logo */}
                                  <div className="space-y-1">
-                                   <span className="text-[9px] text-slate-400 font-semibold block">Logo Cổng Khách Hàng / Quản lý (Hình 2):</span>
+                                   <span className="text-[9px] text-slate-200 font-semibold block">Logo Cổng Khách Hàng / Quản lý:</span>
                                    <div className="flex items-center gap-2.5 bg-slate-950 p-2 rounded-lg border border-slate-800">
-                                     <img src={contactSettings.logo_portal_url || contactSettings.logo_url || '/logo.svg'} alt="Logo Portal Preview" className="h-6 object-contain" />
+                                     {contactSettings.logo_portal_url && <CmsPreviewImage src={contactSettings.logo_portal_url} alt="Logo Portal Preview" className="h-6 object-contain" loading="eager" />}
                                      <span className="text-xs font-serif font-bold text-white">Cổng Khách Hàng</span>
                                    </div>
                                  </div>
                                </div>
-                             </div>
+                             </div>}
 
                             {/* Hero Banner Preview */}
                             <div className="relative rounded-xl overflow-hidden border border-slate-200 shadow-sm h-36 flex items-center justify-center p-4 text-center">
-                              <img src={contactSettings.hero_image_url || 'https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?q=60&w=1280&auto=format&fit=crop'} alt="Hero Background" className="absolute inset-0 w-full h-full object-cover" />
-                              <div className="absolute inset-0 bg-black/60"></div>
+                              <CmsPreviewImage src={contactSettings.hero_image_url || 'https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?q=60&w=1280&auto=format&fit=crop'} alt="Hero Background" className="absolute inset-0 w-full h-full object-cover" fallbackSrc="https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?q=60&w=1280&auto=format&fit=crop" />
+                              <div className="absolute inset-0" style={getHeroImageOverlayStyle(contactSettings.hero_image_opacity)} />
                               <div className="relative z-10 text-white space-y-1">
                                 <span className="text-[9px] uppercase tracking-wider px-2 py-0.5 border border-amber-400 text-amber-300 rounded inline-block">
                                   {contactSettings.hero_subtitle || 'Công ty Luật TNHH Ánh Dương'}
@@ -7383,7 +5275,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
 
                             {/* About Preview */}
                             <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center gap-4">
-                              <img src={contactSettings.about_image_url || 'https://images.unsplash.com/photo-1556761175-5973dc0f32e7?q=60&w=800&auto=format&fit=crop'} alt="About Preview" className="w-16 h-16 rounded-lg object-cover shrink-0" />
+                              <CmsPreviewImage src={contactSettings.about_image_url || 'https://images.unsplash.com/photo-1556761175-5973dc0f32e7?q=60&w=800&auto=format&fit=crop'} alt="About Preview" className="w-16 h-16 rounded-lg object-cover shrink-0" fallbackSrc="https://images.unsplash.com/photo-1556761175-5973dc0f32e7?q=60&w=800&auto=format&fit=crop" />
                               <div className="min-w-0">
                                 <span className="text-[10px] font-bold text-purple-600 uppercase tracking-wider block">3. Giới thiệu</span>
                                 <div className="text-xs font-bold text-slate-800 truncate">{contactSettings.about_years_exp || '15+'} {contactSettings.about_years_label || 'NĂM KINH NGHIỆM VỮNG CHẮC'}</div>
@@ -7411,6 +5303,27 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
 
 
 
+
+{/* Brand identity settings */}
+                  {activeTab === 'brand' && (canManageUsers || canEditContent || canManageBrandIdentity) && (
+                    <section className="space-y-6">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h3 className="text-2xl font-bold text-slate-800 font-serif">Logo & bộ nhận diện thương hiệu</h3>
+                        <button
+                          type="button"
+                          onClick={() => void saveCmsLogoSettings()}
+                          disabled={isSavingContacts || isUploadingImage}
+                          className="inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[var(--color-primary-light)] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {saveContactsSuccess === true ? <Check size={16} /> : <Save size={16} />}
+                          {isSavingContacts ? "Đang lưu..." : saveContactsSuccess === true ? "Đã lưu cấu hình logo" : "Lưu cấu hình logo"}
+                        </button>
+                      </div>
+                      {canManageBrandIdentity
+                        ? <BrandIdentityManager logoSettingsPanel={cmsLogoSettingsPanel} />
+                        : cmsLogoSettingsPanel}
+                    </section>
+                  )}
 
 {/* Settings Tab */}
                   {activeTab === 'settings' && (canManageUsers || canEditContent) && (
@@ -7621,23 +5534,33 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                 <p className="text-xs text-slate-500 mt-0.5">Quản lý API Key, AI Models, Temperature & Tích hợp dịch vụ trí tuệ nhân tạo</p>
                               </div>
                             </div>
-                            <button
-                              onClick={handleSaveAiSettings}
-                              disabled={isSavingAiSettings}
-                              className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg transition-all shadow-sm flex items-center gap-2 disabled:opacity-50"
-                            >
-                              {isSavingAiSettings ? (
-                                <>
-                                  <RefreshCw size={16} className="animate-spin" />
-                                  <span>Đang lưu...</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Save size={16} />
-                                  <span>Lưu cấu hình AI</span>
-                                </>
-                              )}
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                onClick={handleTestAiConnection}
+                                disabled={isTestingAiSettings}
+                                className="px-4 py-2.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 font-medium text-sm rounded-lg transition-all flex items-center gap-2 disabled:opacity-50"
+                              >
+                                {isTestingAiSettings ? <RefreshCw size={16} className="animate-spin" /> : <Sparkles size={16} />}
+                                <span>{isTestingAiSettings ? "Đang kiểm tra..." : "Kiểm tra AI thực tế"}</span>
+                              </button>
+                              <button
+                                onClick={handleSaveAiSettings}
+                                disabled={isSavingAiSettings}
+                                className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-lg transition-all shadow-sm flex items-center gap-2 disabled:opacity-50"
+                              >
+                                {isSavingAiSettings ? (
+                                  <>
+                                    <RefreshCw size={16} className="animate-spin" />
+                                    <span>Đang lưu...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Save size={16} />
+                                    <span>Lưu cấu hình AI</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
                           </div>
 
                           {saveAiSuccess === true && (
@@ -7650,7 +5573,14 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                           {saveAiSuccess === false && (
                             <div className="m-6 mb-0 p-4 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg flex items-center gap-3 text-sm">
                               <Info size={20} className="text-rose-600 shrink-0" />
-                              <span>Không thể lưu cấu hình AI. Vui lòng kiểm tra lại kết nối mạng.</span>
+                              <span>{saveAiError || "Không thể lưu cấu hình AI. Vui lòng kiểm tra lại kết nối mạng."}</span>
+                            </div>
+                          )}
+
+                          {aiConnectionResult && (
+                            <div className={`mx-6 mt-4 p-4 rounded-lg flex items-center gap-3 text-sm ${aiConnectionResult.success ? "bg-emerald-50 border border-emerald-200 text-emerald-800" : "bg-rose-50 border border-rose-200 text-rose-800"}`} role="status">
+                              {aiConnectionResult.success ? <CheckCircle2 size={18} className="shrink-0" /> : <Info size={18} className="shrink-0" />}
+                              <span>{aiConnectionResult.message}</span>
                             </div>
                           )}
 
@@ -7660,14 +5590,14 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                               <div className="md:col-span-2 space-y-2">
                                 <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block flex items-center justify-between">
                                   <span>Khóa API AI (Gemini / Custom Provider Key)</span>
-                                  <span className="text-[11px] font-normal text-indigo-600">Được mã hóa & lưu trữ an toàn</span>
+                                  <span className="text-[11px] font-normal text-indigo-600">{aiApiKeyConfigured ? 'Key đã được lưu phía máy chủ' : 'Chưa cấu hình key riêng'}</span>
                                 </label>
                                 <div className="relative">
                                   <input
                                     type={showAiKey ? "text" : "password"}
                                     value={aiSettings.api_key}
                                     onChange={(e) => setAiSettings({ ...aiSettings, api_key: e.target.value })}
-                                    placeholder="AIzaSy... hoặc nhập Custom AI API Key"
+                                    placeholder={aiApiKeyConfigured ? 'Key đã lưu; nhập key mới để thay thế' : 'AIzaSy... hoặc nhập Custom AI API Key'}
                                     className="w-full pl-10 pr-24 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 font-mono text-sm bg-slate-50/50"
                                   />
                                   <Key size={18} className="absolute left-3 top-3 text-slate-400" />
@@ -7681,7 +5611,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                   </button>
                                 </div>
                                 <p className="text-[11px] text-slate-500">
-                                  Mặc định hệ thống sử dụng khóa bí mật server <code className="bg-slate-100 px-1 py-0.5 rounded text-indigo-700">GEMINI_API_KEY</code>. Nhập tại đây nếu bạn muốn thay thế khóa API riêng cho Legal OS.
+                                  Key hiện tại không được đọc lại về trình duyệt. Để giữ key đã lưu, hãy để trống; nhập key mới để thay thế. Nếu chưa có key riêng, gateway sẽ dùng <code className="bg-slate-100 px-1 py-0.5 rounded text-indigo-700">GEMINI_API_KEY</code> trên máy chủ.
                                 </p>
                               </div>
 
@@ -7696,9 +5626,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                   className="w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 text-sm bg-white font-medium"
                                 >
                                   <option value="gemini-2.5-flash">Google Gemini 2.5 Flash (Tối ưu tốc độ & phản hồi nhanh)</option>
-                                  <option value="gemini-2.0-pro">Google Gemini 2.0 Pro (Phân tích chuyên sâu & pháp lý)</option>
-                                  <option value="antigravity-agent">Antigravity Legal Agent Mesh</option>
-                                  <option value="custom-llm">Custom OpenAI-Compatible API</option>
+                                  <option value="gemini-2.5-pro">Google Gemini 2.5 Pro (Phân tích chuyên sâu & pháp lý)</option>
                                 </select>
                               </div>
 
@@ -7809,217 +5737,24 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
 
                       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                         {/* Left Column: Profile Card */}
-                        <div className="lg:col-span-1 space-y-6">
-                          <div className="bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
-                            <div className="p-6 flex flex-col items-center border-b border-slate-100 relative group">
-                              <div className="w-24 h-24 rounded-full bg-slate-200 border-4 border-white shadow-md flex items-center justify-center overflow-hidden mb-4 relative">
-                                {user?.avatar ? (
-                                  <img src={user.avatar} alt={user.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                                ) : (
-                                  <UserCircle size={48} className="text-slate-400" />
-                                )}
-                                <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer flex-col gap-1" onClick={() => profileAvatarRef.current?.click()}>
-                                  <ImageIcon size={20} className="text-white" />
-                                  <span className="text-white text-[10px] font-medium">{isUploadingAvatar ? 'Đang tải...' : 'Đổi ảnh'}</span>
-                                </div>
-                                <input 
-                                  type="file" 
-                                  ref={profileAvatarRef} 
-                                  className="hidden" 
-                                  accept="image/*" 
-                                  onChange={handleProfileAvatarChange} 
-                                />
-                              </div>
-                              <h3 className="text-xl font-bold text-slate-800 text-center">{user?.name}</h3>
-                              <span className="mt-2 px-3 py-1 bg-[var(--color-primary)]/10 text-[var(--color-primary)] rounded-lg text-xs font-semibold">
-                                {translateRole(user?.title || user?.role || 'Nhân sự', language)}
-                              </span>
-                              <p className="text-slate-500 text-sm mt-1.5">{user?.staff_code || `NV${user?.id?.toString().padStart(4, '0')}`}</p>
-                            </div>
-                            
-                            <div className="p-0">
-                              <div className="py-4 px-6 border-b border-slate-100 grid grid-cols-[20px_1fr] items-center gap-3 text-sm">
-                                <Briefcase size={16} className="text-slate-400 justify-self-center" />
-                                <div>
-                                  <p className="text-slate-500 text-[11px] uppercase tracking-wider font-semibold mb-0.5">Phòng ban</p>
-                                  <p className="text-slate-800 font-medium">{user?.branch || "Hà Nội"}</p>
-                                </div>
-                              </div>
-                              <div className="py-4 px-6 border-b border-slate-100 grid grid-cols-[20px_1fr] items-center gap-3 text-sm">
-                                <Mail size={16} className="text-slate-400 justify-self-center" />
-                                <div>
-                                  <p className="text-slate-500 text-[11px] uppercase tracking-wider font-semibold mb-0.5">Tên đăng nhập / Email</p>
-                                  <p className="text-slate-800 font-medium whitespace-pre-wrap word-break min-w-0" style={{ wordBreak: 'break-all' }}>{user?.username}</p>
-                                </div>
-                              </div>
-                              <div className="py-4 px-6 grid grid-cols-[20px_1fr] items-center gap-3 text-sm">
-                                <CalendarDays size={16} className="text-slate-400 justify-self-center" />
-                                <div>
-                                  <p className="text-slate-500 text-[11px] uppercase tracking-wider font-semibold mb-0.5">Ngày gia nhập</p>
-                                  <p className="text-slate-800 font-medium">{user?.start_date ? new Date(user.start_date).toLocaleDateString('vi-VN') : 'Không cung cấp'}</p>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
+                        <ProfileSummaryCard
+                          user={user}
+                          roleLabel={translateRole(user?.title || user?.role || 'Nhân sự', language)}
+                          isUploadingAvatar={isUploadingAvatar}
+                          avatarInputRef={profileAvatarRef}
+                          onAvatarUpload={handleProfileAvatarChange}
+                          onShowEmployeeCard={() => user && setEmployeeCardUser(user)}
+                          onShowBusinessCard={() => user && setBusinessCardUser(user)}
+                        />
 
                         {/* Right Column: Forms */}
                         <div className="lg:col-span-2 space-y-6">
-                          <form onSubmit={handleSaveProfile} className="bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
-                            <div className="p-6 border-b border-slate-200">
-                              <h4 className="text-lg font-bold text-slate-800">Chỉnh sửa thông tin</h4>
-                            </div>
-                            <div className="p-6 space-y-5">
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                                <div>
-                                  <label className="block text-sm font-medium text-slate-700 mb-1.5 flex items-center gap-2">
-                                    <User size={16} className="text-slate-400" />
-                                    Họ và tên
-                                  </label>
-                                  <input
-                                    type="text"
-                                    required
-                                    value={profileForm.name}
-                                    onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
-                                    className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-slate-800"
-                                  />
-                                </div>
-                                
-                                <div>
-                                  <label className="block text-sm font-medium text-slate-700 mb-1.5 flex items-center gap-2">
-                                    <Mail size={16} className="text-slate-400" />
-                                    Tên đăng nhập
-                                  </label>
-                                  <input
-                                    type="text"
-                                    disabled
-                                    value={user?.username || ''}
-                                    className="w-full px-4 py-2 border border-slate-200 bg-slate-50 rounded-lg text-slate-500 cursor-not-allowed font-medium"
-                                  />
-                                  <p className="text-xs text-slate-400 mt-1">Không thể thay đổi tên đăng nhập</p>
-                                </div>
-                              </div>
-
-                              <div className="border-t border-slate-100 pt-5">
-                                <h5 className="text-sm font-bold text-slate-800 mb-4 flex items-center gap-2">
-                                  <User size={16} className="text-[var(--color-primary)]" />
-                                  Thông tin liên hệ & cá nhân
-                                </h5>
-                                
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
-                                  <div>
-                                    <label className="block text-sm font-medium text-slate-700 mb-1.5 flex items-center gap-2">
-                                      <Phone size={16} className="text-slate-400" />
-                                      Số điện thoại
-                                    </label>
-                                    <input
-                                      type="tel"
-                                      value={profileForm.phone}
-                                      onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
-                                      className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-slate-800"
-                                      placeholder="Ví dụ: 0912345678"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="block text-sm font-medium text-slate-700 mb-1.5 flex items-center gap-2">
-                                      <Mail size={16} className="text-slate-400" />
-                                      Email liên hệ
-                                    </label>
-                                    <input
-                                      type="email"
-                                      value={profileForm.email}
-                                      onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
-                                      className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-slate-800"
-                                      placeholder="Ví dụ: email@domain.com"
-                                    />
-                                  </div>
-                                </div>
-
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
-                                  <div>
-                                    <label className="block text-sm font-medium text-slate-700 mb-1.5 flex items-center gap-2">
-                                      <CalendarDays size={16} className="text-slate-400" />
-                                      Ngày sinh
-                                    </label>
-                                    <DatePickerInput
-                                      value={profileForm.dob}
-                                      onChange={(val: string) => setProfileForm({ ...profileForm, dob: val })}
-                                      className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-slate-800"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="block text-sm font-medium text-slate-700 mb-1.5 flex items-center gap-2">
-                                      <Users size={16} className="text-slate-400" />
-                                      Giới tính
-                                    </label>
-                                    <select
-                                      value={profileForm.gender}
-                                      onChange={(e) => setProfileForm({ ...profileForm, gender: e.target.value })}
-                                      className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-slate-800 bg-white"
-                                    >
-                                      <option value="male">Nam</option>
-                                      <option value="female">Nữ</option>
-                                      <option value="other">Khác / Không tiết lộ</option>
-                                    </select>
-                                  </div>
-                                </div>
-                                  
-                                <div>
-                                  <label className="block text-sm font-medium text-slate-700 mb-1.5 flex items-center gap-2">
-                                    <AlignLeft size={16} className="text-slate-400" />
-                                    Địa chỉ
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={profileForm.address}
-                                    onChange={(e) => setProfileForm({ ...profileForm, address: e.target.value })}
-                                    className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-slate-800"
-                                    placeholder="Địa chỉ liên hệ"
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="border-t border-slate-100 pt-5">
-                                <h5 className="text-sm font-bold text-slate-800 mb-4 flex items-center gap-2">
-                                  <Shield size={16} className="text-[var(--color-primary)]" />
-                                  Đổi mật khẩu
-                                </h5>
-                                
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                                  <div>
-                                    <label className="block text-sm font-medium text-slate-700 mb-1.5">Mật khẩu mới</label>
-                                    <div className="relative">
-                                      <Lock className="absolute left-3 top-2.5 text-slate-400" size={18} />
-                                      <input
-                                        type="password"
-                                        value={profileForm.password}
-                                        onChange={(e) => setProfileForm({ ...profileForm, password: e.target.value })}
-                                        className="w-full pl-10 pr-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-slate-800"
-                                        placeholder="Để trống nếu không đổi"
-                                      />
-                                    </div>
-                                    {profileForm.password && <PasswordStrengthMeter password={profileForm.password} />}
-                                  </div>
-                                  <div>
-                                    <label className="block text-sm font-medium text-slate-700 mb-1.5">Trạng thái bảo mật</label>
-                                    <div className="w-full px-4 py-2 border border-emerald-200 bg-emerald-50 rounded-lg text-emerald-700 font-medium flex items-center gap-2">
-                                      <CheckCircle2 size={18} className="text-emerald-500" />
-                                      Đang được bảo vệ
-                                    </div>
-                                  </div>
-                                </div>
-                              </div>
-
-                            </div>
-                            <div className="p-6 bg-slate-50 border-t border-slate-200 flex justify-end">
-                              <button
-                                type="submit"
-                                className="flex items-center gap-2 px-6 py-2.5 bg-[var(--color-primary)] text-white rounded-lg hover:bg-[#0c3645] transition-colors font-medium shadow-sm"
-                              >
-                                <Save size={18} /> Cập nhật thông tin
-                              </button>
-                            </div>
-                          </form>
+                          <ProfileEditForm
+                            username={user?.username || ''}
+                            profileForm={profileForm}
+                            setProfileForm={setProfileForm}
+                            onSubmit={handleSaveProfile}
+                          />
                         </div>
                       </div>
                     </div>
@@ -8031,6 +5766,12 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
         </main>
       </div>
 
+      {employeeCardUser && <EmployeeIDCardModal
+        user={employeeCardUser}
+        onClose={() => setEmployeeCardUser(null)}
+        onSaved={updatedUser => setEmployeeCardUser(current => current?.id === updatedUser.id ? { ...current, ...updatedUser } : current)}
+      />}
+        {businessCardUser && <BusinessCardModal user={businessCardUser} onClose={() => setBusinessCardUser(null)} />}
       {canEditContent && showReminder && (
         <div className="fixed bottom-6 right-6 bg-red-500 text-white px-6 py-4 rounded-lg shadow-2xl z-[100] animate-bounce flex items-center gap-3">
           <MessageSquare size={24} />

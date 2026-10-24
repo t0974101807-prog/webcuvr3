@@ -30,7 +30,7 @@ export function RequestTracker(req: any, res: any, next: NextFunction) {
     method: req.method,
     route: routePath || req.path || "unknown",
     startTime: Date.now(),
-    url: req.originalUrl || req.url || "unknown",
+    url: String(req.originalUrl || req.url || "unknown").split("?")[0],
   };
   
   activeRequestsMap.set(requestId, info);

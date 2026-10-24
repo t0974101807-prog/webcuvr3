@@ -7,11 +7,13 @@ import PasswordStrengthMeter from './PasswordStrengthMeter';
 
 interface ChangePasswordModalProps {
   isOpen: boolean;
+  forced?: boolean;
   onClose: () => void;
+  onPasswordChanged?: () => void;
   user: { id: number; username: string } | null;
 }
 
-export default function ChangePasswordModal({ isOpen, onClose, user }: ChangePasswordModalProps) {
+export default function ChangePasswordModal({ isOpen, forced = false, onClose, onPasswordChanged, user }: ChangePasswordModalProps) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -82,6 +84,7 @@ export default function ChangePasswordModal({ isOpen, onClose, user }: ChangePas
       const data = await response.json();
 
       if (response.ok && data.success) {
+        onPasswordChanged?.();
         setSuccess(true);
         setTimeout(() => {
           onClose();
@@ -113,12 +116,14 @@ export default function ChangePasswordModal({ isOpen, onClose, user }: ChangePas
                 <Lock className="text-[var(--color-primary)]" size={24} />
                 Đổi mật khẩu
               </h2>
-              <button
-                onClick={onClose}
-                className="text-gray-400 hover:text-gray-600 transition-colors p-2 hover:bg-gray-100 rounded-lg"
-              >
-                <X size={20} />
-              </button>
+              {!forced && (
+                <button
+                  onClick={onClose}
+                  className="text-gray-400 hover:text-gray-600 transition-colors p-2 hover:bg-gray-100 rounded-lg"
+                >
+                  <X size={20} />
+                </button>
+              )}
             </div>
 
             <div className="p-6">
@@ -128,7 +133,9 @@ export default function ChangePasswordModal({ isOpen, onClose, user }: ChangePas
                     <Lock size={32} />
                   </div>
                   <h3 className="text-xl font-bold text-[var(--color-text-dark)] mb-2">Đổi mật khẩu thành công</h3>
-                  <p className="text-gray-600">Mật khẩu của bạn đã được cập nhật.</p>
+                  <p className="text-gray-600">
+                    {forced ? "Mật khẩu tạm đã được thay đổi. Bạn có thể tiếp tục sử dụng hệ thống." : "Mật khẩu của bạn đã được cập nhật."}
+                  </p>
                 </div>
               ) : (
                 <form onSubmit={handleSubmit} className="space-y-4">

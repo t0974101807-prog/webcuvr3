@@ -5,23 +5,20 @@ export default function Footer() {
   const { settings } = useContactSettings();
 
   return (
-    <footer className="bg-[#020617] text-white pt-20 pb-10 border-t border-white/5">
+    <footer className="bg-[#071521] text-white pt-20 pb-10 border-t border-[#143244]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-12 mb-12">
           {/* Brand */}
           <div>
             <a href="#" className="flex items-center gap-3 mb-6">
-              <img 
-                src={settings.logo_url || "/logo.svg"} 
-                alt="Ánh Dương Law Logo" 
-                className="h-12 w-auto object-contain bg-white/10 rounded-lg p-1"
-                onError={(e) => {
-                  const target = e.currentTarget;
-                  if (!target.src.endsWith('/logo.svg')) {
-                    target.src = '/logo.svg';
-                  }
-                }}
-              />
+              {settings.logo_url && (
+                <img
+                  src={settings.logo_url}
+                  alt="Ánh Dương Law Logo"
+                  className="h-12 w-auto object-contain bg-white/10 rounded-lg p-1"
+                  onError={event => { event.currentTarget.style.display = 'none'; }}
+                />
+              )}
               <span className="font-serif text-2xl font-bold tracking-wider block text-white">
                 CÔNG TY LUẬT TNHH <span className="text-[var(--color-accent)]">ÁNH DƯƠNG</span>
               </span>

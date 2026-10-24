@@ -10,6 +10,8 @@ import {
   Plus,
   Camera,
 } from "lucide-react";
+import { createUniqueSystemId } from "./recordHelpers";
+import { fetchApi } from "../../utils/api";
 
 export type ERPRecordHeaderProps = {
   language: "vi" | "en";
@@ -26,6 +28,7 @@ export type ERPRecordHeaderProps = {
   setFormData: (data: any) => void;
   setShowAddRecord: (value: boolean) => void;
   setShowCccdScanner: (value: boolean) => void;
+  isLitigationModule?: boolean;
 };
 
 export default function ERPRecordHeader({
@@ -43,7 +46,100 @@ export default function ERPRecordHeader({
   setFormData,
   setShowAddRecord,
   setShowCccdScanner,
+  isLitigationModule = false,
 }: ERPRecordHeaderProps) {
+  const handleAddRecord = async () => {
+    const year = new Date().getFullYear();
+    const stt = String(records.length + 1).padStart(3, "0");
+    let systemId: string;
+    try {
+      systemId = createUniqueSystemId(records);
+    } catch (error) {
+      console.error("Không thể tạo mã hệ thống hồ sơ:", error);
+      alert(error instanceof Error ? error.message : "Không thể tạo mã hệ thống hồ sơ.");
+      return;
+    }
+    const recordId = systemId;
+    let caseCode = `HS-${year}-${stt}`;
+    if (isLitigationModule) {
+      try {
+        const response = await fetchApi(`/api/cases/next-code?module=tranh_tung&caseType=Hình%20sự`, { credentials: "include" });
+        if (!response.ok) throw new Error("Không thể lấy mã hồ sơ từ máy chủ.");
+        const payload = await response.json();
+        caseCode = payload.caseCode || payload.data?.generatedCode;
+        if (!caseCode) throw new Error(payload.error || "Máy chủ không trả về mã hồ sơ.");
+      } catch (error) {
+        console.error("Không thể khởi tạo mã hồ sơ:", error);
+        alert(error instanceof Error ? error.message : "Không thể lấy mã hồ sơ từ máy chủ.");
+        return;
+      }
+    }
+    setEditingRecord(null);
+    setFormData({
+      id: recordId,
+      systemId,
+      code: caseCode,
+      title: "",
+      category: "Hình sự",
+      partner: "",
+      branch: "Chi nhánh Hà Nội",
+      mainAssignee: "",
+      manager: "",
+      status: "Tiếp nhận",
+      caseType: "",
+      priority: "Bình thường",
+      deadline: "",
+      role: "",
+      clientName: "",
+      clientGender: "",
+      clientIdCard: "",
+      clientIdDate: "",
+      clientDob: "",
+      clientPhone: "",
+      clientAddress: "",
+      clientTempAddress: "",
+      contractId: "",
+      userEA: "",
+      authStaff1: "",
+      courtRegion: "",
+      authStaff2: "",
+      workStatus: "",
+      authStaff3: "",
+      nasLink: "",
+      lastWorkDate: "",
+      receiveDate: "",
+      submitDate: "",
+      trackingCode: "",
+      generalNote: "",
+      feeNoticeDate: "",
+      feeSubmitDate: "",
+      feeAmount: "",
+      baseFeeAmount: "",
+      tuapAmount: "",
+      feeNote: "",
+      evidenceContent: "",
+      evidenceRequestDate: "",
+      evidenceLastWorkDate: "",
+      evidenceNote: "",
+      mediate1Date: "",
+      mediate1Result: "",
+      mediate1Content: "",
+      mediate1Note: "",
+      mediate2Date: "",
+      mediate2Result: "",
+      mediate2Content: "",
+      mediate2Note: "",
+      mediate2ExtraNote: "",
+      reportDomain: "",
+      reportDocType: "",
+      reportNote: "",
+      reportFiles: [],
+      reportHistory: [],
+      contractDetails: {},
+    });
+    setShowAddRecord(true);
+  };
+
   return (
     <div className="flex justify-between items-center flex-wrap gap-4">
       <div>
@@ -137,6 +233,14 @@ export default function ERPRecordHeader({
         />
 
         <button
+          onClick={handleAddRecord}
+          className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[#8b5cf6] via-[#d946ef] to-[#9333ea] bg-[length:200%_200%] animate-gradient shadow-md hover:opacity-90 tracking-wide text-white rounded-lg font-medium transition-all duration-300 active:scale-95"
+        >
+          <Plus size={18} />
+          {t.addRecord}
+        </button>
+
+        <button
           onClick={() => fileInputRef.current?.click()}
           className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[#10b981] via-[#14b8a6] to-[#059669] bg-[length:200%_200%] animate-gradient shadow-md hover:opacity-90 tracking-wide text-white rounded-lg font-medium transition-all duration-300 active:scale-95"
         >
@@ -160,82 +264,6 @@ export default function ERPRecordHeader({
         >
           <FileText size={16} />
           <span className="hidden sm:inline">{language === "vi" ? "Xuất CSV" : "Export CSV"}</span>
-        </button>
-
-        <button
-          onClick={() => {
-            setEditingRecord(null);
-            const year = new Date().getFullYear();
-            const stt = String(records.length + 1).padStart(3, "0");
-            setFormData({
-              id: `HS-${year}-${stt}`,
-              systemId: Math.floor(Math.random() * 1000000000)
-                .toString()
-                .padStart(9, "0"),
-              title: "",
-              category: "Hình sự",
-              partner: "",
-              branch: "Chi nhánh Hà Nội",
-              mainAssignee: "",
-              manager: "",
-              status: "Tiếp nhận",
-              caseType: "",
-              priority: "Bình thường",
-              deadline: "",
-              role: "",
-              clientName: "",
-              clientGender: "",
-              clientIdCard: "",
-              clientIdDate: "",
-              clientDob: "",
-              clientPhone: "",
-              clientAddress: "",
-              clientTempAddress: "",
-              contractId: "",
-              userEA: "",
-              authStaff1: "",
-              courtRegion: "",
-              authStaff2: "",
-              workStatus: "",
-              authStaff3: "",
-              nasLink: "",
-              lastWorkDate: "",
-              receiveDate: "",
-              submitDate: "",
-              trackingCode: "",
-              generalNote: "",
-              feeNoticeDate: "",
-              feeSubmitDate: "",
-              feeAmount: "",
-              baseFeeAmount: "",
-              tuapAmount: "",
-              feeNote: "",
-              evidenceContent: "",
-              evidenceRequestDate: "",
-              evidenceLastWorkDate: "",
-              evidenceNote: "",
-              mediate1Date: "",
-              mediate1Result: "",
-              mediate1Content: "",
-              mediate1Note: "",
-              mediate2Date: "",
-              mediate2Result: "",
-              mediate2Content: "",
-              mediate2Note: "",
-              mediate2ExtraNote: "",
-              reportDomain: "",
-              reportDocType: "",
-              reportNote: "",
-              reportFiles: [],
-              reportHistory: [],
-              contractDetails: {},
-            });
-            setShowAddRecord(true);
-          }}
-          className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[#8b5cf6] via-[#d946ef] to-[#9333ea] bg-[length:200%_200%] animate-gradient shadow-md hover:opacity-90 tracking-wide text-white rounded-lg font-medium transition-all duration-300 active:scale-95"
-        >
-          <Plus size={18} />
-          {t.addRecord}
         </button>
 
         <button

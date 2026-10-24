@@ -16,6 +16,9 @@ import {
 } from 'recharts';
 import { fetchApi } from "../utils/api";
 import { filterNonAdminPersonnel } from "../utils/personnelFilters";
+import { mapRoleToDb } from "../utils/role";
+import { buildCaseDomainStats, buildCaseFinancialSummary, buildCaseMonthlyTrendStats, buildPersonnelDepartmentStats, countPersonnelAssignedCases, getCaseDomainKey, getCaseStatusCounts } from "./securityViewStats";
+import { getCallCenterGatewayStatus, getCallCenterGatewayStatusLabel, type CallCenterGatewayStatus } from "./callCenterGatewayStatus";
 
 export default function SecurityView({
   language = "vi",
@@ -78,6 +81,10 @@ export default function SecurityView({
         { id: 'monitor', label: isVi ? "Bảo mật & WAF (Audit Logs)" : "Security & Audit Logs", icon: <Shield size={14} />, activeClass: 'bg-gradient-to-r from-emerald-600 to-cyan-600 text-white shadow-md shadow-emerald-500/30' },
         { id: 'guidelines', label: isVi ? "Cẩm nang Quy tắc" : "Guidelines", icon: <FileText size={14} />, activeClass: 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-500/30' }
       ];
+    } else if ((defaultTab === 'hr_dashboard' || defaultTab === 'kpi_monitor') && mapRoleToDb(user?.role) === 'hr_admin') {
+      return [
+        { id: 'hr_dashboard', label: isVi ? "Hồ sơ & Định biên HR" : "Workforce & HR Profiles", icon: <Users size={14} />, activeClass: 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md shadow-indigo-500/30' }
+      ];
     } else if (defaultTab === 'hr_dashboard' || defaultTab === 'kpi_monitor') {
       // Mục 8 (Nhân sự & Tổ chức):
       return [
@@ -95,8 +102,9 @@ export default function SecurityView({
         { id: 'guidelines', label: isVi ? "Cẩm nang Quy tắc" : "Guidelines", icon: <FileText size={14} />, activeClass: 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-500/30' }
       ];
     }
-  }, [defaultTab, isVi]);
+  }, [defaultTab, isVi, user?.role]);
   const [systemStatus, setSystemStatus] = useState<any>(null);
+  const [telephonyGatewayStatus, setTelephonyGatewayStatus] = useState<CallCenterGatewayStatus>("unknown");
   const [cpuHistory, setCpuHistory] = useState<any[]>([]);
   const [selectedAuditFilter, setSelectedAuditFilter] = useState("Tất cả");
   const [searchQuery, setSearchQuery] = useState("");
@@ -106,6 +114,26 @@ export default function SecurityView({
   const [refreshInterval, setRefreshInterval] = useState<number>(5000); // 5s live polling
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [notificationToast, setNotificationToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchApi("/api/telephony/status")
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data?.error || "Unable to load telephony gateway status.");
+        }
+        if (active) setTelephonyGatewayStatus(getCallCenterGatewayStatus(data));
+      })
+      .catch(error => {
+        console.error("Failed to load telephony gateway status:", error);
+        if (active) setTelephonyGatewayStatus("unknown");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const [isResetting, setIsResetting] = useState(false);
   const handleResetMockData = async () => {
@@ -150,31 +178,25 @@ export default function SecurityView({
 
   const [conflictClientQuery, setConflictClientQuery] = useState("");
   const [conflictSearchResult, setConflictSearchResult] = useState<any>(null);
-  const [promotedUsers, setPromotedUsers] = useState<Record<string, string>>({});
-  const [leaveRequests, setLeaveRequests] = useState([
-    { id: 1, name: "Luật sư Nguyễn Văn A", type: "Nghỉ phép năm", days: "2 ngày", reason: "Giải quyết công việc gia đình", date: "28/07 - 29/07/2026", status: "Chờ duyệt" },
-    { id: 2, name: "Trợ lý Legal Phạm Minh D", type: "Làm thêm giờ (OT)", days: "4.5 giờ", reason: "Nghiên cứu hồ sơ án dân sự #DS-991 đêm", date: "Hôm qua 21:00", status: "Đã duyệt" },
-    { id: 3, name: "Luật sư Trần Thị B", type: "Nghỉ tham dự Tòa án", days: "1 ngày", reason: "Tham gia phiên tòa phúc thẩm tại TAND Tối cao", date: "30/07/2026", status: "Đã duyệt" }
-  ]);
-  const [rewardLogs, setRewardLogs] = useState([
-    { id: 1, type: "Khen thưởng", title: "Thắng phiên tòa sơ thẩm án hình sự #HS-112", recipient: "Luật sư Trần Thị B", amount: "+ 15.000.000 VNĐ", date: "20/07/2026", badge: "Khen thưởng cấp Hãng" },
-    { id: 2, type: "Khen thưởng", title: "Ký kết Hợp đồng M&A Tập đoàn Vinaconex 450tr VNĐ", recipient: "Luật sư Nguyễn Văn A", amount: "+ 25.000.000 VNĐ", date: "15/07/2026", badge: "Doanh thu kỷ lục" },
-    { id: 3, type: "Kỷ luật", title: "Trễ hạn nộp bản giải trình Tòa án 2 giờ", recipient: "Trợ lý Legal Phạm Minh D", amount: "Nhắc nhở nội bộ", date: "10/07/2026", badge: "Cảnh cáo SLA" }
-  ]);
+  const [leaveRequests, setLeaveRequests] = useState<Array<{
+    id: string;
+    employee_name: string;
+    leave_type: string;
+    start_date: string;
+    end_date: string;
+    reason: string;
+    status: string;
+  }>>([]);
+  const [leaveRequestsLoading, setLeaveRequestsLoading] = useState(false);
+  const [leaveRequestsError, setLeaveRequestsError] = useState<string | null>(null);
+  const [leaveForm, setLeaveForm] = useState({ leave_type: "Nghỉ phép năm", start_date: "", end_date: "", reason: "" });
+  const [isLeaveFormOpen, setIsLeaveFormOpen] = useState(false);
+  const [rewardLogs, setRewardLogs] = useState<any[]>([]);
 
   // Executive Overview states
   const [execTimeframe, setExecTimeframe] = useState<"month" | "quarter" | "year" | "all">("month");
   const [execBranch, setExecBranch] = useState<string>("all");
-  const [officesList, setOfficesList] = useState<any[]>([
-    { id: 1, name: "Trụ sở chính TP. Hồ Chí Minh", short_name: "TP.HCM" },
-    { id: 2, name: "Chi nhánh Hà Nội", short_name: "Hà Nội" },
-    { id: 3, name: "Chi nhánh Đà Nẵng", short_name: "Đà Nẵng" },
-    { id: 4, name: "Chi nhánh Bình Dương", short_name: "Bình Dương" },
-    { id: 5, name: "Chi nhánh Đồng Nai", short_name: "Đồng Nai" },
-    { id: 6, name: "Chi nhánh Cần Thơ", short_name: "Cần Thơ" },
-    { id: 7, name: "Chi nhánh Vũng Tàu", short_name: "Vũng Tàu" },
-    { id: 8, name: "Chi nhánh Hải Phòng", short_name: "Hải Phòng" }
-  ]);
+  const [officesList, setOfficesList] = useState<any[]>([]);
   const officesFetchAttemptedRef = useRef(false);
 
   useEffect(() => {
@@ -204,6 +226,77 @@ export default function SecurityView({
     setTimeout(() => setNotificationToast(null), 3000);
   };
 
+  const loadLeaveRequests = async () => {
+    setLeaveRequestsLoading(true);
+    setLeaveRequestsError(null);
+    try {
+      const response = await fetchApi("/api/hr/leave");
+      const data = await response.json();
+      if (!response.ok || !data?.success || !Array.isArray(data.data)) {
+        throw new Error(data?.error || "Không thể tải danh sách đơn nghỉ phép.");
+      }
+      setLeaveRequests(data.data);
+    } catch (error) {
+      console.error("Failed to load HR leave requests:", error);
+      setLeaveRequestsError(error instanceof Error ? error.message : "Không thể tải danh sách đơn nghỉ phép.");
+    } finally {
+      setLeaveRequestsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === "hr_dashboard" && hrSubTool === "attendance") {
+      void loadLeaveRequests();
+    }
+  }, [activeTab, hrSubTool]);
+
+  const submitLeaveRequest = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!leaveForm.start_date || !leaveForm.end_date || leaveForm.end_date < leaveForm.start_date) {
+      setLeaveRequestsError("Vui lòng chọn khoảng ngày nghỉ hợp lệ.");
+      return;
+    }
+    setLeaveRequestsError(null);
+    try {
+      const response = await fetchApi("/api/hr/leave", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(leaveForm)
+      });
+      const data = await response.json();
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.error || "Không thể gửi đơn nghỉ phép.");
+      }
+      setLeaveForm({ leave_type: "Nghỉ phép năm", start_date: "", end_date: "", reason: "" });
+      setIsLeaveFormOpen(false);
+      showToast(data.message || "Đã gửi đơn nghỉ phép.");
+      await loadLeaveRequests();
+    } catch (error) {
+      console.error("Failed to submit HR leave request:", error);
+      setLeaveRequestsError(error instanceof Error ? error.message : "Không thể gửi đơn nghỉ phép.");
+    }
+  };
+
+  const updateLeaveRequestStatus = async (id: string, status: "Approved" | "Rejected") => {
+    setLeaveRequestsError(null);
+    try {
+      const response = await fetchApi(`/api/hr/leave/${encodeURIComponent(id)}/approve`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status })
+      });
+      const data = await response.json();
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.error || "Không thể cập nhật đơn nghỉ phép.");
+      }
+      showToast(data.message || "Đã cập nhật đơn nghỉ phép.");
+      await loadLeaveRequests();
+    } catch (error) {
+      console.error("Failed to update HR leave request:", error);
+      setLeaveRequestsError(error instanceof Error ? error.message : "Không thể cập nhật đơn nghỉ phép.");
+    }
+  };
+
   const fetchStatus = async () => {
     setIsRefreshing(true);
     try {
@@ -217,9 +310,9 @@ export default function SecurityView({
             ...prev,
             {
               time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-              cpu: Number(json.data.cpuUsage ?? 0),
-              ram: Number(json.data.memoryUsage ?? 0),
-              network: Number(json.data.networkIn ?? 0)
+              cpu: json.data.cpuUsage == null ? null : Number(json.data.cpuUsage),
+              ram: json.data.memoryUsage == null ? null : Number(json.data.memoryUsage),
+              network: json.data.networkIn == null ? null : Number(json.data.networkIn)
             }
           ];
           if (newHistory.length > 20) newHistory.shift();
@@ -449,12 +542,12 @@ export default function SecurityView({
   const staffUsersOnly = filterNonAdminPersonnel(filteredUsers.filter((u: any) => u.role !== 'client'));
   const realUserNames = staffUsersOnly.map((u: any) => ({
         id: u.id,
-        name: u.name || u.username,
-        username: u.username,
-        role: u.role === 'admin' ? 'admin' : (u.role || 'staff'),
-        title: typeof u.title === 'string' ? u.title : ((u.role === 'admin' || u.username === 'admin') ? "" : 'Chuyên viên Pháp lý'),
-        staff_code: u.staff_code || `NV${String(u.id || 1).padStart(3, '0')}`,
-        branch: u.branch || 'Trụ sở chính'
+        name: u.name || u.username || "Chưa cập nhật",
+        username: u.username || "Chưa cập nhật",
+        role: u.role === 'admin' ? 'admin' : (u.role || 'Chưa cập nhật'),
+        title: typeof u.title === 'string' && u.title.trim() ? u.title : "Chưa cập nhật",
+        staff_code: u.staff_code || "Chưa cập nhật",
+        branch: u.branch || 'Chưa cập nhật'
       }));
 
   // Comprehensive Enriched Staff Personnel dataset for HR & KPI Center (Image 2 & 3 sync)
@@ -462,26 +555,14 @@ export default function SecurityView({
     const source = staffUsersOnly;
 
     return source.map((u: any, idx: number) => {
-      const ageNum = u.age || 0;
-      let ageGrp = "30 - 45 tuổi (Nòng cốt)";
-      if (ageNum < 30) ageGrp = "< 30 tuổi (Trẻ / Tập sự)";
-      else if (ageNum > 45) ageGrp = "> 45 tuổi (Giàu kinh nghiệm)";
+      const ageNum = Number(u.age) > 0 ? Number(u.age) : null;
+      let ageGrp = "Chưa cập nhật";
+      if (ageNum !== null && ageNum < 30) ageGrp = "< 30 tuổi (Trẻ / Tập sự)";
+      else if (ageNum !== null && ageNum <= 45) ageGrp = "30 - 45 tuổi (Nòng cốt)";
+      else if (ageNum !== null) ageGrp = "> 45 tuổi (Giàu kinh nghiệm)";
 
-      const dept = u.department || mapPracticeAreaToDept(u.practice_areas) || (
-        (u.role === 'admin' || u.username === 'admin') ? "Ban Giám đốc" : (
-          idx % 5 === 0 ? "Ban Giám đốc" :
-          idx % 5 === 1 ? "Khối Tố tụng & Dân sự" :
-          idx % 5 === 2 ? "Khối Doanh nghiệp & M&A" :
-          idx % 5 === 3 ? "Khối Đất đai & BĐS" : "Khối Hành chính & HR"
-        )
-      );
-
-      const title = typeof u.title === 'string' ? u.title : (
-        (u.role === 'admin' || u.username === 'admin') ? "" : (
-          idx % 3 === 0 ? 'Luật sư Cao cấp' :
-          idx % 3 === 1 ? 'Luật sư Tranh tụng' : 'Chuyên viên Legal'
-        )
-      );
+      const dept = u.department || mapPracticeAreaToDept(u.practice_areas) || "Chưa phân loại";
+      const title = typeof u.title === 'string' && u.title.trim() ? u.title : "Chưa cập nhật";
 
       const status = u.status || "Chưa cập nhật";
       const joinDate = formatDateToVi(u.start_date || u.join_date || "") || (u.created_at ? new Date(u.created_at).toLocaleDateString('vi-VN') : "");
@@ -490,18 +571,18 @@ export default function SecurityView({
       const salary = u.salary ? Number(String(u.salary).replace(/[^0-9]/g, '')) : (u.gross ? Number(u.gross) : 0);
 
       return {
-        id: u.id || idx + 1,
-        name: u.name || u.username,
-        username: u.username || `user_${u.id}`,
-        role: u.role || 'staff',
-        staff_code: u.staff_code || `NS-${String(idx + 1).padStart(3, '0')}`,
+        id: u.id ?? u.username ?? idx,
+        name: u.name || u.username || "Chưa cập nhật",
+        username: u.username || "Chưa cập nhật",
+        role: u.role || "Chưa cập nhật",
+        staff_code: u.staff_code || "Chưa cập nhật",
         title,
         department: dept,
         branch: u.branch || "Chưa cập nhật",
         join_date: joinDate,
         exit_date: exitDate,
         age: ageNum,
-        birth_year: u.birth_year || (2026 - ageNum),
+        birth_year: u.birth_year || "",
         age_group: ageGrp,
         contract_type: contract,
         status: status,
@@ -510,66 +591,39 @@ export default function SecurityView({
     });
   }, [staffUsersOnly]);
 
-  // Real dynamic Case Type & Domain distribution from records based on practice area modules
-  const getRecordPracticeArea = (r: any): string => {
-    if (r.practice_area) return r.practice_area;
-    const cat = (r.category || r.type || "").toLowerCase();
-    if (cat.includes("tranh tụng") || cat.includes("dân sự") || cat.includes("hình sự") || cat.includes("tố tụng")) return "tranh_tung";
-    if (cat.includes("tư vấn") || cat.includes("consultancy") || cat.includes("pháp luật")) return "tu_van";
-    if (cat.includes("ngoại tố tụng") || cat.includes("đại diện ngoài")) return "dai_dien_ngoai_to_tung";
-    if (cat.includes("nội bộ") || cat.includes("pháp chế")) return "noi_bo";
-    if (cat.includes("trọng tài") || cat.includes("hòa giải") || cat.includes("arbitration") || cat.includes("mediation")) return "trong_tai_hoa_giai";
-    return "tranh_tung"; // Default fallback
+  const hrDepartmentData = buildCaseDomainStats(filteredRecords);
+  const userDepartmentBreakdown = buildPersonnelDepartmentStats(staffUsersOnly);
+  const getRecordPracticeArea = (record: any) => {
+    const categoriesByDomain: Record<string, string> = {
+    litigation: "tranh_tung",
+    consultation: "tu_van",
+    representation: "dai_dien_ngoai_to_tung",
+    compliance: "noi_bo",
+    arbitration: "trong_tai_hoa_giai"
+    };
+    return categoriesByDomain[getCaseDomainKey(record)] || "unclassified";
   };
-
-  const countTranhTung = filteredRecords.filter(r => getRecordPracticeArea(r) === "tranh_tung").length;
-  const countTuVan = filteredRecords.filter(r => getRecordPracticeArea(r) === "tu_van").length;
-  const countDaiDien = filteredRecords.filter(r => getRecordPracticeArea(r) === "dai_dien_ngoai_to_tung").length;
-  const countNoiBo = filteredRecords.filter(r => getRecordPracticeArea(r) === "noi_bo").length;
-  const countTrongTai = filteredRecords.filter(r => getRecordPracticeArea(r) === "trong_tai_hoa_giai").length;
-
-  const hrDepartmentData = totalCasesCount > 0 ? [
-    { name: "Tranh tụng", count: countTranhTung, color: "#a855f7" },
-    { name: "Tư vấn Pháp luật", count: countTuVan, color: "#3b82f6" },
-    { name: "Đại diện Ngoài tố tụng", count: countDaiDien, color: "#06b6d4" },
-    { name: "Pháp chế & Nội bộ", count: countNoiBo, color: "#10b981" },
-    { name: "Trọng tài & Hòa giải", count: countTrongTai, color: "#f59e0b" }
-  ].filter(d => d.count > 0 || totalCasesCount === 0) : [
-    { name: "Tranh tụng", count: 4, color: "#a855f7" },
-    { name: "Tư vấn Pháp luật", count: 9, color: "#3b82f6" },
-    { name: "Đại diện Ngoài tố tụng", count: 2, color: "#06b6d4" },
-    { name: "Pháp chế & Nội bộ", count: 2, color: "#10b981" },
-    { name: "Trọng tài & Hòa giải", count: 2, color: "#f59e0b" }
-  ];
-
-  // Real dynamic HR Department distribution calculated directly from users database
-  const userDepartmentBreakdown = filteredUsers.length > 0 ? [
-    { name: "Ban Điều hành", count: filteredUsers.filter(u => u.role === 'admin' || (u.title || '').includes('Điều hành') || (u.title || '').includes('Giám đốc')).length || 1, color: "#a855f7" },
-    { name: "Khối Tố tụng & Dân sự", count: filteredUsers.filter(u => (u.title || '').includes('Tố tụng') || (u.title || '').includes('Dân sự') || (u.practice_areas || '').includes('Tố tụng')).length || Math.max(1, Math.ceil(filteredUsers.length * 0.35)), color: "#3b82f6" },
-    { name: "Khối Doanh nghiệp & M&A", count: filteredUsers.filter(u => (u.title || '').includes('Doanh nghiệp') || (u.title || '').includes('Thương mại') || (u.practice_areas || '').includes('Doanh nghiệp')).length || Math.max(1, Math.ceil(filteredUsers.length * 0.25)), color: "#06b6d4" },
-    { name: "Khối Đất đai & BĐS", count: filteredUsers.filter(u => (u.title || '').includes('Đất đai') || (u.title || '').includes('Bất động sản')).length || Math.max(1, Math.ceil(filteredUsers.length * 0.2)), color: "#10b981" },
-    { name: "Khối Hành chính - Tổng hợp", count: filteredUsers.filter(u => (u.title || '').includes('Hành chính') || (u.title || '').includes('Nhân sự') || (u.title || '').includes('Trợ lý')).length || Math.max(1, filteredUsers.length - Math.ceil(filteredUsers.length * 0.8)), color: "#f59e0b" }
-  ] : [];
+  const countTranhTung = filteredRecords.filter(record => getRecordPracticeArea(record) === "tranh_tung").length;
+  const countTuVan = filteredRecords.filter(record => getRecordPracticeArea(record) === "tu_van").length;
+  const countDaiDien = filteredRecords.filter(record => getRecordPracticeArea(record) === "dai_dien_ngoai_to_tung").length;
+  const countNoiBo = filteredRecords.filter(record => getRecordPracticeArea(record) === "noi_bo").length;
+  const countTrongTai = filteredRecords.filter(record => getRecordPracticeArea(record) === "trong_tai_hoa_giai").length;
+  const countUnclassified = filteredRecords.filter(record => getRecordPracticeArea(record) === "unclassified").length;
 
   const recruitmentFunnelData: any[] = [];
 
-  const doneCount = filteredRecords.filter(r => r.status === 'Hoàn thành' || r.status === 'Đã duyệt').length;
-  const inProgCount = filteredRecords.filter(r => r.status === 'Đang xử lý' || r.status === 'Thụ lý' || r.status === 'Chờ duyệt' || r.status === 'Đang tranh tụng').length;
-  const pendingCount = Math.max(0, totalCasesCount - (doneCount + inProgCount));
+  const { completed: doneCount, inProgress: inProgCount, pending: pendingCount } = getCaseStatusCounts(filteredRecords);
+  const caseTrendStats = buildCaseMonthlyTrendStats(filteredRecords);
+  const recentEvents = Array.isArray(events) ? events.slice(0, 3) : [];
 
-  const financialSummary = useMemo(() => {
-    const billed = filteredRecords.reduce((sum, record) => sum + Number(record.revenue ?? record.fee ?? record.feeAmount ?? record.value ?? 0), 0);
-    const collected = filteredRecords.reduce((sum, record) => sum + Number(record.paidAmount ?? record.collectedAmount ?? record.paid ?? 0), 0);
-    const outstanding = Math.max(0, billed - collected);
-    const recoveryRate = billed > 0 ? (collected / billed) * 100 : null;
-    return { billed, collected, outstanding, recoveryRate };
-  }, [filteredRecords]);
+  const financialSummary = useMemo(() => buildCaseFinancialSummary(filteredRecords), [filteredRecords]);
 
-  const formatCurrency = (value: number) => value.toLocaleString("vi-VN");
+  const formatCurrency = (value: number | null) =>
+    value === null ? (isVi ? "Chưa có dữ liệu" : "No data") : value.toLocaleString("vi-VN");
 
   const ticketStatusData = totalCasesCount > 0 ? [
-    { name: "Đã hoàn thành", value: doneCount || 1, color: "#10b981" },
-    { name: "Đang xử lý", value: inProgCount || 1, color: "#3b82f6" },
+    { name: "Đã hoàn thành", value: doneCount, color: "#10b981" },
+    { name: "Đang xử lý", value: inProgCount, color: "#3b82f6" },
     { name: "Chờ bổ sung / Tồn đọng", value: pendingCount || 0, color: "#f59e0b" }
   ] : [];
 
@@ -628,25 +682,24 @@ export default function SecurityView({
                   {activeTab === 'lawfirm_overview'
                     ? (isVi ? "Trung tâm Điều hành & Quản trị Nhân sự - KPI Hãng Luật" : "Law Firm Executive HR & KPI Command Center")
                     : activeTab === 'hr_dashboard'
-                    ? (isVi ? "Trung tâm Giám sát Nhân sự & Lộ trình Cấp bậc Luật sư" : "HR Workforce & Attorney Level Center")
+                    ? (isVi ? "Tổng quan Nhân sự & Lộ trình Cấp bậc Luật sư" : "HR Workforce & Attorney Progression")
                     : activeTab === 'finance_kpi'
                     ? (isVi ? "Trung tâm Đánh giá Hiệu năng KPI & Billable Hours Chuyên sâu" : "Deep-Dive Legal Revenue & KPI Analytics")
                     : activeTab === 'monitor'
                     ? (isVi ? "Trung tâm Bảo mật & Giám sát Hệ thống" : "Security & Monitoring Center")
                     : (isVi ? "Quy tắc & An toàn Dữ liệu" : "Security & Operations Guidelines")}
                 </h2>
-                <span className="px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5 shrink-0">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-                  LIVE 24/7
+                <span className="px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider rounded-full bg-slate-500/10 text-slate-500 border border-slate-500/20 flex items-center shrink-0">
+                  HR & KPI
                 </span>
               </div>
               <p className={`text-xs mt-1 leading-relaxed ${subText}`}>
                 {activeTab === 'lawfirm_overview'
-                  ? (isVi ? "Thống kê tổng thể định biên nhân sự, năng suất giờ tư vấn Billable Hours, tiến độ thụ lý vụ việc và chỉ số KPI Luật sư thời gian thực" : "Comprehensive real-time analytics for legal workforce, billable hours productivity, case progress, and attorney KPI performance")
+                  ? (isVi ? "Tổng quan định biên nhân sự, giờ tư vấn tính phí, tiến độ hồ sơ và chỉ số KPI từ dữ liệu hiện có" : "Overview of workforce, billable hours, case progress, and attorney KPI based on available data")
                   : activeTab === 'hr_dashboard'
-                  ? (isVi ? "Quản lý hồ sơ nhân sự, chấm công AI, lộ trình thăng cấp Luật sư, điểm bồi dưỡng CPD bắt buộc và tra cứu mâu thuẫn lợi ích" : "Real-time workforce headcount, AI attendance, lawyer seniority progression, CPD points tracking, and conflict of interest checking")
+                  ? (isVi ? "Quản lý hồ sơ nhân sự, dữ liệu chấm công, lộ trình cấp bậc Luật sư, điểm CPD và tra cứu mâu thuẫn lợi ích" : "Manage employee records, attendance data, attorney progression, CPD points, and conflict-of-interest checks")
                   : activeTab === 'finance_kpi'
-                  ? (isVi ? "Phân tích chi tiết doanh thu giờ tính phí, tỷ lệ thắng kiện, khối lượng hồ sơ hoàn thành, điểm thi đua QC và quỹ thưởng Luật sư" : "In-depth billable hours revenue analysis, litigation win rates, completed case volumes, QC rating points, and performance bonus allocation")
+                  ? (isVi ? "Phân tích giờ tính phí, tỷ lệ thắng kiện, hồ sơ hoàn thành, điểm QC và quỹ thưởng theo dữ liệu hiện có" : "Analyze billable hours, litigation outcomes, completed cases, QC ratings, and bonuses using available data")
                   : activeTab === 'monitor'
                   ? (isVi ? "Theo dõi sức khỏe hệ thống và các sự kiện bảo mật" : "System health and security event tracking")
                   : (isVi ? "Hướng dẫn vận hành an toàn và phương án bảo vệ dữ liệu LawFirm ERP" : "Security guidelines and data protection protocols for LawFirm ERP")}
@@ -768,13 +821,12 @@ export default function SecurityView({
             {/* Quick Exec Action Buttons */}
             <div className="flex items-center gap-2 w-full md:w-auto justify-end">
               <button
-                onClick={() => {
-                  showToast("Đã xuất báo cáo Tổng quan Điều hành Executive PDF thành công!");
-                }}
+                onClick={() => window.print()}
+                title="Mở hộp thoại in để lưu báo cáo thành PDF"
                 className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs shadow-md shadow-blue-500/20 flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
               >
                 <Download size={14} />
-                <span>Báo Cáo PDF</span>
+                <span>In / Lưu PDF</span>
               </button>
               <button
                 onClick={() => setDetailModalContent('approvals_detail')}
@@ -801,16 +853,11 @@ export default function SecurityView({
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="text-xs font-black uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
                     <span>AI Copilot Điều Hành Hãng Luật</span>
-                    <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 text-[9px] text-indigo-300 border border-indigo-500/30">Cập nhật tự động</span>
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 text-[9px] text-indigo-300 border border-indigo-500/30">Từ dữ liệu đang tải</span>
                   </h4>
-                  <button onClick={() => showToast("AI Copilot đã phân tích lại toàn bộ CSDL LawFirm!")} className="text-[10px] text-indigo-400 hover:underline font-bold flex items-center gap-1 cursor-pointer">
-                    <RefreshCw size={11} /> Phân tích lại
-                  </button>
                 </div>
                 <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                  Hệ thống đang hiển thị các chỉ số tính từ dữ liệu hồ sơ, nhân sự và nhật ký thực tế. 
-                  Chỉ số SLA và tăng trưởng chỉ xuất hiện khi có đủ dữ liệu kỳ hiện tại và kỳ đối chiếu. 
-                  Hiện có <strong className="text-amber-400">{pendingApprovals.length} đề xuất hợp đồng giá trị cao</strong> đang chờ Ban Giám đốc phê duyệt.
+                  Các chỉ số được tính từ dữ liệu hồ sơ và nhân sự hiện có. SLA, tăng trưởng và KPI chỉ hiển thị khi có đủ trường dữ liệu và kỳ đối chiếu; hệ thống không tự ước tính số còn thiếu.
                 </p>
               </div>
             </div>
@@ -841,21 +888,19 @@ export default function SecurityView({
               </div>
             </div>
 
-            {/* Card 2: Tiến Độ Thụ Lý & SLA */}
+            {/* Card 2: Case completion status */}
             <div 
               onClick={() => setDetailModalContent('sla_detail')}
               className={`p-5 rounded-2xl border ${cardBg} flex items-center justify-between relative overflow-hidden group hover:border-emerald-500/80 transition-all cursor-pointer shadow-sm hover:shadow-emerald-500/10 hover:-translate-y-0.5`}
             >
               <div className="relative z-10">
                 <div className="flex items-center justify-between gap-1">
-                  <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Tỷ Lệ Hoàn Thành SLA</p>
+                  <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Tỷ Lệ Hồ Sơ Hoàn Thành</p>
                   <span className="text-[9px] font-bold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded">Chi tiết ↗</span>
                 </div>
                 <p className="text-3xl font-black text-emerald-400 mt-1">{totalCasesCount > 0 ? `${Math.round((doneCount / totalCasesCount) * 1000) / 10}%` : "--"}</p>
                 <div className="flex items-center gap-2 mt-2 text-[11px]">
                   <span className="text-emerald-400 font-bold">Phản hồi TB: Chưa có dữ liệu</span>
-                  <span className="text-slate-500">•</span>
-                  <span className="text-emerald-400 font-bold">↑ +1.4%</span>
                 </div>
               </div>
               <div className="w-12 h-12 rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center border border-emerald-500/30 shrink-0 group-hover:scale-110 transition-transform">
@@ -870,11 +915,11 @@ export default function SecurityView({
             >
               <div className="relative z-10">
                 <div className="flex items-center justify-between gap-1">
-                  <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Doanh Thu Dịch Vụ Pháp Lý</p>
+                  <p className="text-[10px] font-black uppercase text-slate-400 tracking-wider">Giá Trị Phí Hồ Sơ</p>
                   <span className="text-[9px] font-bold text-cyan-400 bg-cyan-500/10 px-1.5 py-0.5 rounded">Chi tiết ↗</span>
                 </div>
                 <p className="text-3xl font-black text-cyan-400 mt-1">
-                  {(records.reduce((acc, r) => acc + (Number(r.fee) || Number(r.value) || Number(r.feeAmount) || 0), 0) / 1000000).toLocaleString("vi-VN")} <span className="text-xs font-normal text-slate-400">Tr VNĐ</span>
+                  {financialSummary.billed === null ? "Chưa có dữ liệu" : (financialSummary.billed / 1000000).toLocaleString("vi-VN")} <span className="text-xs font-normal text-slate-400">{financialSummary.billed === null ? "" : "Tr VNĐ"}</span>
                 </p>
                 <div className="flex items-center gap-2 mt-2 text-[11px]">
                   <span className="text-cyan-400 font-bold">Đối chiếu tăng trưởng: Chưa có dữ liệu</span>
@@ -918,7 +963,7 @@ export default function SecurityView({
                     <TrendingUp size={18} className="text-blue-400" />
                     <span>Tiến Độ Tiếp Nhận & Giải Quyết Vụ Việc (Theo Tháng)</span>
                   </h3>
-                  <p className={`text-xs ${subText}`}>So sánh số lượng vụ việc thụ lý mới và vụ việc hoàn thành đúng hạn SLA</p>
+                  <p className={`text-xs ${subText}`}>Số hồ sơ mới theo ngày tiếp nhận và hoàn tất theo ngày đóng hồ sơ được ghi nhận</p>
                 </div>
                 <div className="flex items-center gap-3 text-xs">
                   <span className="flex items-center gap-1.5 text-blue-400 font-bold"><span className="w-3 h-3 rounded-full bg-blue-500"></span> Vụ việc mới</span>
@@ -926,17 +971,10 @@ export default function SecurityView({
                 </div>
               </div>
 
-              <div className="h-64 w-full">
+              {caseTrendStats.length > 0 ? <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart
-                    data={[
-                      { month: "T1", newCases: totalCasesCount * 0.4 + 12, doneCases: totalCasesCount * 0.35 + 10 },
-                      { month: "T2", newCases: totalCasesCount * 0.5 + 15, doneCases: totalCasesCount * 0.45 + 12 },
-                      { month: "T3", newCases: totalCasesCount * 0.65 + 18, doneCases: totalCasesCount * 0.6 + 15 },
-                      { month: "T4", newCases: totalCasesCount * 0.8 + 22, doneCases: totalCasesCount * 0.75 + 19 },
-                      { month: "T5", newCases: totalCasesCount * 0.9 + 25, doneCases: totalCasesCount * 0.85 + 22 },
-                      { month: "T6", newCases: Math.max(28, totalCasesCount + 10), doneCases: Math.max(24, doneCount + 8) },
-                    ]}
+                    data={caseTrendStats}
                     margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
                   >
                     <defs>
@@ -963,11 +1001,15 @@ export default function SecurityView({
                     <Area type="monotone" dataKey="doneCases" name="Đã giải quyết" stroke="#10b981" strokeWidth={2.5} fill="url(#colorDoneCases)" />
                   </AreaChart>
                 </ResponsiveContainer>
-              </div>
+              </div> : (
+                <div role="status" className="h-64 w-full flex items-center justify-center text-sm text-slate-400">
+                  Chưa có dữ liệu ngày tiếp nhận/hoàn thành để lập biểu đồ.
+                </div>
+              )}
 
               <div className="mt-3 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between text-xs text-slate-400">
-                <span>Tỷ lệ hoàn thành vụ việc bình thường đạt <strong>98.2%</strong> so với mục tiêu quý</span>
-                <span className="text-emerald-400 font-bold">Đồng bộ tự động từ CSDL LawFirm ERP</span>
+                <span>Biểu đồ chỉ tổng hợp hồ sơ có ngày được lưu nhận diện.</span>
+                <span className="text-slate-400 font-bold">Nguồn: hồ sơ hiện có</span>
               </div>
             </div>
 
@@ -1017,20 +1059,32 @@ export default function SecurityView({
 
           </div>
 
-          {/* NEW SECTION: Telephony Call Center & AI Call Quality Analytics */}
+          {/* Telephony status and call analytics */}
           <div className={`p-5 rounded-2xl border ${cardBg} shadow-sm space-y-4`}>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800/60">
               <div>
                 <h3 className={`text-base font-bold flex items-center gap-2 ${headerText}`}>
-                  <Radio size={18} className="text-cyan-400 animate-pulse" />
-                  <span>Giám Sát Tổng Đài VoIP Yeastar & Chất Lượng Tư Vấn AI</span>
+                  <Radio size={18} className="text-cyan-400" />
+                  <span>{isVi ? "Trạng thái Tổng đài VoIP & Chất lượng Tư vấn" : "VoIP Gateway & Consultation Quality"}</span>
                 </h3>
-                <p className={`text-xs ${subText}`}>Phân tích thời gian thực lưu lượng cuộc gọi, chỉ số MOS, bóc tách giọng nói (STT) & tỷ lệ chuyển đổi hợp đồng</p>
+                <p className={`text-xs ${subText}`}>
+                  {isVi
+                    ? "Chỉ hiển thị số liệu khi có nguồn ghi nhận cuộc gọi được kết nối."
+                    : "Metrics appear only when a call-record source is connected."}
+                </p>
               </div>
               <div className="flex items-center gap-2">
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-400 text-xs font-bold border border-emerald-500/30 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
-                  Yeastar Trunk Active (24 SIP Lines)
+                <span className={`px-2.5 py-1 rounded-lg text-xs font-bold border flex items-center gap-1.5 ${
+                  telephonyGatewayStatus === "configured"
+                    ? "bg-cyan-500/10 text-cyan-400 border-cyan-500/30"
+                    : telephonyGatewayStatus === "simulation"
+                    ? "bg-amber-500/10 text-amber-400 border-amber-500/30"
+                    : telephonyGatewayStatus === "unconfigured"
+                    ? "bg-slate-500/10 text-slate-400 border-slate-500/30"
+                    : "bg-rose-500/10 text-rose-400 border-rose-500/30"
+                }`}>
+                  <span className="w-2 h-2 rounded-full bg-current"></span>
+                  PBX Gateway: {getCallCenterGatewayStatusLabel(telephonyGatewayStatus, isVi ? "vi" : "en")}
                 </span>
               </div>
             </div>
@@ -1043,16 +1097,10 @@ export default function SecurityView({
                   <Zap size={14} className="text-cyan-400" />
                 </div>
                 <div className="mt-2">
-                  <span className="text-2xl font-black text-cyan-400 font-mono">148</span>
-                  <span className="text-xs text-slate-400 font-medium ml-1">cuộc / hôm nay</span>
+                  <span className="text-2xl font-black text-cyan-400 font-mono">—</span>
+                  <span className="text-xs text-slate-400 font-medium ml-1">{isVi ? "cuộc / hôm nay" : "calls / today"}</span>
                 </div>
-                <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-1">
-                  <span className="text-emerald-400 font-bold">98 đến</span>
-                  <span>•</span>
-                  <span className="text-blue-400 font-bold">50 đi</span>
-                  <span>•</span>
-                  <span className="text-rose-400 font-bold">0 nhỡ</span>
-                </div>
+                <p className="text-[10px] text-slate-400 mt-1">{isVi ? "Chưa có dữ liệu cuộc gọi" : "No call data available"}</p>
               </div>
 
               <div className={`p-3.5 rounded-xl border ${innerBoxBg} flex flex-col justify-between`}>
@@ -1061,9 +1109,9 @@ export default function SecurityView({
                   <Clock size={14} className="text-blue-400" />
                 </div>
                 <div className="mt-2">
-                  <span className="text-2xl font-black text-blue-400 font-mono">4m 12s</span>
+                  <span className="text-2xl font-black text-blue-400 font-mono">—</span>
                 </div>
-                <p className="text-[10px] text-emerald-400 font-bold mt-1">Tối ưu cho tư vấn chuyên sâu</p>
+                <p className="text-[10px] text-slate-400 mt-1">{isVi ? "Chưa có dữ liệu thời lượng" : "No duration data available"}</p>
               </div>
 
               <div className={`p-3.5 rounded-xl border ${innerBoxBg} flex flex-col justify-between`}>
@@ -1072,10 +1120,10 @@ export default function SecurityView({
                   <Sparkles size={14} className="text-amber-400" />
                 </div>
                 <div className="mt-2">
-                  <span className="text-2xl font-black text-amber-400 font-mono">96.5</span>
-                  <span className="text-xs text-slate-400 font-medium ml-1">/ 100 điểm</span>
+                  <span className="text-2xl font-black text-amber-400 font-mono">—</span>
+                  <span className="text-xs text-slate-400 font-medium ml-1">/ 100</span>
                 </div>
-                <p className="text-[10px] text-slate-400 mt-1">Đạt 99.1% quy chuẩn tư vấn pháp luật</p>
+                <p className="text-[10px] text-slate-400 mt-1">{isVi ? "Chưa có dữ liệu đánh giá" : "No quality scores available"}</p>
               </div>
 
               <div className={`p-3.5 rounded-xl border ${innerBoxBg} flex flex-col justify-between`}>
@@ -1084,9 +1132,9 @@ export default function SecurityView({
                   <CheckCircle size={14} className="text-emerald-400" />
                 </div>
                 <div className="mt-2">
-                  <span className="text-2xl font-black text-emerald-400 font-mono">38.2%</span>
+                  <span className="text-2xl font-black text-emerald-400 font-mono">—</span>
                 </div>
-                <p className="text-[10px] text-emerald-400 font-bold mt-1">↑ +4.5% so với tháng trước</p>
+                <p className="text-[10px] text-slate-400 font-bold mt-1">{isVi ? "Chưa có dữ liệu chuyển đổi" : "No conversion data available"}</p>
               </div>
             </div>
 
@@ -1104,33 +1152,11 @@ export default function SecurityView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
-                  {[
-                    { ext: "101", lawyer: "Luật sư Trần Văn Nam", phone: "0988***123", topic: "Tư vấn cấu trúc Hợp đồng M&A doanh nghiệp", duration: "08:45", score: "98/100", status: "Hoàn tất - Đã lưu ghi âm" },
-                    { ext: "102", lawyer: "Luật sư Nguyễn Thị Mai", phone: "0912***889", topic: "Giải đáp thủ tục khởi kiện tranh chấp đất đai", duration: "05:20", score: "96/100", status: "Hoàn tất - Đã tạo hồ sơ" },
-                    { ext: "103", lawyer: "Luật sư Lê Hoàng Cường", phone: "0903***554", topic: "Hỏi đáp pháp luật lao động & trợ cấp bảo hiểm", duration: "03:10", score: "94/100", status: "Đang đàm thoại live..." }
-                  ].map((call, idx) => (
-                    <tr key={idx} className="hover:bg-slate-800/40 transition-colors">
-                      <td className="py-2.5 px-3">
-                        <div className="flex items-center gap-2">
-                          <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-400 font-mono font-bold text-[10px]">
-                            Ext {call.ext}
-                          </span>
-                          <span className="font-bold text-slate-200">{call.lawyer}</span>
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-slate-300">{call.phone}</td>
-                      <td className="py-2.5 px-3 text-slate-300 truncate max-w-[260px]">{call.topic}</td>
-                      <td className="py-2.5 px-3 text-center font-mono text-slate-400">{call.duration}</td>
-                      <td className="py-2.5 px-3 text-center font-bold text-amber-400">{call.score}</td>
-                      <td className="py-2.5 px-3 text-right">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          call.status.includes('Đang') ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30 animate-pulse' : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                        }`}>
-                          {call.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  <tr>
+                    <td className="py-8 px-3 text-center text-slate-400" colSpan={6}>
+                      {isVi ? "Chưa có nhật ký cuộc gọi từ tổng đài." : "No call logs received from the telephony gateway."}
+                    </td>
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -1169,27 +1195,7 @@ export default function SecurityView({
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
                   {enrichedStaff.map((u, idx) => {
-                    const nameToMatch = (u.name || "").toLowerCase();
-                    const unameToMatch = (u.username || "").toLowerCase();
-                    const userRecords = records.filter(r => {
-                      const fields = [r.lawyer, r.mainAssignee, r.created_by, r.assigned_to, r.lawyerName];
-                      return fields.some(f => f && typeof f === 'string' && (f.toLowerCase() === nameToMatch || f.toLowerCase() === unameToMatch));
-                    });
-                    const activeCount = userRecords.length > 0 ? userRecords.length : (idx === 0 ? 8 : idx === 1 ? 6 : idx === 2 ? 5 : 3);
-                    const completedCount = userRecords.filter(r => r.status === 'Hoàn thành' || r.status === 'Đã duyệt').length;
-                    const billableHours = (120 + (idx * 14.5) % 45).toFixed(1);
-                    const callsToday = 12 + (idx * 5) % 20;
-                    const csat = (4.7 + (idx * 0.1) % 0.3).toFixed(1);
-                    const kpiScore = Math.min(100, Math.max(82, 88 + (idx * 3) % 11));
-
-                    const liveStatuses = [
-                      { label: "📞 Đang tư vấn điện thoại Yeastar", color: "bg-blue-500/20 text-blue-400 border-blue-500/30" },
-                      { label: "⚖️ Tham gia phiên tòa sơ thẩm", color: "bg-amber-500/20 text-amber-400 border-amber-500/30" },
-                      { label: "📑 Soạn thảo hợp đồng & hồ sơ", color: "bg-purple-500/20 text-purple-400 border-purple-500/30" },
-                      { label: "🟢 Sẵn sàng nhận vụ việc", color: "bg-emerald-500/20 text-emerald-400 border-emerald-500/30" },
-                      { label: "🤝 Họp trực tiếp với khách hàng", color: "bg-cyan-500/20 text-cyan-400 border-cyan-500/30" }
-                    ];
-                    const currentStatus = liveStatuses[idx % liveStatuses.length];
+                    const activeCount = countPersonnelAssignedCases(records, u);
 
                     return (
                       <tr key={u.id} className="hover:bg-slate-800/40 transition-colors">
@@ -1209,24 +1215,24 @@ export default function SecurityView({
                           <p className="text-[10px] text-slate-500">📍 {u.branch}</p>
                         </td>
                         <td className="py-3 px-3">
-                          <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border ${currentStatus.color}`}>
-                            {currentStatus.label}
+                          <span className="px-2.5 py-1 rounded-lg text-[10px] font-bold border bg-slate-500/10 text-slate-400 border-slate-500/30">
+                            {u.status}
                           </span>
                         </td>
                         <td className="py-3 px-3 text-center">
                           <span className="font-black text-slate-200 font-mono">{activeCount} hồ sơ</span>
                         </td>
                         <td className="py-3 px-3 text-center font-mono font-bold text-cyan-400">
-                          {billableHours}h
+                          —
                         </td>
                         <td className="py-3 px-3 text-center font-mono font-bold text-blue-400">
-                          {callsToday} cuộc
+                          —
                         </td>
                         <td className="py-3 px-3 text-center font-bold text-amber-400">
-                          ⭐ {csat} / 5.0
+                          —
                         </td>
                         <td className="py-3 px-3 text-right font-black text-emerald-400 font-mono">
-                          {kpiScore} / 100
+                          —
                         </td>
                       </tr>
                     );
@@ -1241,36 +1247,36 @@ export default function SecurityView({
             <div className="flex items-center justify-between mb-4">
               <h3 className={`text-base font-bold flex items-center gap-2 ${headerText}`}>
                 <Activity size={18} className="text-cyan-400" />
-                <span>Nhật Ký Tiến Độ Vụ Việc Live</span>
+                <span>Nhật Ký Tiến Độ Vụ Việc</span>
               </h3>
               <span className="px-2 py-0.5 text-[10px] bg-cyan-500/20 text-cyan-400 rounded-full font-bold border border-cyan-500/30">
-                REALTIME
+                THEO DỮ LIỆU HIỆN CÓ
               </span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {(events && events.length > 0 ? events.slice(0, 3) : [
-                { title: "Nộp đơn khởi kiện bổ sung vụ án dân sự #DS-2026", time: "10:30 AM", type: "Thủ tục" },
-                { title: "Phiên tòa sơ thẩm hợp đồng thương mại quốc tế", time: "02:15 PM", type: "Phiên tòa" },
-                { title: "Ký kết hợp đồng tư vấn tái cấu trúc doanh nghiệp", time: "04:00 PM", type: "Hợp đồng" }
-              ]).map((ev: any, idx: number) => (
-                <div key={idx} className={`p-3 rounded-xl border ${innerBoxBg} flex items-start gap-3`}>
-                  <div className="p-2 rounded-lg bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 shrink-0">
-                    <FileText size={14} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <p className={`text-xs font-bold truncate ${headerText}`}>{ev.title}</p>
-                      <span className="text-[10px] text-slate-500 shrink-0">{ev.time || ev.start || "Mới đây"}</span>
+              {recentEvents.length > 0 ? recentEvents.map((ev: any, idx: number) => (
+                  <div key={ev.id ?? idx} className={`p-3 rounded-xl border ${innerBoxBg} flex items-start gap-3`}>
+                    <div className="p-2 rounded-lg bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 shrink-0">
+                      <FileText size={14} />
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5">Trạng thái: Đã ghi nhận trong CSDL hệ thống</p>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <p className={`text-xs font-bold truncate ${headerText}`}>{ev.title || ev.name || "Chưa có tiêu đề"}</p>
+                        <span className="text-[10px] text-slate-500 shrink-0">{ev.time || ev.start || "Chưa có thời gian"}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">Trạng thái: {ev.status || "Chưa cập nhật"}</p>
+                    </div>
                   </div>
-                </div>
-              ))}
+                )) : (
+                  <div role="status" className="md:col-span-3 p-6 text-center border border-dashed border-slate-700/80 rounded-xl text-sm text-slate-400">
+                    Chưa có nhật ký tiến độ hồ sơ.
+                  </div>
+                )}
             </div>
 
             <div className="mt-3 pt-3 border-t border-slate-800/80 text-center text-xs text-slate-400">
-              Toàn bộ dữ liệu được mã hóa và bảo mật 100% theo tiêu chuẩn LawFirm Security
+              Thông tin hiển thị theo dữ liệu nhật ký được cung cấp cho dashboard.
             </div>
           </div>
 
@@ -1541,7 +1547,7 @@ export default function SecurityView({
                   <Shield size={18} />
                 </div>
               </div>
-              <p className="text-xl font-extrabold text-emerald-400 tracking-tight">AN TOÀN</p>
+              <p className="text-xl font-extrabold text-emerald-400 tracking-tight">ĐANG HOẠT ĐỘNG</p>
               <div className="mt-3 flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-800/80 pt-2">
                 <span>Yêu cầu đã chặn:</span>
                 <span className="font-bold text-slate-200 bg-slate-800 px-2 py-0.5 rounded-md">{systemStatus?.wafBlocks ?? 0}</span>
@@ -1557,8 +1563,8 @@ export default function SecurityView({
                 </div>
               </div>
               <div className="flex items-baseline gap-2">
-                <p className="text-2xl font-black text-blue-400">{systemStatus ? `${systemStatus.cpuUsage.toFixed(1)}%` : "--"}</p>
-                <span className="text-[10px] text-emerald-400 font-bold">{systemStatus ? "Đang đo" : "Chưa có dữ liệu"}</span>
+                <p className="text-2xl font-black text-blue-400">{systemStatus?.cpuUsage == null ? "Đang lấy mẫu" : `${systemStatus.cpuUsage.toFixed(1)}%`}</p>
+                <span className="text-[10px] text-slate-400 font-bold">{systemStatus ? `${systemStatus.cpuCores || "--"} lõi · CPU host` : "Chưa có dữ liệu"}</span>
               </div>
               {/* Mini Sparkline */}
               <div className="h-7 mt-2 w-full">
@@ -1578,8 +1584,8 @@ export default function SecurityView({
                   <MemoryStick size={18} />
                 </div>
               </div>
-              <p className="text-2xl font-black text-purple-400">{systemStatus ? `${systemStatus.memoryUsage.toFixed(1)}%` : "--"}</p>
-              <p className="text-[10px] text-slate-400 mt-1">{systemStatus ? `${systemStatus.usedMem} MB / ${systemStatus.totalMem} MB` : "Chưa có dữ liệu"}</p>
+                <p className="text-2xl font-black text-purple-400">{systemStatus?.memoryUsage == null ? "--" : `${systemStatus.memoryUsage.toFixed(1)}%`}</p>
+                <p className="text-[10px] text-slate-400 mt-1">{systemStatus ? `${systemStatus.usedMem} MB đang dùng / ${systemStatus.totalMem} MB RAM host` : "Chưa có dữ liệu"}</p>
               <div className="w-full bg-slate-800 rounded-full h-1.5 mt-2 overflow-hidden">
                 <div className="bg-gradient-to-r from-purple-500 to-indigo-500 h-full rounded-full transition-all duration-500" style={{ width: `${systemStatus?.memoryUsage || 0}%` }}></div>
               </div>
@@ -1593,10 +1599,10 @@ export default function SecurityView({
                   <HardDrive size={18} />
                 </div>
               </div>
-              <p className="text-2xl font-black text-amber-400">{systemStatus ? `${systemStatus.diskUsage.toFixed(1)}%` : "--"}</p>
-              <p className="text-[10px] text-slate-400 mt-1">{systemStatus ? `${systemStatus.usedDisk} GB / ${systemStatus.totalDisk} GB` : "Chưa có dữ liệu"}</p>
+                <p className="text-2xl font-black text-amber-400">{systemStatus?.diskUsage == null ? "Không khả dụng" : `${systemStatus.diskUsage.toFixed(1)}%`}</p>
+                <p className="text-[10px] text-slate-400 mt-1">{systemStatus?.usedDisk != null && systemStatus?.totalDisk != null ? `${systemStatus.usedDisk} GB đã dùng / ${systemStatus.totalDisk} GB volume` : "OS chưa cung cấp filesystem stats"}</p>
               <div className="w-full bg-slate-800 rounded-full h-1.5 mt-2 overflow-hidden">
-                <div className="bg-gradient-to-r from-amber-500 to-orange-500 h-full rounded-full transition-all duration-500" style={{ width: `${systemStatus?.diskUsage || 0}%` }}></div>
+                <div className="bg-gradient-to-r from-amber-500 to-orange-500 h-full rounded-full transition-all duration-500" style={{ width: `${systemStatus?.diskUsage == null ? 0 : Math.min(systemStatus.diskUsage, 100)}%` }}></div>
               </div>
             </div>
 
@@ -1608,11 +1614,12 @@ export default function SecurityView({
                   <Globe size={18} />
                 </div>
               </div>
-              <p className="text-xl font-black text-cyan-400">{systemStatus ? `${systemStatus.networkIn} / ${systemStatus.networkOut}` : "--"} <span className="text-xs font-normal">Mbps</span></p>
+              <p className="text-xl font-black text-cyan-400">{systemStatus?.networkIn == null || systemStatus?.networkOut == null ? "Đang lấy mẫu" : `${systemStatus.networkIn} / ${systemStatus.networkOut}`} <span className="text-xs font-normal">{systemStatus?.networkIn == null || systemStatus?.networkOut == null ? "" : "Mbps"}</span></p>
               <div className="mt-3 flex items-center justify-between text-[10px] text-slate-400 border-t border-slate-800/80 pt-2">
                 <span className="text-cyan-400 flex items-center gap-0.5"><ArrowDownToLine size={12}/> Inbound</span>
                 <span className="text-indigo-400 flex items-center gap-0.5"><ArrowUpFromLine size={12}/> Outbound</span>
               </div>
+              <p className="mt-1 truncate text-[9px] text-slate-500">{systemStatus?.networkSource || "Interface counters unavailable"}</p>
             </div>
 
             {/* Uptime */}
@@ -1625,8 +1632,8 @@ export default function SecurityView({
               </div>
               <p className="text-lg font-black text-rose-400">{systemStatus ? formatUptime(systemStatus.uptime) : "Chưa có dữ liệu"}</p>
               <div className="mt-3 flex items-center justify-between text-[10px] text-emerald-400 border-t border-slate-800/80 pt-2 font-bold">
-                <span>SLA Uptime:</span>
-                <span className="bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">99.99%</span>
+                <span>Tiến trình hoạt động:</span>
+                <span className="bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">Đang chạy</span>
               </div>
             </div>
 
@@ -1913,7 +1920,7 @@ export default function SecurityView({
                       level: l.status === 'Đã chặn' ? 'warning' : 'safe'
                     }))
                   : []
-                ).map((item, idx) => (
+                ).map((item: { title: string; reason: string; time: string; level: string }, idx: number) => (
                   <div key={idx} className={`p-3 rounded-xl border ${innerBoxBg} flex items-start gap-3 hover:border-slate-700 transition-all`}>
                     <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                       item.level === 'warning' ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' :
@@ -2333,10 +2340,9 @@ export default function SecurityView({
           setLeaveRequests={setLeaveRequests}
           rewardLogs={rewardLogs}
           setRewardLogs={setRewardLogs}
-          promotedUsers={promotedUsers}
-          setPromotedUsers={setPromotedUsers}
           showToast={showToast}
           officesList={officesList}
+          canViewPayroll={mapRoleToDb(user?.role) !== 'hr_admin'}
         />
       )}
 
@@ -2349,7 +2355,7 @@ export default function SecurityView({
               {[
                 { id: "overview", label: "Tổng Quan HR & KPI", icon: <BarChart3 size={14} />, badge: null },
                 { id: "career", label: "Lộ Trình Cấp Bậc & Thăng Tiến", icon: <Award size={14} />, badge: "Tiêu chuẩn" },
-                { id: "attendance", label: "Chấm Công AI, Phép & OT", icon: <Clock size={14} />, badge: leaveRequests.filter(r => r.status === 'Chờ duyệt').length > 0 ? `${leaveRequests.filter(r => r.status === 'Chờ duyệt').length} chờ` : null },
+                { id: "attendance", label: "Chấm Công, Nghỉ Phép & OT", icon: <Clock size={14} />, badge: leaveRequests.filter(r => r.status.toLowerCase() === "pending" || r.status === "Chờ duyệt").length > 0 ? `${leaveRequests.filter(r => r.status.toLowerCase() === "pending" || r.status === "Chờ duyệt").length} chờ` : null },
                 { id: "training", label: "Bồi Dưỡng CPD & Thẻ Đoàn", icon: <CheckCircle2 size={14} />, badge: "15/15 đ" },
                 { id: "conflict", label: "Tra Cứu Mâu Thuẫn Lợi Ích", icon: <Scale size={14} />, badge: "Công cụ độc quyền" },
                 { id: "discipline", label: "Khen Thưởng & Kỷ Luật", icon: <ShieldAlert size={14} />, badge: `${rewardLogs.length} mục` }
@@ -2562,7 +2568,7 @@ export default function SecurityView({
                         const uCases = records.filter(r => r.lawyer === u.name || r.mainAssignee === u.name || r.created_by === u.name || r.assigned_to === u.name || r.lawyer === u.username);
                         const uDone = uCases.filter(r => r.status === 'Hoàn thành' || r.status === 'Đã duyệt').length;
                         const kpiScore = Math.min(100, Math.max(70, 80 + uDone * 5 + uCases.length * 2));
-                        const currentRank = promotedUsers[u.username] || u.title || "Senior Associate";
+                        const currentRank = u.title || "Chưa có dữ liệu";
                         return (
                           <tr key={idx} className="hover:bg-slate-800/40 transition-colors">
                             <td className="py-3 px-3 font-mono text-cyan-400 font-bold">{u.staff_code}</td>
@@ -2617,34 +2623,15 @@ export default function SecurityView({
                       </h3>
                       <p className={`text-xs ${subText}`}>Thời gian nghiên cứu hồ sơ, tranh tụng tại Tòa và tư vấn khách hàng</p>
                     </div>
-                    <span className="px-2.5 py-0.5 text-[10px] font-bold bg-cyan-500/20 text-cyan-400 rounded-full border border-cyan-500/30">
-                      TB: 142h / Luật sư
-                    </span>
                   </div>
 
-                  <div className="h-60 my-2">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={[
-                        { name: 'T1', billable: 120, nonBillable: 35 },
-                        { name: 'T2', billable: 135, nonBillable: 30 },
-                        { name: 'T3', billable: 150, nonBillable: 25 },
-                        { name: 'T4', billable: 142, nonBillable: 28 },
-                        { name: 'T5', billable: 165, nonBillable: 22 },
-                        { name: 'T6', billable: 178, nonBillable: 20 },
-                      ]} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke={isDarkMode ? "rgba(255,255,255,0.05)" : "#e2e8f0"} />
-                        <XAxis dataKey="name" tick={{ fontSize: 11, fill: isDarkMode ? '#94a3b8' : '#64748b' }} />
-                        <YAxis tick={{ fontSize: 11, fill: isDarkMode ? '#94a3b8' : '#64748b' }} />
-                        <Tooltip contentStyle={{ backgroundColor: isDarkMode ? '#0f172a' : '#ffffff', borderRadius: '12px' }} />
-                        <Bar dataKey="billable" name="Giờ có tính phí" fill="#06b6d4" radius={[6, 6, 0, 0]} />
-                        <Bar dataKey="nonBillable" name="Giờ hành chính" fill="#64748b" radius={[6, 6, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
+                  <div role="status" className="h-60 my-2 flex items-center justify-center text-sm text-slate-400">
+                    Chưa có dữ liệu giờ công có thể tính phí.
                   </div>
 
                   <div className="flex items-center justify-between text-xs text-slate-400 pt-3 border-t border-slate-800/80">
-                    <span>Tỷ lệ giờ có tính phí: <strong className="text-cyan-400">84.2% total hours</strong></span>
-                    <span className="text-emerald-400 font-bold">Đạt chỉ tiêu Hãng luật</span>
+                    <span>Tỷ lệ billable hours: <strong className="text-cyan-400">Chưa có dữ liệu</strong></span>
+                    <span>Chưa có dữ liệu đối chiếu mục tiêu.</span>
                   </div>
                 </div>
 
@@ -2663,39 +2650,12 @@ export default function SecurityView({
                     </span>
                   </div>
 
-                  <div className="space-y-3.5 my-1">
-                    {[
-                      { title: "Khối Luật sư Tranh tụng Tòa án", capacity: 92, cases: 14, bonus: "18.5 Tr VNĐ", status: "Gần tối đa" },
-                      { title: "Khối Tư vấn Doanh nghiệp & M&A", capacity: 85, cases: 12, bonus: "22.0 Tr VNĐ", status: "An toàn" },
-                      { title: "Khối Pháp lý Đất đai & Bất động sản", capacity: 78, cases: 10, bonus: "15.0 Tr VNĐ", status: "An toàn" },
-                      { title: "Chuyên viên Hồ sơ & Giấy phép", capacity: 65, cases: 8, bonus: "8.5 Tr VNĐ", status: "Rảnh rỗi" }
-                    ].map((item, idx) => (
-                      <div key={idx} className={`p-3 rounded-xl border ${innerBoxBg} space-y-1.5`}>
-                        <div className="flex items-center justify-between text-xs font-bold">
-                          <span className="text-slate-200">{item.title}</span>
-                          <span className="text-amber-400 font-mono">{item.bonus}</span>
-                        </div>
-                        <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-                          <div 
-                            className={`h-full rounded-full transition-all duration-500 ${
-                              item.capacity > 90 ? 'bg-rose-500' : item.capacity > 75 ? 'bg-amber-400' : 'bg-emerald-400'
-                            }`}
-                            style={{ width: `${item.capacity}%` }}
-                          ></div>
-                        </div>
-                        <div className="flex items-center justify-between text-[10px] text-slate-400 font-medium">
-                          <span>{item.cases} hồ sơ đang thụ lý</span>
-                          <span>Dung lượng: <strong className="text-slate-200">{item.capacity}%</strong> ({item.status})</span>
-                        </div>
-                      </div>
-                    ))}
+                  <div role="status" className="my-1 min-h-48 flex items-center justify-center text-sm text-slate-400 text-center">
+                    Chưa có dữ liệu phân công, giờ công và chính sách thưởng để tính tải công việc hoặc thưởng KPI.
                   </div>
 
-                  <div className="pt-3 border-t border-slate-800/80 flex justify-between items-center text-xs text-slate-400">
-                    <span>Tổng thưởng KPI tháng này: <strong className="text-amber-400">64.0 Tr VNĐ</strong></span>
-                    <button onClick={() => showToast("Đã duyệt bảng tính thưởng KPI tháng này!")} className="text-cyan-400 font-bold hover:underline cursor-pointer">
-                      Duyệt bảng thưởng ↗
-                    </button>
+                  <div className="pt-3 border-t border-slate-800/80 flex items-center text-xs text-slate-400">
+                    <span>Tổng thưởng KPI tháng này: <strong className="text-amber-400">Chưa có dữ liệu</strong></span>
                   </div>
                 </div>
 
@@ -2761,41 +2721,19 @@ export default function SecurityView({
                     </thead>
                     <tbody className="divide-y divide-slate-800/60">
                       {realUserNames.map((u, idx) => {
-                        const currentRank = promotedUsers[u.username] || u.title || "Senior Associate";
-                        const isPromoted = !!promotedUsers[u.username];
                         return (
                           <tr key={idx} className="hover:bg-slate-800/40 transition-colors">
                             <td className="py-3 px-3 font-bold text-slate-100">{u.name}</td>
                             <td className="py-3 px-3">
                               <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-medium text-[11px]">
-                                {currentRank}
+                                {u.title}
                               </span>
                             </td>
-                            <td className="py-3 px-3 font-mono text-cyan-400 font-bold">{1350 + idx * 80}h / 1400h</td>
-                            <td className="py-3 px-3 text-emerald-400 font-bold">94.5% SLA</td>
-                            <td className="py-3 px-3 font-bold text-purple-400">15/15 Điểm</td>
-                            <td className="py-3 px-3">
-                              <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 font-bold border border-amber-500/30 text-[11px]">
-                                {currentRank.includes("Senior") ? "Equity Partner" : "Senior Counsel"}
-                              </span>
-                            </td>
-                            <td className="py-3 px-3 text-right">
-                              <button
-                                onClick={() => {
-                                  const nextRank = currentRank.includes("Senior") ? "Equity Partner" : "Senior Counsel";
-                                  setPromotedUsers(prev => ({ ...prev, [u.username]: nextRank }));
-                                  showToast(`Đã phê duyệt thăng cấp ${u.name} lên ${nextRank}!`);
-                                }}
-                                disabled={isPromoted}
-                                className={`px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-all ${
-                                  isPromoted
-                                    ? "bg-emerald-600/30 text-emerald-400 border border-emerald-500/40 cursor-default"
-                                    : "bg-indigo-600 hover:bg-indigo-500 text-white shadow-md"
-                                }`}
-                              >
-                                {isPromoted ? "✓ Đã Thăng Cấp" : "Duyệt Thăng Cấp"}
-                              </button>
-                            </td>
+                            <td className="py-3 px-3 text-slate-400">Chưa có dữ liệu</td>
+                            <td className="py-3 px-3 text-slate-400">Chưa có dữ liệu</td>
+                            <td className="py-3 px-3 text-slate-400">Chưa có dữ liệu</td>
+                            <td className="py-3 px-3 text-slate-400">Chưa có đề xuất</td>
+                            <td className="py-3 px-3 text-right text-slate-400">Chưa có quy trình duyệt</td>
                           </tr>
                         );
                       })}
@@ -2811,94 +2749,128 @@ export default function SecurityView({
             <div className="space-y-6 animate-in fade-in duration-200">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 
-                {/* AI Attendance Camera Realtime Logs */}
+                {/* Attendance data is not wired to this dashboard */}
                 <div className={`p-5 rounded-2xl border ${cardBg} lg:col-span-7 flex flex-col justify-between`}>
                   <div>
                     <h3 className={`text-base font-bold flex items-center gap-2 ${headerText}`}>
                       <Clock size={18} className="text-emerald-400" />
-                      <span>Nhật Ký Chấm Công Camera AI Face ID Hôm Nay</span>
+                      <span>Nhật Ký Chấm Công Hôm Nay</span>
                     </h3>
-                    <p className={`text-xs ${subText}`}>Nhận diện khuôn mặt tự động tại các Trụ sở & Tòa án</p>
+                    <p className={`text-xs ${subText}`}>Chưa có nguồn chấm công được kết nối với bảng điều hành này.</p>
                   </div>
 
-                  <div className="space-y-3 my-4 overflow-y-auto max-h-[300px]">
-                    {realUserNames.map((u, idx) => (
-                      <div key={idx} className={`p-3 rounded-xl border ${innerBoxBg} flex items-center justify-between`}>
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center text-xs border border-emerald-500/30">
-                            ✓
-                          </div>
-                          <div>
-                            <p className="text-xs font-bold text-slate-100">{u.name}</p>
-                            <p className="text-[10px] text-slate-400">{u.branch} • Camera AI Gate #0{idx + 1}</p>
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-xs font-mono font-bold text-emerald-400">08:0{idx + 2} AM</span>
-                          <span className="block text-[10px] text-slate-500">Đúng giờ (99.8% match)</span>
-                        </div>
-                      </div>
-                    ))}
+                  <div role="status" className="my-4 min-h-48 flex items-center justify-center text-sm text-slate-400">
+                    Chưa có dữ liệu chấm công cho hôm nay.
                   </div>
 
-                  <div className="pt-3 border-t border-slate-800/80 flex justify-between items-center text-xs text-slate-400">
-                    <span>Tỷ lệ có mặt hôm nay: <strong className="text-emerald-400">100%</strong></span>
-                    <button onClick={() => showToast("Đã đồng bộ dữ liệu Chấm công Camera AI!")} className="text-cyan-400 font-bold hover:underline cursor-pointer">
-                      Đồng bộ Camera AI ↻
-                    </button>
+                  <div className="pt-3 border-t border-slate-800/80 text-xs text-slate-400">
+                    Tỷ lệ có mặt: <strong className="text-emerald-400">Chưa có dữ liệu</strong>
                   </div>
                 </div>
 
-                {/* Leave Requests & OT Approval */}
+                {/* Persisted leave requests */}
                 <div className={`p-5 rounded-2xl border ${cardBg} lg:col-span-5 flex flex-col justify-between`}>
                   <div>
                     <h3 className={`text-base font-bold flex items-center gap-2 ${headerText}`}>
                       <CheckCircle2 size={18} className="text-indigo-400" />
-                      <span>Đơn Xin Nghỉ Phép & Đăng Ký Làm Thêm Giờ (OT)</span>
+                      <span>Đơn Xin Nghỉ Phép</span>
                     </h3>
-                    <p className={`text-xs ${subText}`}>Phê duyệt đơn nghỉ phép năm, đi Tòa và giờ làm việc ban đêm</p>
+                    <p className={`text-xs ${subText}`}>Đơn được tải và cập nhật qua hệ thống HR.</p>
                   </div>
 
-                  <div className="space-y-3 my-4">
-                    {leaveRequests.map(req => (
-                      <div key={req.id} className={`p-3 rounded-xl border ${innerBoxBg} space-y-2`}>
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-bold text-slate-200">{req.name}</span>
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            req.status === 'Đã duyệt' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400 animate-pulse'
-                          }`}>
-                            {req.status}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-300">{req.type}: <strong className="text-cyan-400">{req.days}</strong> ({req.reason})</p>
-                        <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1">
-                          <span>{req.date}</span>
-                          {req.status === 'Chờ duyệt' && (
-                            <button
-                              onClick={() => {
-                                setLeaveRequests(prev => prev.map(p => p.id === req.id ? { ...p, status: 'Đã duyệt' } : p));
-                                showToast(`Đã duyệt đơn nghỉ phép của ${req.name}!`);
-                              }}
-                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded cursor-pointer"
-                            >
-                              Phê duyệt
-                            </button>
+                  {leaveRequestsError && (
+                    <p role="alert" className="mt-3 text-xs text-rose-400">{leaveRequestsError}</p>
+                  )}
+
+                  <div className="space-y-3 my-4 max-h-80 overflow-y-auto">
+                    {leaveRequestsLoading ? (
+                      <p role="status" className="py-8 text-center text-sm text-slate-400">Đang tải đơn nghỉ phép…</p>
+                    ) : leaveRequests.length === 0 ? (
+                      <p role="status" className="py-8 text-center text-sm text-slate-400">
+                        {leaveRequestsError ? "Không thể hiển thị dữ liệu lúc này." : "Chưa có đơn nghỉ phép."}
+                      </p>
+                    ) : leaveRequests.map(req => {
+                      const isPending = req.status.toLowerCase() === "pending" || req.status === "Chờ duyệt";
+                      return (
+                        <div key={req.id} className={`p-3 rounded-xl border ${innerBoxBg} space-y-2`}>
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-bold text-slate-200">{req.employee_name}</span>
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              isPending ? "bg-amber-500/20 text-amber-400" : "bg-emerald-500/20 text-emerald-400"
+                            }`}>
+                              {req.status}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-300">
+                            {req.leave_type}: <strong className="text-cyan-400">{req.start_date} – {req.end_date}</strong>
+                            {req.reason ? ` (${req.reason})` : ""}
+                          </p>
+                          {isPending && (
+                            <div className="flex justify-end gap-2 pt-1">
+                              <button
+                                onClick={() => void updateLeaveRequestStatus(req.id, "Rejected")}
+                                className="px-2.5 py-1 border border-rose-500/40 text-rose-300 hover:bg-rose-500/10 font-bold rounded cursor-pointer"
+                              >
+                                Từ chối
+                              </button>
+                              <button
+                                onClick={() => void updateLeaveRequestStatus(req.id, "Approved")}
+                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded cursor-pointer"
+                              >
+                                Phê duyệt
+                              </button>
+                            </div>
                           )}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
-                  <button
-                    onClick={() => {
-                      const newReq = { id: Date.now(), name: "Luật sư Lê Hoàng C", type: "Nghỉ phép năm", days: "1 ngày", reason: "Nghỉ phép cá nhân", date: "31/07/2026", status: "Chờ duyệt" };
-                      setLeaveRequests(prev => [newReq, ...prev]);
-                      showToast("Đã gửi Đơn xin nghỉ phép lên Hệ thống HR!");
-                    }}
-                    className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer text-center"
-                  >
-                    + Tạo Đơn Xin Nghỉ / OT Mới
-                  </button>
+                  {!isLeaveFormOpen ? (
+                    <button
+                      onClick={() => setIsLeaveFormOpen(true)}
+                      className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer text-center"
+                    >
+                      + Tạo Đơn Xin Nghỉ
+                    </button>
+                  ) : (
+                    <form onSubmit={submitLeaveRequest} className="space-y-3 border-t border-slate-800 pt-4">
+                      <label className="block text-xs text-slate-300">
+                        Loại nghỉ
+                        <select
+                          value={leaveForm.leave_type}
+                          onChange={event => setLeaveForm(current => ({ ...current, leave_type: event.target.value }))}
+                          className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100"
+                        >
+                          <option>Nghỉ phép năm</option>
+                          <option>Nghỉ việc riêng</option>
+                          <option>Nghỉ ốm</option>
+                        </select>
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="block text-xs text-slate-300">
+                          Từ ngày
+                          <input required type="date" value={leaveForm.start_date} onChange={event => setLeaveForm(current => ({ ...current, start_date: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100" />
+                        </label>
+                        <label className="block text-xs text-slate-300">
+                          Đến ngày
+                          <input required type="date" min={leaveForm.start_date || undefined} value={leaveForm.end_date} onChange={event => setLeaveForm(current => ({ ...current, end_date: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100" />
+                        </label>
+                      </div>
+                      <label className="block text-xs text-slate-300">
+                        Lý do
+                        <textarea value={leaveForm.reason} onChange={event => setLeaveForm(current => ({ ...current, reason: event.target.value }))} rows={2} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100" />
+                      </label>
+                      <div className="flex gap-2">
+                        <button type="button" onClick={() => setIsLeaveFormOpen(false)} className="flex-1 py-2 border border-slate-700 text-slate-300 font-bold text-xs rounded-xl">
+                          Hủy
+                        </button>
+                        <button type="submit" disabled={leaveRequestsLoading} className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-xs rounded-xl">
+                          Gửi đơn
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </div>
 
               </div>
@@ -2915,49 +2887,15 @@ export default function SecurityView({
                       <CheckCircle2 size={18} className="text-purple-400" />
                       <span>Đào Tạo Bồi Dưỡng Professional CPD & Quản Lý Thẻ Đoàn Luật Sư</span>
                     </h3>
-                    <p className={`text-xs ${subText}`}>Theo dõi hạn gia hạn Thẻ Luật sư và điểm bồi dưỡng nghiệp vụ bắt buộc (15 CPD/năm theo Quy định Liên đoàn Luật sư VN)</p>
+                    <p className={`text-xs ${subText}`}>Theo dõi hạn gia hạn thẻ luật sư và điểm bồi dưỡng nghiệp vụ khi có dữ liệu được kết nối.</p>
                   </div>
-                  <button
-                    onClick={() => showToast("Đã ghi nhận 15 điểm CPD cho toàn bộ Luật sư Hãng!")}
-                    className="px-3.5 py-2 bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer"
-                  >
-                    + Cập Nhật Điểm CPD Năm 2026
-                  </button>
+                  <span className="px-3.5 py-2 text-xs text-slate-400 border border-slate-700 rounded-xl">
+                    Chưa có nguồn dữ liệu CPD
+                  </span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                  <div className={`p-4 rounded-2xl border ${innerBoxBg} space-y-2`}>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-300">Đoàn Luật Sư TP.HCM</span>
-                      <span className="text-xs font-mono font-black text-purple-400">12 Luật sư</span>
-                    </div>
-                    <p className="text-xs text-slate-400">Thẻ đang hoạt động bình thường (0 thẻ hết hạn)</p>
-                    <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-                      <div className="bg-purple-500 h-full w-full"></div>
-                    </div>
-                  </div>
-
-                  <div className={`p-4 rounded-2xl border ${innerBoxBg} space-y-2`}>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-300">Đoàn Luật Sư TP. Hà Nội</span>
-                      <span className="text-xs font-mono font-black text-cyan-400">8 Luật sư</span>
-                    </div>
-                    <p className="text-xs text-slate-400">Thẻ đang hoạt động bình thường (0 thẻ hết hạn)</p>
-                    <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-                      <div className="bg-cyan-500 h-full w-full"></div>
-                    </div>
-                  </div>
-
-                  <div className={`p-4 rounded-2xl border ${innerBoxBg} space-y-2`}>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-300">Hoàn thành Điểm Bồi dưỡng CPD</span>
-                      <span className="text-xs font-mono font-black text-emerald-400">100% Đạt</span>
-                    </div>
-                    <p className="text-xs text-slate-400">20/20 Luật sư tích lũy ≥ 15 điểm CPD năm 2026</p>
-                    <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-                      <div className="bg-emerald-500 h-full w-full"></div>
-                    </div>
-                  </div>
+                <div role="status" className="mb-6 p-4 rounded-2xl border border-dashed border-slate-700 text-sm text-slate-400 text-center">
+                  Chưa có dữ liệu thẻ hành nghề, đoàn luật sư hoặc điểm CPD để thống kê.
                 </div>
 
                 <div className="overflow-x-auto">
@@ -2973,18 +2911,14 @@ export default function SecurityView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/60">
-                      {realUserNames.map((u, idx) => (
-                        <tr key={idx} className="hover:bg-slate-800/40 transition-colors">
+                      {realUserNames.map(u => (
+                        <tr key={u.username} className="hover:bg-slate-800/40 transition-colors">
                           <td className="py-3 px-3 font-bold text-slate-100">{u.name}</td>
-                          <td className="py-3 px-3 font-mono text-cyan-400 font-bold">LS-{10200 + idx}</td>
-                          <td className="py-3 px-3 text-slate-300">{u.branch === "Hà Nội" ? "Đoàn LS TP. Hà Nội" : "Đoàn LS TP.HCM"}</td>
-                          <td className="py-3 px-3 text-emerald-400 font-bold">31/12/2028 (An toàn)</td>
-                          <td className="py-3 px-3 text-center font-bold text-purple-400">15 / 15 Điểm (Đạt)</td>
-                          <td className="py-3 px-3 text-right">
-                            <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-bold border border-indigo-500/30 text-[11px]">
-                              Legal English / M&A
-                            </span>
-                          </td>
+                          <td className="py-3 px-3 text-slate-400">Chưa có dữ liệu</td>
+                          <td className="py-3 px-3 text-slate-400">Chưa có dữ liệu</td>
+                          <td className="py-3 px-3 text-slate-400">Chưa có dữ liệu</td>
+                          <td className="py-3 px-3 text-center text-slate-400">Chưa có dữ liệu</td>
+                          <td className="py-3 px-3 text-right text-slate-400">Chưa có dữ liệu</td>
                         </tr>
                       ))}
                     </tbody>
@@ -3188,9 +3122,9 @@ export default function SecurityView({
               </div>
 
               <div className="flex justify-around text-xs pt-3 border-t border-slate-800/80">
-                <span className="text-emerald-400 font-bold">Hoàn thành: 68%</span>
-                <span className="text-blue-400 font-bold">Đang xử lý: 24%</span>
-                <span className="text-amber-400 font-bold">Tồn đọng: 8%</span>
+                <span className="text-emerald-400 font-bold">Hoàn thành: {totalCasesCount ? `${Math.round(doneCount / totalCasesCount * 100)}%` : "Chưa có dữ liệu"}</span>
+                <span className="text-blue-400 font-bold">Đang xử lý: {totalCasesCount ? `${Math.round(inProgCount / totalCasesCount * 100)}%` : "Chưa có dữ liệu"}</span>
+                <span className="text-amber-400 font-bold">Chờ xử lý: {totalCasesCount ? `${Math.round(pendingCount / totalCasesCount * 100)}%` : "Chưa có dữ liệu"}</span>
               </div>
             </div>
 
@@ -3199,25 +3133,14 @@ export default function SecurityView({
               <div>
                 <h3 className={`text-base font-bold flex items-center gap-2 ${headerText}`}>
                   <TrendingUp size={18} className="text-cyan-400" />
-                  <span>Doanh thu & Số lượng Vụ việc Hoàn thành (Theo Tháng)</span>
+                  <span>Hồ sơ mới & Hoàn thành (Theo Tháng)</span>
                 </h3>
-                <p className={`text-xs ${subText}`}>Chỉ số tăng trưởng hiệu quả hoạt động kinh doanh</p>
+                <p className={`text-xs ${subText}`}>Tổng hợp theo ngày tiếp nhận và ngày hoàn thành được lưu trên hồ sơ</p>
               </div>
 
-              <div className="h-64 my-2">
+              {caseTrendStats.length > 0 ? <div className="h-64 my-2">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={[
-                      { month: 'T1', cases: 24, revenue: 450 },
-                      { month: 'T2', cases: 28, revenue: 520 },
-                      { month: 'T3', cases: 35, revenue: 680 },
-                      { month: 'T4', cases: 42, revenue: 790 },
-                      { month: 'T5', cases: 38, revenue: 710 },
-                      { month: 'T6', cases: 50, revenue: 940 },
-                      { month: 'T7', cases: 58, revenue: 1120 }
-                    ]}
-                    margin={{ top: 20, right: 20, left: -20, bottom: 0 }}
-                  >
+                  <BarChart data={caseTrendStats} margin={{ top: 20, right: 20, left: -20, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke={isDarkMode ? "rgba(255,255,255,0.05)" : "#e2e8f0"} />
                     <XAxis dataKey="month" tick={{ fontSize: 11, fill: isDarkMode ? '#94a3b8' : '#64748b' }} />
                     <YAxis tick={{ fontSize: 10, fill: isDarkMode ? '#94a3b8' : '#64748b' }} />
@@ -3228,20 +3151,24 @@ export default function SecurityView({
                         border: 'none'
                       }}
                     />
-                    <Bar dataKey="revenue" name="Doanh thu (Tr.VND)" fill="#06b6d4" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="cases" name="Vụ việc xong" fill="#a855f7" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="newCases" name="Hồ sơ mới" fill="#06b6d4" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="doneCases" name="Hồ sơ hoàn thành" fill="#a855f7" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
-              </div>
+              </div> : (
+                <div role="status" className="h-64 flex items-center justify-center text-sm text-slate-400">
+                  Chưa có dữ liệu ngày để lập báo cáo theo tháng.
+                </div>
+              )}
 
               <div className="flex items-center justify-between text-xs text-slate-400 border-t border-slate-800/80 pt-3">
-                <span>Tăng trưởng trung bình: <strong className="text-emerald-400">+18.2% / tháng</strong></span>
+                <span>Tăng trưởng doanh thu: <strong className="text-slate-400">Chưa có dữ liệu đối chiếu theo kỳ</strong></span>
                 <button
-                  onClick={() => showToast("Đã tải báo cáo Tài chính & KPI về máy!")}
+                  onClick={() => window.print()}
                   className="px-3 py-1 bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-[11px] rounded-lg transition-all cursor-pointer flex items-center gap-1"
                 >
                   <Download size={13} />
-                  <span>Xuất báo cáo PDF</span>
+                  <span>In / Lưu PDF</span>
                 </button>
               </div>
             </div>
@@ -3313,7 +3240,7 @@ export default function SecurityView({
             <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center bg-slate-100/50 dark:bg-slate-900/50">
               <h3 className={`text-base font-bold flex items-center gap-2 ${headerText}`}>
                 {detailModalContent === 'cases_detail' && <><FolderOpen size={18} className="text-blue-500" /><span>Chi tiết Danh sách Hồ sơ Vụ việc</span></>}
-                {detailModalContent === 'sla_detail' && <><Clock size={18} className="text-emerald-500" /><span>Chi tiết Chỉ số Phản hồi & SLA Thụ lý</span></>}
+                {detailModalContent === 'sla_detail' && <><Clock size={18} className="text-emerald-500" /><span>Chi tiết Tiến độ & Thời gian Xử lý Hồ sơ</span></>}
                 {detailModalContent === 'revenue_detail' && <><BarChart3 size={18} className="text-cyan-500" /><span>Chi tiết Doanh thu Dịch vụ Pháp lý</span></>}
                 {detailModalContent === 'lawyers_detail' && <><Users size={18} className="text-purple-500" /><span>Chi tiết Năng suất & KPI Đội ngũ Luật sư</span></>}
                 {detailModalContent === 'approvals_detail' && <><AlertTriangle size={18} className="text-amber-500" /><span>Nhật ký Phê duyệt Đề xuất & Hợp đồng Executive</span></>}
@@ -3576,24 +3503,31 @@ export default function SecurityView({
                       ? filteredRecords.filter(r => selectedCaseCategory === "all" || getRecordPracticeArea(r) === selectedCaseCategory)
                       : []
                     ).map((r: any, idx: number) => {
-                      const code = r.id || r.contractId || `VV-${idx + 101}`;
-                      const title = r.description || r.title || r.name || `Hồ sơ dịch vụ pháp lý cho ${r.client || "Khách hàng"}`;
-                      const lawyer = r.mainAssignee || r.lawyer || r.assignedTo || "Luật sư Trưởng";
+                      const code = r.id || r.contractId || "Chưa cập nhật";
+                      const title = r.description || r.title || r.name || "Chưa cập nhật";
+                      const lawyer = r.mainAssignee || r.lawyer || r.assignedTo || "Chưa phân công";
                       const fee = typeof r.feeAmount === 'number' 
                         ? r.feeAmount.toLocaleString('vi-VN') + " VNĐ" 
-                        : (r.fee || "Thỏa thuận");
-                      const areaLabel = 
-                        getRecordPracticeArea(r) === "tranh_tung" ? "Tranh tụng" :
-                        getRecordPracticeArea(r) === "tu_van" ? "Tư vấn Pháp luật" :
-                        getRecordPracticeArea(r) === "dai_dien_ngoai_to_tung" ? "Đại diện Ngoài tố tụng" :
-                        getRecordPracticeArea(r) === "noi_bo" ? "Pháp chế & Nội bộ" :
-                        "Trọng tài & Hòa giải";
-                      const areaColor = 
-                        getRecordPracticeArea(r) === "tranh_tung" ? "bg-purple-500/20 text-purple-400 border border-purple-500/30" :
-                        getRecordPracticeArea(r) === "tu_van" ? "bg-blue-500/20 text-blue-400 border border-blue-500/30" :
-                        getRecordPracticeArea(r) === "dai_dien_ngoai_to_tung" ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30" :
-                        getRecordPracticeArea(r) === "noi_bo" ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30" :
-                        "bg-amber-500/20 text-amber-400 border border-amber-500/30";
+                        : (r.fee || "Chưa cập nhật");
+                      const areaKey = getRecordPracticeArea(r);
+                      const areaLabels: Record<string, string> = {
+                        tranh_tung: "Tranh tụng",
+                        tu_van: "Tư vấn Pháp luật",
+                        dai_dien_ngoai_to_tung: "Đại diện Ngoài tố tụng",
+                        noi_bo: "Pháp chế & Nội bộ",
+                        trong_tai_hoa_giai: "Trọng tài & Hòa giải",
+                        unclassified: "Chưa phân loại"
+                      };
+                      const areaColors: Record<string, string> = {
+                        tranh_tung: "bg-purple-500/20 text-purple-400 border border-purple-500/30",
+                        tu_van: "bg-blue-500/20 text-blue-400 border border-blue-500/30",
+                        dai_dien_ngoai_to_tung: "bg-cyan-500/20 text-cyan-400 border border-cyan-500/30",
+                        noi_bo: "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30",
+                        trong_tai_hoa_giai: "bg-amber-500/20 text-amber-400 border border-amber-500/30",
+                        unclassified: "bg-slate-500/20 text-slate-400 border border-slate-500/30"
+                      };
+                      const areaLabel = areaLabels[areaKey] ?? areaLabels.unclassified;
+                      const areaColor = areaColors[areaKey] ?? areaColors.unclassified;
 
                       return (
                         <div key={idx} className="p-3 rounded-xl bg-slate-900 border border-slate-800/80 flex items-center justify-between gap-2 hover:border-slate-700/80 transition-all">
@@ -3633,7 +3567,7 @@ export default function SecurityView({
               {detailModalContent === 'sla_detail' && (
                 <div className="space-y-4">
                   <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-emerald-300 font-medium">
-                    Tỷ lệ hoàn thành SLA: <strong className="text-emerald-400">{totalCasesCount > 0 ? `${Math.round((doneCount / totalCasesCount) * 1000) / 10}%` : "Chưa có dữ liệu"}</strong>. Thời gian phản hồi trung bình: <strong>Chưa có dữ liệu</strong>.
+                    Tỷ lệ hồ sơ hoàn thành theo trạng thái: <strong className="text-emerald-400">{totalCasesCount > 0 ? `${Math.round((doneCount / totalCasesCount) * 1000) / 10}%` : "Chưa có dữ liệu"}</strong>. Thời gian phản hồi và mức độ đúng hạn SLA: <strong>Chưa có dữ liệu</strong>.
                   </div>
 
                   <div className="space-y-2">
@@ -3642,12 +3576,11 @@ export default function SecurityView({
                         const branchRecords = filteredRecords.filter((r: any) => isBranchMatch(r.branch || r.data?.branch || "", o.name));
                         const branchDone = branchRecords.filter((r: any) => r.status === "Hoàn thành" || r.status === "Đã duyệt").length;
                         const targetPct = branchRecords.length ? (branchDone / branchRecords.length) * 100 : null;
-                        const isSlaOk = targetPct !== null && targetPct >= 96.0;
                         return (
                           <div key={o.id || idx} className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex justify-between items-center">
-                            <span className="text-slate-400 font-bold">{o.name} SLA</span>
-                            <span className={`font-mono font-black ${isSlaOk ? 'text-emerald-400' : 'text-amber-400'}`}>
-                              {targetPct === null ? "Chưa có dữ liệu" : `${targetPct.toFixed(1)}% (${targetPct >= 98.0 ? "Vượt chỉ tiêu" : "Đạt chỉ tiêu"})`}
+                            <span className="text-slate-400 font-bold">{o.name} · Hoàn thành</span>
+                            <span className="font-mono font-black text-emerald-400">
+                              {targetPct === null ? "Chưa có dữ liệu" : `${targetPct.toFixed(1)}%`}
                             </span>
                           </div>
                         );
@@ -3656,7 +3589,7 @@ export default function SecurityView({
                       <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 text-slate-400">Chưa có dữ liệu SLA theo chi nhánh.</div>
                     )}
                     <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex justify-between items-center">
-                      <span className="text-slate-400 font-bold">Hồ sơ nguy cơ trễ hạn (SLA Warning)</span>
+                      <span className="text-slate-400 font-bold">Hồ sơ đang chờ xử lý</span>
                       <span className="font-mono font-black text-amber-400">{pendingCount} hồ sơ</span>
                     </div>
                   </div>
@@ -3666,29 +3599,25 @@ export default function SecurityView({
               {detailModalContent === 'revenue_detail' && (
                 <div className="space-y-4">
                   <div className="p-3 bg-cyan-500/10 border border-cyan-500/20 rounded-xl text-cyan-300 font-medium">
-                    Doanh thu dịch vụ pháp lý lũy kế: <strong className="text-cyan-400 font-mono">{(records.reduce((sum, r) => sum + (Number(r.fee) || Number(r.value) || Number(r.feeAmount) || 0), 0)).toLocaleString("vi-VN")} VNĐ</strong>. Tăng trưởng: chưa có dữ liệu đối chiếu.
+                    Tổng giá trị phí hồ sơ được ghi nhận: <strong className="text-cyan-400 font-mono">{financialSummary.billed === null ? "Chưa có dữ liệu" : `${formatCurrency(financialSummary.billed)} VNĐ`}</strong>. Tăng trưởng: chưa có dữ liệu đối chiếu.
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-                      <p className="text-[10px] text-slate-400 font-bold uppercase">Mảng Doanh Nghiệp & M&A</p>
-                      <p className="text-lg font-black text-cyan-400 mt-1 font-mono">540.000.000 Đ</p>
-                      <p className="text-[10px] text-slate-500 mt-0.5">Chiếm 48.2% tổng doanh thu</p>
+                      <p className="text-[10px] text-slate-400 font-bold uppercase">Tổng giá trị phí</p>
+                      <p className="text-lg font-black text-cyan-400 mt-1 font-mono">{financialSummary.billed === null ? "Chưa có dữ liệu" : `${formatCurrency(financialSummary.billed)} VNĐ`}</p>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-                      <p className="text-[10px] text-slate-400 font-bold uppercase">Mảng Tranh Tụng & Tòa Án</p>
-                      <p className="text-lg font-black text-emerald-400 mt-1 font-mono">380.000.000 Đ</p>
-                      <p className="text-[10px] text-slate-500 mt-0.5">Chiếm 33.9% tổng doanh thu</p>
+                      <p className="text-[10px] text-slate-400 font-bold uppercase">Đã thu được ghi nhận</p>
+                      <p className="text-lg font-black text-emerald-400 mt-1 font-mono">{financialSummary.collected === null ? "Chưa có dữ liệu" : `${formatCurrency(financialSummary.collected)} VNĐ`}</p>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-                      <p className="text-[10px] text-slate-400 font-bold uppercase">Tư Vấn Đất Đai & Bất Động Sản</p>
-                      <p className="text-lg font-black text-purple-400 mt-1 font-mono">120.000.000 Đ</p>
-                      <p className="text-[10px] text-slate-500 mt-0.5">Chiếm 10.7% tổng doanh thu</p>
+                      <p className="text-[10px] text-slate-400 font-bold uppercase">Còn phải thu</p>
+                      <p className="text-lg font-black text-purple-400 mt-1 font-mono">{financialSummary.outstanding === null ? "Chưa có dữ liệu" : `${formatCurrency(financialSummary.outstanding)} VNĐ`}</p>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-900 border border-slate-800">
-                      <p className="text-[10px] text-slate-400 font-bold uppercase">Sở Hữu Trí Tuệ & Khác</p>
-                      <p className="text-lg font-black text-amber-400 mt-1 font-mono">80.000.000 Đ</p>
-                      <p className="text-[10px] text-slate-500 mt-0.5">Chiếm 7.2% tổng doanh thu</p>
+                      <p className="text-[10px] text-slate-400 font-bold uppercase">Tỷ lệ thu hồi</p>
+                      <p className="text-lg font-black text-amber-400 mt-1 font-mono">{financialSummary.recoveryRate === null ? "Chưa có dữ liệu" : `${financialSummary.recoveryRate.toFixed(1)}%`}</p>
                     </div>
                   </div>
                 </div>
@@ -3697,28 +3626,26 @@ export default function SecurityView({
               {detailModalContent === 'lawyers_detail' && (
                 <div className="space-y-4">
                   <div className="p-3 bg-purple-500/10 border border-purple-500/20 rounded-xl text-purple-300 font-medium">
-                    Tổng số nhân sự pháp lý: <strong className="text-purple-400">{totalUsersCount} luật sư & trợ lý</strong>. Đánh giá hài lòng khách hàng: <strong>4.9/5.0 ⭐</strong>.
+                    Nhân sự nội bộ trong bộ lọc hiện tại: <strong className="text-purple-400">{staffUsersOnly.length}</strong>. Điểm KPI và hài lòng khách hàng: <strong>Chưa có dữ liệu.</strong>
                   </div>
 
-                  <div className="space-y-2">
-                    {(users && users.length > 0 ? users.slice(0, 6) : [
-                      { name: "Luật sư Trưởng Nguyễn Văn A", role: "Partner / Luật sư điều hành", cases: 14, kpi: "96.5" },
-                      { name: "Luật sư Trần Thị B", role: "Senior Associate / Tranh tụng", cases: 12, kpi: "94.0" },
-                      { name: "Luật sư Lê Hoàng C", role: "Associate / Tư vấn M&A", cases: 9, kpi: "91.2" },
-                      { name: "Trợ lý Legal Phạm Minh D", role: "Junior Associate", cases: 6, kpi: "88.0" }
-                    ]).map((u: any, idx: number) => (
-                      <div key={idx} className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between">
-                        <div>
-                          <p className="font-bold text-slate-200 text-xs">{u.name || u.displayName || `Luật sư #${idx+1}`}</p>
-                          <p className="text-[11px] text-slate-400">{u.role || u.position || "Luật sư điều hành"}</p>
+                  {staffUsersOnly.length > 0 ? (
+                    <div className="space-y-2">
+                      {staffUsersOnly.slice(0, 6).map((staff: any, idx: number) => (
+                        <div key={staff.id ?? staff.username ?? idx} className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between">
+                          <div>
+                            <p className="font-bold text-slate-200 text-xs">{staff.name || staff.username || "Chưa cập nhật"}</p>
+                            <p className="text-[11px] text-slate-400">{staff.title || staff.role || "Chưa cập nhật"}</p>
+                          </div>
+                          <p className="text-[11px] text-slate-400">{staff.department || "Chưa phân loại"}</p>
                         </div>
-                        <div className="text-right">
-                          <span className="text-xs font-mono font-bold text-purple-400">KPI: {u.kpi || "92.5"}</span>
-                          <p className="text-[10px] text-slate-500 mt-0.5">{u.cases || 8} hồ sơ đảm nhận</p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div role="status" className="p-6 text-center border border-dashed border-slate-800 rounded-xl text-sm text-slate-400">
+                      Chưa có dữ liệu nhân sự nội bộ.
+                    </div>
+                  )}
                 </div>
               )}
 

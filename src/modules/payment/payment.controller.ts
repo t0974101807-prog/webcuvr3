@@ -9,6 +9,7 @@ import { paymentScheduleEngine } from "./payment.schedule";
 import { qrEngine } from "./payment.qr";
 import { SystemDataAccess } from "../../system/data-access/SystemDataAccess";
 import db from "../../db/database";
+import { formatCaseCode, getCanonicalCaseCode } from "../../utils/formatCaseCode";
 
 export class PaymentController {
   /**
@@ -25,7 +26,8 @@ export class PaymentController {
       if (!payment) {
         const parsed = SystemDataAccess.getRecordById(caseId);
         if (parsed) {
-          const caseCode = parsed.contractId || parsed.systemId || caseId;
+          const canonicalCaseCode = getCanonicalCaseCode(parsed);
+          const caseCode = canonicalCaseCode === "—" ? "" : canonicalCaseCode;
           const clientName = parsed.client || "Khách hàng";
           const contractVal = Number(parsed.revenue || parsed.feeAmount || 0);
 
@@ -50,9 +52,22 @@ export class PaymentController {
       const { caseId, caseCode, type, roundNumber, percentage, amount, dueDate, notes } = req.body;
       if (!caseId) return res.status(400).json({ success: false, error: "Thiếu caseId" });
 
+      const record = SystemDataAccess.getRecordById(String(caseId));
+      const canonicalCaseCode = record ? getCanonicalCaseCode(record) : "";
+      const requestedCaseCode = caseCode ? formatCaseCode(String(caseCode)) : "";
+      if (caseCode && requestedCaseCode === "—") {
+        return res.status(400).json({ success: false, error: "Mã hồ sơ không hợp lệ" });
+      }
+      if (caseCode && canonicalCaseCode === "—") {
+        return res.status(400).json({ success: false, error: "Không thể xác minh mã hồ sơ cho hồ sơ đã chọn" });
+      }
+      if (canonicalCaseCode !== "—" && requestedCaseCode && requestedCaseCode !== canonicalCaseCode) {
+        return res.status(400).json({ success: false, error: "Mã hồ sơ không khớp với hồ sơ đã chọn" });
+      }
+
       const schedule = paymentScheduleEngine.addOrUpdateScheduleRound({
         caseId,
-        caseCode: caseCode || caseId,
+        caseCode: canonicalCaseCode === "—" ? "" : canonicalCaseCode,
         type: type || "DP",
         roundNumber: Number(roundNumber) || 1,
         percentage: Number(percentage) || 0,
@@ -120,6 +135,9 @@ export class PaymentController {
    */
   public async simulateTransfer(req: Request, res: Response) {
     try {
+      if (process.env.NODE_ENV === "production") {
+        return res.status(404).json({ success: false, error: "Simulation transfers are disabled in production." });
+      }
       const { paymentRef, amount, accountNumber, bankCode } = req.body;
       if (!paymentRef) return res.status(400).json({ success: false, error: "Thiếu paymentRef" });
 
@@ -216,6 +234,7 @@ export class PaymentController {
       res.json({
         success: true,
         report,
+        bankingConfiguration: bankingGateway.getPublicConfiguration(`${req.protocol}://${req.get("host")}/api/payment/bank-webhook`),
         insights,
         recentTransactions,
         recentEvents

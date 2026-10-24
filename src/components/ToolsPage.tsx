@@ -6,7 +6,7 @@ import {
   Printer, Copy, Check, Search, RefreshCw, Info, Download, Briefcase,
   Sparkles, Cpu
 } from 'lucide-react';
-import { navigateTo } from '../utils/api';
+import { fetchApi, navigateTo } from '../utils/api';
 import { useContactSettings } from '../hooks/useContactSettings';
 import CourtFeeCalculator from './CourtFeeCalculator';
 import { PROVINCES_DATA } from '../data/provinces';
@@ -441,21 +441,28 @@ export default function ToolsPage({
 
   useEffect(() => {
     // Fetch legal forms
-    fetch('/api/cms/legal-forms')
-      .then(res => res.json())
-      .then(data => { if (Array.isArray(data)) setLegalForms(data); })
+    fetchApi('/api/cms/legal-forms')
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data)) setLegalForms(data);
+      })
       .catch(err => console.error("Error fetching legal forms:", err));
 
     // Fetch judgments
-    fetch('/api/cms/judgments')
-      .then(res => res.json())
-      .then(data => { if (Array.isArray(data)) setJudgments(data); })
+    fetchApi('/api/cms/judgments')
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data)) setJudgments(data);
+      })
       .catch(err => console.error("Error fetching judgments:", err));
 
     // Fetch precedents
-    fetch('/api/cms/precedents')
-      .then(res => res.json())
-      .then(data => {
+    fetchApi('/api/cms/precedents')
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json();
         if (Array.isArray(data)) {
           const mapped = data.map(p => ({
             ...p,
@@ -468,9 +475,10 @@ export default function ToolsPage({
       .catch(err => console.error("Error fetching precedents:", err));
 
     // Fetch land prices
-    fetch('/api/cms/land-prices')
-      .then(res => res.json())
-      .then(data => {
+    fetchApi('/api/cms/land-prices')
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json();
         if (Array.isArray(data)) {
           setLandPrices(data);
         }
@@ -508,21 +516,30 @@ export default function ToolsPage({
 
   useEffect(() => {
     // Fetch land prices
-    fetch('/api/cms/land-prices')
-      .then(res => res.json())
-      .then(data => { if (Array.isArray(data)) setLandPrices(data); })
+    fetchApi('/api/cms/land-prices')
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data)) setLandPrices(data);
+      })
       .catch(err => console.error("Error fetching land prices:", err));
 
     // Fetch subdivision limits
-    fetch('/api/cms/subdivision-limits')
-      .then(res => res.json())
-      .then(data => { if (Array.isArray(data)) setSubdivisionLimits(data); })
+    fetchApi('/api/cms/subdivision-limits')
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data)) setSubdivisionLimits(data);
+      })
       .catch(err => console.error("Error fetching subdivision limits:", err));
 
     // Fetch land documents
-    fetch('/api/cms/land-documents')
-      .then(res => res.json())
-      .then(resData => { if (resData && Array.isArray(resData.data)) setLandDocuments(resData.data); })
+    fetchApi('/api/cms/land-documents')
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && Array.isArray(data.data)) setLandDocuments(data.data);
+      })
       .catch(err => console.error("Error fetching land documents:", err));
   }, []);
 
@@ -1966,7 +1983,7 @@ export default function ToolsPage({
                               setIsQueryingDocs(true);
                               setDocQueryAnswer('');
                               try {
-                                const response = await fetch("/api/cms/query-land-document", {
+                                const response = await fetchApi("/api/cms/query-land-document", {
                                   method: "POST",
                                   headers: { "Content-Type": "application/json" },
                                   body: JSON.stringify({

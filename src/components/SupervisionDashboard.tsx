@@ -1,5 +1,12 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { fetchApi } from "../utils/api";
+import {
+  DEFAULT_BLACKLIST_KEYWORDS,
+  findBlacklistKeywordMatches,
+  normalizeBlacklistKeyword,
+  normalizeBlacklistKeywords,
+  parseBlacklistKeywords
+} from "./erp/blacklist";
 import { io } from "socket.io-client";
 import {
   Users,
@@ -36,14 +43,14 @@ import {
   Download,
   FolderOpen,
   UploadCloud,
-  Play,
-  Pause,
   Scale,
   Trash2
 } from "lucide-react";
 
 import { AnimatePresence, motion } from "motion/react";
 import html2canvas from "html2canvas";
+import { mapRoleToDb } from "../utils/role";
+import { getCallPageData } from "../modules/calls/calls.analytics";
 
 import {
   AreaChart,
@@ -150,15 +157,12 @@ const KeywordScanner = ({
   setActiveTab?: (tab: string) => void;
 }) => {
   const [blacklist, setBlacklist] = useState<string[]>(() => {
-    const saved = localStorage.getItem("blacklist_keywords");
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error(e);
-      }
+    try {
+      return parseBlacklistKeywords(localStorage.getItem("blacklist_keywords"));
+    } catch (error) {
+      console.error("Unable to load blacklist settings; using the default keywords.", error);
+      return [...DEFAULT_BLACKLIST_KEYWORDS];
     }
-    return ["tham nhũng", "hối lộ", "trễ hạn", "từ chối", "sai sót", "đình chỉ", "kháng cáo quá hạn", "vi phạm", "xung đột lợi ích"];
   });
 
   const [newKeyword, setNewKeyword] = useState("");
@@ -178,7 +182,11 @@ const KeywordScanner = ({
 
   // Save blacklist to localStorage
   useEffect(() => {
-    localStorage.setItem("blacklist_keywords", JSON.stringify(blacklist));
+    try {
+      localStorage.setItem("blacklist_keywords", JSON.stringify(blacklist));
+    } catch (error) {
+      console.error("Unable to save blacklist settings in this browser.", error);
+    }
   }, [blacklist]);
 
   // Core Scan Function
@@ -187,7 +195,6 @@ const KeywordScanner = ({
     const results: any[] = [];
 
     records.forEach(r => {
-      const matchWords: string[] = [];
       const textToScan = [
         r.title,
         r.client,
@@ -196,14 +203,8 @@ const KeywordScanner = ({
         r.status,
         r.mainAssignee,
         ...(r.stages?.map((s: any) => s.name + " " + (s.notes || "")) || [])
-      ].join(" ").toLowerCase();
-
-      blacklist.forEach(w => {
-        const cleanWord = w.trim().toLowerCase();
-        if (cleanWord && textToScan.includes(cleanWord)) {
-          matchWords.push(w);
-        }
-      });
+      ].filter((value): value is string => typeof value === "string").join(" ");
+      const matchWords = findBlacklistKeywordMatches(textToScan, blacklist);
 
       if (matchWords.length > 0) {
         results.push({
@@ -230,11 +231,11 @@ const KeywordScanner = ({
     e.preventDefault();
     const word = newKeyword.trim();
     if (!word) return;
-    if (blacklist.some(w => w.toLowerCase() === word.toLowerCase())) {
+    if (blacklist.some((existing) => normalizeBlacklistKeyword(existing) === normalizeBlacklistKeyword(word))) {
       alert(language === "vi" ? "Từ khóa này đã tồn tại trong Blacklist!" : "This keyword already exists in Blacklist!");
       return;
     }
-    setBlacklist(prev => [...prev, word]);
+    setBlacklist(prev => normalizeBlacklistKeywords([...prev, word]));
     setNewKeyword("");
   };
 
@@ -245,14 +246,7 @@ const KeywordScanner = ({
   const handleFileScan = (text: string, name: string) => {
     setUploadedFileText(text);
     setFileName(name);
-    const found: string[] = [];
-    blacklist.forEach(w => {
-      const cleanWord = w.trim().toLowerCase();
-      if (cleanWord && text.toLowerCase().includes(cleanWord)) {
-        found.push(w);
-      }
-    });
-    setFileScanResult(found);
+    setFileScanResult(findBlacklistKeywordMatches(text, blacklist));
   };
 
   const handleUploadAndScan = async (file: File) => {
@@ -265,7 +259,7 @@ const KeywordScanner = ({
       const formData = new FormData();
       formData.append("file", file);
 
-      const res = await fetch("/api/scan-file", {
+      const res = await fetchApi("/api/scan-file", {
         method: "POST",
         body: formData
       });
@@ -331,12 +325,19 @@ const KeywordScanner = ({
   // Helper function to highlight keywords in text
   const highlightText = (text: string, words: string[]) => {
     if (!text) return "";
-    let highlighted = text;
-    words.forEach(word => {
-      const regex = new RegExp(`(${word})`, "gi");
-      highlighted = highlighted.replace(regex, `<mark class="bg-rose-500 text-slate-950 font-bold px-1 rounded animate-pulse">$1</mark>`);
-    });
-    return <span dangerouslySetInnerHTML={{ __html: highlighted }} />;
+    const safeWords = Array.from(new Set(words.map(word => word.trim()).filter(Boolean)))
+      .sort((left, right) => right.length - left.length)
+      .map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (safeWords.length === 0) return text;
+
+    const regex = new RegExp(`(${safeWords.join("|")})`, "gi");
+    return (
+      <span>
+        {text.split(regex).map((segment, index) => index % 2 === 1
+          ? <mark key={index} className="bg-rose-500 text-slate-950 font-bold px-1 rounded animate-pulse">{segment}</mark>
+          : segment)}
+      </span>
+    );
   };
 
   return (
@@ -345,12 +346,17 @@ const KeywordScanner = ({
         <div>
           <h4 className="text-sm font-extrabold text-slate-800 flex items-center gap-1.5">
             <FileSearch className="text-rose-600 w-4.5 h-4.5 animate-pulse" />
-            {language === "vi" ? "Hệ thống Thẩm định & Quét Từ khóa Rủi ro (Blacklist)" : "Risk Keyword Audit & Blacklist Scanner"}
+            {language === "vi" ? "Sàng lọc từ khóa cần rà soát (Blacklist)" : "Risk Keyword Screening (Blacklist)"}
           </h4>
           <p className="text-xs text-slate-500 mt-0.5">
             {language === "vi" 
-              ? "Công cụ chuyên dụng cho Kiểm soát chất lượng tự động rà soát, cảnh báo từ khóa vi phạm pháp lý trong hồ sơ và tài liệu tải lên."
-              : "Dedicated quality control tool to automatically scan and alert compliance violations within records and uploads."}
+              ? "Tự động tìm từ khóa trong hồ sơ và tài liệu để hỗ trợ Kiểm soát chất lượng rà soát ngữ cảnh."
+              : "Searches records and uploaded documents for keywords to support human quality review."}
+          </p>
+          <p className="text-[11px] text-amber-700 mt-1" role="note">
+            {language === "vi"
+              ? "Từ khóa chỉ tạo cảnh báo sàng lọc, danh sách lưu trên trình duyệt này; cần người có thẩm quyền rà soát, không phải kết luận vi phạm."
+              : "Keyword matches are screening alerts stored in this browser; authorized human review is required and they are not compliance findings."}
           </p>
         </div>
 
@@ -374,7 +380,7 @@ const KeywordScanner = ({
       <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm space-y-4">
         <div className="flex items-center justify-between border-b pb-2">
           <span className="text-xs font-black text-slate-700 uppercase tracking-wider font-sans">
-            {language === "vi" ? "Danh Sách Từ Khóa Rủi Ro (Blacklist)" : "Blacklist Violation Keywords"}
+            {language === "vi" ? "Danh sách từ khóa sàng lọc (Blacklist)" : "Configured Screening Keywords"}
           </span>
           <span className="bg-rose-500/10 border border-rose-500/30 text-rose-700 text-[10px] px-2 py-0.5 rounded font-black font-mono">
             {blacklist.length} {language === "vi" ? "từ khóa" : "keywords"}
@@ -393,6 +399,8 @@ const KeywordScanner = ({
               >
                 <span>{word}</span>
                 <button 
+                  type="button"
+                  aria-label={language === "vi" ? `Xóa từ khóa ${word}` : `Remove keyword ${word}`}
                   onClick={() => handleRemoveKeyword(word)}
                   className="text-rose-400 hover:text-rose-700 focus:outline-none text-[10px]"
                 >
@@ -949,6 +957,14 @@ const normalizeCategory = (cat: string | undefined): string => {
 };
 
 export default function SupervisionDashboard({
+  ...props
+}: SupervisionDashboardProps) {
+  const { user } = props;
+  const scopeKey = [user?.id ?? "", user?.username ?? "", mapRoleToDb(user?.role), user?.branch ?? ""].join("|");
+  return <SupervisionDashboardForUserScope key={scopeKey} {...props} />;
+}
+
+function SupervisionDashboardForUserScope({
   language,
   user,
   records,
@@ -979,20 +995,20 @@ export default function SupervisionDashboard({
 
   const isQCRole = React.useMemo(() => {
     if (!user) return false;
-    const r = String(user.role).toLowerCase().trim();
+    const r = mapRoleToDb(user.role);
     const t = String(user.title || "").toLowerCase().trim();
-    return r === "prosecutor" || r === "kiểm soát chất lượng" || r === "qc" || t === "kiểm soát chất lượng";
+    return r === "prosecutor" || r === "qc" || t.includes("kiểm soát chất lượng") || t.includes("quality");
   }, [user]);
 
   React.useEffect(() => {
     if (user?.role) {
-      const r = String(user.role).toLowerCase().trim();
+      const r = mapRoleToDb(user.role);
       const t = String(user.title || "").toLowerCase().trim();
-      if (r === "prosecutor" || r === "kiểm soát chất lượng" || r === "qc" || t === "kiểm soát chất lượng") {
+      if (r === "prosecutor" || t.includes("kiểm soát chất lượng") || t.includes("quality")) {
         // For QC Specialist, force qc role (mục 2) and tab "keywords"
         setControllerRole("qc");
         setControllerTab("keywords");
-      } else if (r === "controller" || r === "kiểm sát viên" || r === "kiểm soát viên") {
+      } else if (r === "controller") {
         setControllerRole("inspector");
         setControllerTab("sla");
       }
@@ -1490,35 +1506,57 @@ export default function SupervisionDashboard({
     localStorage.setItem("supervision_audit_trail_events", JSON.stringify(eventsList));
   };
 
-  // Yeastar VoIP Calling & AI Compliance state inside SupervisionDashboard
-  const [voipLogs, setVoipLogs] = useState<any[]>(() => {
-    try {
-      const saved = localStorage.getItem("yeastar_call_logs_v2");
-      if (saved) return JSON.parse(saved);
-    } catch (e) {}
-    return [];
-  });
+  // Scoped VoIP calls and aggregate counters for stored manual review flags.
+  const [voipLogs, setVoipLogs] = useState<any[]>([]);
+  const [voipStats, setVoipStats] = useState<any | null>(null);
+  const [voipLoadError, setVoipLoadError] = useState("");
+  const voipLoadRequestId = React.useRef(0);
+  const voipUserScopeKey = [user?.id ?? "", user?.username ?? "", mapRoleToDb(user?.role), user?.branch ?? ""].join("|");
 
-  // Load call logs from server DB API in real-time
+  // Load the recent call page separately from whole-scope aggregate metrics.
   const loadVoipLogsFromApi = async () => {
+    const requestId = ++voipLoadRequestId.current;
     try {
-      const res = await fetchApi('/api/calls');
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        const parsed = data.map((item: any) => ({
+      const [callsResponse, statsResponse] = await Promise.all([
+        fetchApi("/api/calls?limit=50"),
+        fetchApi("/api/calls/stats")
+      ]);
+      const [data, stats] = await Promise.all([callsResponse.json(), statsResponse.json()]);
+      if (requestId !== voipLoadRequestId.current) return;
+      if (!callsResponse.ok || !statsResponse.ok) throw new Error("Unable to load scoped call supervision data.");
+      const parsed = getCallPageData(data).map((item: any) => {
+        let keywords: any[] = [];
+        try {
+          const parsedKeywords = typeof item.violatedKeywords === "string"
+            ? JSON.parse(item.violatedKeywords || "[]")
+            : item.violatedKeywords;
+          keywords = Array.isArray(parsedKeywords) ? parsedKeywords : [];
+        } catch {}
+        return {
           ...item,
           hasRecording: Boolean(item.hasRecording),
           isViolated: Boolean(item.isViolated),
-          violatedKeywords: typeof item.violatedKeywords === 'string' ? JSON.parse(item.violatedKeywords || '[]') : item.violatedKeywords || []
-        }));
-        setVoipLogs(parsed);
-      }
+          violatedKeywords: keywords
+        };
+      });
+      setVoipLogs(parsed);
+      setVoipStats(stats);
+      setVoipLoadError("");
     } catch (e) {
-      console.error("Error loading voip logs in SupervisionDashboard:", e);
+      if (requestId === voipLoadRequestId.current) {
+        setVoipLogs([]);
+        setVoipStats(null);
+        setVoipLoadError("Call supervision data is unavailable. Refresh or contact an administrator.");
+        console.error("Error loading scoped call supervision data:", e);
+      }
     }
   };
 
   useEffect(() => {
+    voipLoadRequestId.current += 1;
+    setVoipLogs([]);
+    setVoipStats(null);
+    setVoipLoadError("");
     loadVoipLogsFromApi();
 
     let s: any = null;
@@ -1536,51 +1574,10 @@ export default function SupervisionDashboard({
     } catch (e) {}
 
     return () => {
+      voipLoadRequestId.current += 1;
       if (s) s.disconnect();
     };
-  }, []);
-
-  const [activeVoipPlayingId, setActiveVoipPlayingId] = useState<string | null>(null);
-  const [voipPlayingProgress, setVoipPlayingProgress] = useState(0);
-  const voipPlaybackTimerRef = React.useRef<NodeJS.Timeout | null>(null);
-
-  // Sync back to localStorage
-  useEffect(() => {
-    localStorage.setItem("yeastar_call_logs_v2", JSON.stringify(voipLogs));
-  }, [voipLogs]);
-
-  // Sync reading when tab matches pillar5 to get updates from softphone
-  useEffect(() => {
-    if (activePillarTab === "pillar5") {
-      try {
-        const saved = localStorage.getItem("yeastar_call_logs_v2");
-        if (saved) setVoipLogs(JSON.parse(saved));
-      } catch (e) {}
-    }
-  }, [activePillarTab]);
-
-  // Playback simulation timer
-  useEffect(() => {
-    if (activeVoipPlayingId) {
-      setVoipPlayingProgress(0);
-      voipPlaybackTimerRef.current = setInterval(() => {
-        setVoipPlayingProgress(prev => {
-          if (prev >= 100) {
-            clearInterval(voipPlaybackTimerRef.current!);
-            setActiveVoipPlayingId(null);
-            return 0;
-          }
-          return prev + 10;
-        });
-      }, 700);
-    } else {
-      if (voipPlaybackTimerRef.current) clearInterval(voipPlaybackTimerRef.current);
-      setVoipPlayingProgress(0);
-    }
-    return () => {
-      if (voipPlaybackTimerRef.current) clearInterval(voipPlaybackTimerRef.current);
-    };
-  }, [activeVoipPlayingId]);
+  }, [voipUserScopeKey]);
 
   // Synchronize escrow transactions from real records (dossier payments)
   React.useEffect(() => {
@@ -4341,7 +4338,7 @@ export default function SupervisionDashboard({
                           {language === "vi" ? "Đôn đốc khẩn" : "Urgent Urge"}
                         </button>
 
-                        {["admin", "director", "deputy_director", "deputydirector", "controller", "kiểm soát viên"].includes((user?.role || "").toLowerCase()) && (
+                        {["admin", "director", "deputyDirector", "controller", "prosecutor"].includes(mapRoleToDb(user?.role)) && (
                           <select
                             onChange={(e) => {
                               if (e.target.value) {
@@ -4483,7 +4480,7 @@ export default function SupervisionDashboard({
           </div>
         </div>
 
-        {["admin", "director", "deputy_director", "deputydirector", "controller", "kiểm soát viên"].includes((user?.role || "").toLowerCase()) ? (
+        {["admin", "director", "deputyDirector", "controller", "prosecutor"].includes(mapRoleToDb(user?.role)) ? (
           <div className="bg-slate-50 p-5 rounded-2xl border border-slate-150 grid grid-cols-1 lg:grid-cols-3 gap-5">
             <div className="lg:col-span-1 space-y-4">
               <h4 className="text-xs font-black text-slate-700 uppercase tracking-wider">
@@ -4650,7 +4647,7 @@ export default function SupervisionDashboard({
                         </span>
                       )}
 
-                      {["admin", "director", "deputy_director", "deputydirector", "controller", "kiểm soát viên"].includes((user?.role || "").toLowerCase()) && (
+                      {["admin", "director", "deputyDirector", "controller", "prosecutor"].includes(mapRoleToDb(user?.role)) && (
                         <button
                           onClick={() => handleDeleteWarning(warn.id)}
                           className="w-full sm:w-auto flex items-center justify-center gap-1 bg-slate-200 hover:bg-rose-50 hover:text-rose-700 text-slate-600 text-[10px] font-bold px-2.5 py-1.5 rounded-lg transition-all duration-300"
@@ -4926,7 +4923,7 @@ export default function SupervisionDashboard({
                                   >
                                     Gửi
                                   </button>
-                                  {["admin", "director", "deputy_director", "deputydirector", "controller", "kiểm soát viên"].includes((user?.role || "").toLowerCase()) && (
+                                  {["admin", "director", "deputyDirector", "controller", "prosecutor"].includes(mapRoleToDb(user?.role)) && (
                                     <button
                                       onClick={() => handleUnlockMediation(stage.id)}
                                       className="bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold px-2 py-1 rounded flex items-center gap-0.5"
@@ -5037,7 +5034,7 @@ export default function SupervisionDashboard({
             }`}
           >
             <Activity size={12} />
-            {language === "vi" ? "5. Giám Sát Cuộc Gọi & AI Compliance" : "5. Call Audit & AI Compliance"}
+            {language === "vi" ? "5. Giám Sát Cuộc Gọi & Đánh Giá Thủ Công" : "5. Call Audit & Manual QA"}
           </button>
         </div>
 
@@ -5262,13 +5259,13 @@ export default function SupervisionDashboard({
               <div>
                 <h4 className="font-bold text-slate-800 text-sm uppercase">
                   {language === "vi" 
-                    ? "Trung tâm Giám sát Đàm thoại VoIP & AI Compliance" 
-                    : "VoIP Call Auditing & AI Compliance Hub"}
+                    ? "Giám sát cuộc gọi VoIP & cờ đánh giá đã ghi nhận"
+                    : "VoIP Call Supervision & Recorded QA Flags"}
                 </h4>
                 <p className="text-xs text-slate-500 leading-relaxed mt-1">
                   {language === "vi"
-                    ? "Kết nối trực tiếp tới tổng đài PBX Yeastar. Tự động thu âm, chuyển giọng nói sang văn bản dạng văn bản qua AI và quét rà soát từ khóa cấm (Blacklist) trong thời gian thực."
-                    : "Real-time connection with Yeastar PBX. Auto records, transcribes, and runs keyword violation scans via AI."}
+                    ? "Các số liệu tổng hợp bao gồm toàn bộ cuộc gọi trong phạm vi quyền truy cập; danh sách bên dưới chỉ hiển thị tối đa 50 cuộc gọi gần nhất. Màn hình này không ghi âm, chuyển giọng nói thành văn bản hoặc phân tích transcript."
+                    : "Aggregate metrics cover all calls in your authorized scope; the list below shows at most 50 recent calls. Audio recording, transcription, and transcript analysis are not performed here."}
                 </p>
               </div>
 
@@ -5276,13 +5273,13 @@ export default function SupervisionDashboard({
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-xs">
                   <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                    {language === "vi" ? "Tổng cuộc gọi" : "Total Calls"}
+                    {language === "vi" ? "Tổng cuộc gọi trong phạm vi" : "Calls in authorized scope"}
                   </span>
                   <div className="text-xl font-bold font-mono text-slate-800 mt-1">
-                    {voipLogs.length}
+                    {voipStats?.totalCalls ?? "—"}
                   </div>
                   <span className="text-[9px] text-slate-500 mt-1 block">
-                    {language === "vi" ? "Đồng bộ từ tổng đài Yeastar" : "Synced from Yeastar"}
+                    {language === "vi" ? "Tổng hợp không phân trang" : "Unpaginated aggregate"}
                   </span>
                 </div>
 
@@ -5291,7 +5288,7 @@ export default function SupervisionDashboard({
                     {language === "vi" ? "Tổng thời lượng" : "Total Duration"}
                   </span>
                   <div className="text-xl font-bold font-mono text-emerald-600 mt-1">
-                    {Math.round(voipLogs.reduce((acc, log) => acc + log.duration, 0) / 60)} {language === "vi" ? "phút" : "mins"}
+                    {voipStats ? `${Math.round((Number(voipStats.totalDurationSeconds) || 0) / 60)} ${language === "vi" ? "phút" : "mins"}` : "—"}
                   </div>
                   <span className="text-[9px] text-slate-500 mt-1 block">
                     {language === "vi" ? "Đàm thoại tích lũy" : "Cumulative call duration"}
@@ -5300,44 +5297,44 @@ export default function SupervisionDashboard({
 
                 <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-xs">
                   <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                    {language === "vi" ? "Kết nối thành công" : "Connection Rate"}
+                    {language === "vi" ? "Tỷ lệ trả lời inbound" : "Inbound Answer Rate"}
                   </span>
                   <div className="text-xl font-bold font-mono text-blue-600 mt-1">
-                    {voipLogs.length > 0 
-                      ? `${Math.round((voipLogs.filter(l => l.status === "connected").length / voipLogs.length) * 100)}%`
-                      : "100%"}
+                    {voipStats ? `${Number(voipStats.answerRate) || 0}%` : "—"}
                   </div>
                   <span className="text-[9px] text-slate-500 mt-1 block">
-                    {language === "vi" ? "Tỷ lệ thông suốt SIP" : "SIP connection rate"}
+                    {language === "vi" ? "Đã trả lời / cuộc gọi đến" : "Answered / inbound calls"}
                   </span>
                 </div>
 
                 <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-xs">
                   <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                    {language === "vi" ? "Vi phạm Blacklist" : "Compliance Warnings"}
+                    {language === "vi" ? "Cờ tuân thủ đã ghi nhận" : "Recorded compliance flags"}
                   </span>
                   <div className="text-xl font-bold font-mono text-rose-600 mt-1">
-                    {voipLogs.filter(l => l.isViolated).length}
+                    {voipStats?.violatedCalls ?? "—"}
                   </div>
                   <span className="text-[9px] text-slate-500 mt-1 block">
-                    {language === "vi" ? "Tỷ lệ vi phạm: " : "Alert rate: "}
+                    {language === "vi" ? "Tỷ lệ cờ ghi nhận: " : "Recorded flag rate: "}
                     <strong className="text-rose-500">
-                      {voipLogs.length > 0 
-                        ? `${Math.round((voipLogs.filter(l => l.isViolated).length / voipLogs.length) * 100)}%`
-                        : "0%"}
+                      {voipStats && Number(voipStats.totalCalls) > 0
+                        ? `${Math.round((Number(voipStats.violatedCalls || 0) / Number(voipStats.totalCalls)) * 100)}%`
+                        : "—"}
                     </strong>
                   </span>
                 </div>
               </div>
 
+              {voipLoadError && <p role="alert" className="text-xs text-rose-700">{voipLoadError}</p>}
+
               {/* Call logs detail container */}
               <div className="bg-white p-4 rounded-2xl border border-slate-150 shadow-xs space-y-4">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-100 pb-3">
                   <h5 className="font-extrabold text-slate-800 text-xs uppercase tracking-wider">
-                    {language === "vi" ? "Lịch sử đàm thoại toàn tổng đài (Giám đốc)" : "Global VoIP Call Transcripts"}
+                    {language === "vi" ? "Cuộc gọi gần đây (tối đa 50, theo phạm vi quyền)" : "Recent calls (up to 50, authorized scope)"}
                   </h5>
                   <span className="bg-slate-100 text-slate-600 px-2.5 py-1 rounded text-[10px] font-bold">
-                    Ext: Active Link with PBX (101 - 104)
+                    {language === "vi" ? `${voipLogs.length} cuộc gọi trên trang này` : `${voipLogs.length} calls on this page`}
                   </span>
                 </div>
 
@@ -5388,61 +5385,19 @@ export default function SupervisionDashboard({
                         </div>
                       </div>
 
-                      {/* Playback Audio simulation */}
+                      {/* No authorized playback endpoint is currently available. */}
                       {log.hasRecording && (
                         <div className="bg-white p-3 rounded-xl border border-slate-150 space-y-2">
-                          <div className="flex items-center justify-between">
-                            <button
-                              onClick={() => {
-                                if (activeVoipPlayingId === log.id) {
-                                  setActiveVoipPlayingId(null);
-                                } else {
-                                  setActiveVoipPlayingId(log.id);
-                                }
-                              }}
-                              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
-                                activeVoipPlayingId === log.id 
-                                  ? "bg-rose-500 text-white animate-pulse" 
-                                  : "bg-emerald-600 text-white hover:bg-emerald-700"
-                              }`}
-                            >
-                              {activeVoipPlayingId === log.id ? <Pause size={12} /> : <Play size={12} />}
-                              <span>
-                                {activeVoipPlayingId === log.id 
-                                  ? (language === "vi" ? "Đang phát..." : "Playing...") 
-                                  : (language === "vi" ? "Nghe ghi âm cuộc gọi" : "Play Recording")}
-                              </span>
-                            </button>
-                            
-                            {activeVoipPlayingId === log.id && (
-                              <span className="font-mono text-[10px] text-emerald-600 font-bold">
-                                {voipPlayingProgress}% {language === "vi" ? "hoàn tất" : "loaded"}
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Progress bar and audio wave animation */}
-                          <div className="flex items-end gap-1.5 h-10 px-3 bg-slate-950/5 rounded-lg border border-slate-100/50 justify-center">
-                            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map((val) => (
-                              <div 
-                                key={val}
-                                className={`w-1 rounded-full transition-all duration-300 ${
-                                  activeVoipPlayingId === log.id ? "bg-emerald-500" : "bg-slate-300"
-                                }`}
-                                style={{ 
-                                  height: activeVoipPlayingId === log.id ? `${Math.floor(Math.random() * 26) + 6}px` : "6px",
-                                  animation: activeVoipPlayingId === log.id ? `bounce 0.8s ease-in-out infinite alternate ${val * 0.05}s` : "none"
-                                }}
-                              ></div>
-                            ))}
-                          </div>
+                          <button type="button" disabled className="rounded-lg bg-slate-100 px-3 py-1.5 text-[10px] font-bold text-slate-500 cursor-not-allowed">
+                            {language === "vi" ? "Phát lại không khả dụng: chưa có dịch vụ được cấp quyền" : "Playback unavailable: no authorized playback service"}
+                          </button>
                         </div>
                       )}
 
-                      {/* Transcripts Text and AI Scanning highlights */}
+                      {/* Existing stored transcript and recorded review flags. */}
                       <div className="bg-slate-950/5 p-3 rounded-xl border border-slate-100 space-y-2">
                         <span className="text-[9px] font-black text-slate-400 uppercase tracking-wider block">
-                          {language === "vi" ? "Bản dịch đàm thoại chuyển văn bản bởi AI:" : "AI Transcript text output:"}
+                          {language === "vi" ? "Transcript đã lưu (không được tạo hoặc phân tích tại đây):" : "Stored transcript (not generated or analyzed here):"}
                         </span>
                         <p className="text-[11px] text-slate-700 leading-relaxed font-sans whitespace-pre-line bg-white p-3 rounded-lg border border-slate-100">
                           {log.transcript || "---"}
@@ -5452,28 +5407,31 @@ export default function SupervisionDashboard({
                           <div className="p-3 bg-rose-50 border border-rose-100 rounded-lg space-y-2">
                             <div className="flex items-center gap-2 text-rose-700 font-bold text-[10px] uppercase">
                               <ShieldAlert size={14} />
-                              <span>{language === "vi" ? "Cảnh báo vi phạm Blacklist" : "Blacklist Keywords Violation Detected"}</span>
+                              <span>{language === "vi" ? "Cờ đánh giá tuân thủ đã ghi nhận" : "Recorded compliance review flag"}</span>
                             </div>
                             <p className="text-[10px] text-slate-600">
                               {language === "vi" 
-                                ? `Hệ thống kiểm tra tự động phát hiện từ khóa cấm: [${log.violatedKeywords?.join(", ")}]. Hãy rà soát quy trình làm việc của tư vấn viên này.`
-                                : `Speech-to-text scan found non-compliant keyword: [${log.violatedKeywords?.join(", ")}].`}
+                                ? `Cờ và từ khóa được lưu trong hồ sơ cuộc gọi; chưa được xác minh tự động. Vui lòng kiểm tra thủ công trước khi có hành động tiếp theo.`
+                                : "This flag and its keywords are stored with the call record and have not been automatically verified. Review manually before taking action."}
                             </p>
                             
                             <div className="flex gap-2 justify-end pt-1">
                               <button
                                 onClick={() => {
-                                  // Prompt warning dispatch details
-                                  setWarnStaffName(log.staffName || "Trợ lý Pháp lý Vũ Nam");
-                                  setWarnLevel("critical");
-                                  setWarnDossierId(log.dossierId || "HS-VOIP-COMPLIANCE");
-                                  setWarnReason(`Phát hiện từ khóa Blacklist [${log.violatedKeywords?.join(", ")}] trong hội thoại đàm thoại: ${log.transcript.substring(0, 100)}...`);
-                                  setWarnPenalty("Đình chỉ tư vấn trực tiếp, điều chuyển làm việc bàn giấy chờ kiểm điểm nội bộ.");
+                                  setWarnStaffName(log.staffName || (language === "vi" ? "Chưa xác định" : "Unknown"));
+                                  setWarnLevel("warning");
+                                  setWarnDossierId(log.dossierId || "");
+                                  setWarnReason(language === "vi"
+                                    ? "Cờ đánh giá được ghi nhận thủ công; cần rà soát transcript và xác minh trước khi kết luận."
+                                    : "This is a manually recorded review flag; inspect the transcript and verify it before drawing a conclusion.");
+                                  setWarnPenalty(language === "vi"
+                                    ? "Bản nháp cần được rà soát và phê duyệt thủ công; đây không phải kết luận tự động."
+                                    : "This draft requires manual review and approval; it is not an automated finding.");
                                   setShowOfficialWarningModal(true);
                                 }}
                                 className="bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold px-3 py-1.5 rounded-lg transition-all"
                               >
-                                {language === "vi" ? "Xử lý kỷ luật / Gửi cảnh cáo" : "Dispatch Disciplinary Action"}
+                                {language === "vi" ? "Mở rà soát thủ công" : "Open manual review"}
                               </button>
                             </div>
                           </div>
@@ -5482,7 +5440,7 @@ export default function SupervisionDashboard({
                     </div>
                   ))}
 
-                  {voipLogs.length === 0 && (
+                  {voipLogs.length === 0 && !voipLoadError && (
                     <div className="text-center py-10 text-slate-400 italic">
                       {language === "vi" ? "Chưa có cuộc gọi nào được ghi nhận." : "No call records registered."}
                     </div>

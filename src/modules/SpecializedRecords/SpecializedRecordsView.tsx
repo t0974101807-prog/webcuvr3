@@ -11,6 +11,8 @@ import { SpecializedRecordsRepository, RecordItem } from "./repository/Specializ
 import { SpecializedRecordsService } from "./services/SpecializedRecordsService";
 import { getModuleByActiveTab } from "../../config/modules";
 import { api } from "../../lib/api";
+import { mapRoleToDb } from "../../utils/role";
+import { formatLocalDateISO, parseLocalDate } from "../../utils/dateFormat";
 import { AlertCircle, CheckCircle2, Clock, X } from "lucide-react";
 
 interface SpecializedRecordsViewProps {
@@ -51,18 +53,10 @@ export const SpecializedRecordsView: React.FC<SpecializedRecordsViewProps> = ({
   // Check if current user is management (admin, director, deputyDirector, controller, Ban Giám đốc)
   const isManagement = useMemo(() => {
     if (!user) return false;
-    const roleLower = (user.role || "").toLowerCase().trim();
+    const role = mapRoleToDb(user.role);
     const titleLower = (user.title || "").toLowerCase().trim();
     return (
-      roleLower.includes("admin") ||
-      roleLower.includes("director") ||
-      roleLower.includes("giám đốc") ||
-      roleLower.includes("giam doc") ||
-      roleLower.includes("ban giám đốc") ||
-      roleLower.includes("ban giam doc") ||
-      roleLower.includes("controller") ||
-      roleLower.includes("kiểm soát") ||
-      roleLower.includes("quản trị") ||
+      ["admin", "director", "deputyDirector", "controller", "prosecutor", "manager", "head_of_department"].includes(role) ||
       titleLower.includes("giám đốc") ||
       titleLower.includes("director") ||
       titleLower.includes("ban giám đốc")
@@ -72,12 +66,10 @@ export const SpecializedRecordsView: React.FC<SpecializedRecordsViewProps> = ({
   // Check if current user is a consultant (chuyên viên tư vấn)
   const isConsultant = useMemo(() => {
     if (!user) return false;
-    const roleLower = (user.role || "").toLowerCase();
+    const role = mapRoleToDb(user.role);
     const titleLower = (user.title || "").toLowerCase();
     return (
-      roleLower.includes("specialist") ||
-      roleLower.includes("chuyên viên") ||
-      roleLower.includes("tư vấn") ||
+      ["specialist", "consultant", "legal_associate"].includes(role) ||
       titleLower.includes("chuyên viên") ||
       titleLower.includes("tư vấn")
     );
@@ -103,13 +95,12 @@ export const SpecializedRecordsView: React.FC<SpecializedRecordsViewProps> = ({
     setScopeFilter("all");
   }, [activeModule]);
 
-  // Fetch real-time QA evaluations for the user or all if admin
+  // The API determines whether this user can see all evaluations or only their own.
   useEffect(() => {
     if (!user) return;
     const fetchQAEvaluations = async () => {
       try {
-        const staffQuery = isConsultant ? `?staffName=${encodeURIComponent(user.name || user.username || "")}` : "";
-        const res = await api.req(`/api/system/qa-evaluations${staffQuery}`, "GET");
+        const res = await api.req("/api/system/qa-evaluations", "GET");
         if (res && res.success && Array.isArray(res.data)) {
           setQaEvaluations(res.data);
         }
@@ -118,7 +109,7 @@ export const SpecializedRecordsView: React.FC<SpecializedRecordsViewProps> = ({
       }
     };
     fetchQAEvaluations();
-  }, [user, isConsultant]);
+  }, [user]);
 
   // Initialize repository
   const repo = useMemo(() => {
@@ -133,7 +124,7 @@ export const SpecializedRecordsView: React.FC<SpecializedRecordsViewProps> = ({
     if (!user) return;
     const fetchAttendance = async () => {
       try {
-        const todayStr = new Date().toISOString().split("T")[0];
+        const todayStr = formatLocalDateISO();
         const rows = await api.req(`/api/attendance?userId=${user.id}&date=${todayStr}`, "GET");
         if (rows && rows.length > 0) {
           setAttendance(rows[0]);
@@ -159,7 +150,7 @@ export const SpecializedRecordsView: React.FC<SpecializedRecordsViewProps> = ({
     if (!user) return;
     setSubmittingAttendance(true);
     try {
-      const todayStr = new Date().toISOString().split("T")[0];
+      const todayStr = formatLocalDateISO();
       const nowTime = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
       const response = await api.req("/api/attendance/check-in", "POST", {
         userId: user.id,
@@ -231,7 +222,7 @@ export const SpecializedRecordsView: React.FC<SpecializedRecordsViewProps> = ({
         branch: standardizeBranchName(r.branch),
         mainAssignee: r.mainAssignee || "Chưa phân công",
         status: r.status || "Mới tiếp nhận",
-        date: r.date || new Date().toISOString().split("T")[0],
+        date: r.date || formatLocalDateISO(),
         practice_area: r.practice_area || activeModule,
         category: r.category || moduleConfig.category,
         createdBy: r.createdBy || r.created_by || "",
@@ -298,19 +289,19 @@ export const SpecializedRecordsView: React.FC<SpecializedRecordsViewProps> = ({
       }
       // 5. Date timeframe filter
       if (dateFilter !== "ALL") {
-        const recDate = new Date(r.date);
+        const recDate = parseLocalDate(String(r.date || ""));
         const today = new Date();
         today.setHours(0,0,0,0);
         
         if (dateFilter === "today") {
-          const recStr = recDate.toISOString().split("T")[0];
-          const todayStr = new Date().toISOString().split("T")[0];
+          const recStr = formatLocalDateISO(recDate);
+          const todayStr = formatLocalDateISO();
           if (recStr !== todayStr) return false;
         } else if (dateFilter === "yesterday") {
           const yesterday = new Date(today);
           yesterday.setDate(yesterday.getDate() - 1);
-          const recStr = recDate.toISOString().split("T")[0];
-          const yesStr = yesterday.toISOString().split("T")[0];
+          const recStr = formatLocalDateISO(recDate);
+          const yesStr = formatLocalDateISO(yesterday);
           if (recStr !== yesStr) return false;
         } else if (dateFilter === "week") {
           const sevenDaysAgo = new Date(today);
@@ -390,7 +381,7 @@ export const SpecializedRecordsView: React.FC<SpecializedRecordsViewProps> = ({
       />
 
       {/* Interactive Attendance Check-In Banner (Red Box UI implementation) */}
-      {user && user.role !== "client" && !attendance && !dismissedAttendance && (
+      {user && mapRoleToDb(user.role) !== "user" && !attendance && !dismissedAttendance && (
         <div className="p-4 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/60 rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 animate-in slide-in-from-top-4 duration-200">
           <div className="flex items-start gap-3">
             <span className="p-2 bg-rose-100 dark:bg-rose-950/60 rounded-xl text-rose-600 dark:text-rose-400">
@@ -430,7 +421,7 @@ export const SpecializedRecordsView: React.FC<SpecializedRecordsViewProps> = ({
         </div>
       )}
 
-      {user && user.role !== "client" && attendance && !dismissedAttendance && (
+      {user && mapRoleToDb(user.role) !== "user" && attendance && !dismissedAttendance && (
         <div className="p-4 bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/60 rounded-2xl flex items-center justify-between gap-4 animate-in slide-in-from-top-4 duration-200">
           <div className="flex items-center gap-3">
             <span className="p-2 bg-emerald-100 dark:bg-emerald-950/60 rounded-xl text-emerald-600 dark:text-emerald-400">

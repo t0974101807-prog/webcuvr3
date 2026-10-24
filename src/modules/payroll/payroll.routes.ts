@@ -8,6 +8,24 @@ import { normalizeBranchName } from "../../utils/branch";
 const router = Router();
 const canManageFinance = requirePermission("manageFinance");
 
+router.get("/staff-directory", canManageFinance, (req: any, res: any) => {
+  try {
+    const employees = db.prepare(`
+      SELECT id, username, name, role, staff_code, branch, salary
+      FROM users
+      WHERE role NOT IN ('client', 'partner', 'user')
+      ORDER BY name COLLATE NOCASE ASC
+    `).all();
+    res.json(employees);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || "Failed to load payroll staff" });
+  }
+});
+
+for (const column of ["food_allowance", "gas_allowance", "phone_allowance", "other_benefits", "dependents", "working_days", "violations"]) {
+  try { db.prepare(`ALTER TABLE hr_payrolls ADD COLUMN ${column} REAL DEFAULT 0`).run(); } catch { /* Existing installations already have the column. */ }
+}
+
 // Real-time synchronization middleware for payroll
 router.use((req: any, res: any, next: any) => {
   const originalJson = res.json;
@@ -83,15 +101,79 @@ const calculatePayrollTaxes = (gross: number, dependents: number) => {
       tax = taxableIncome * 0.1 - 500000;
     } else if (taxableIncome <= 50000000) {
       tax = taxableIncome * 0.2 - 3500000;
-    } else if (taxableIncome <= 80000000) {
-      tax = taxableIncome * 0.28 - 7500000;
+    } else if (taxableIncome <= 100000000) {
+      tax = taxableIncome * 0.3 - 9500000;
     } else {
-      tax = taxableIncome * 0.35 - 13100000;
+      tax = taxableIncome * 0.35 - 14500000;
     }
   }
 
   return { insurance, tax: Math.round(tax) };
 };
+
+const upsertHrPayroll = (payload: any) => {
+  const userId = String(payload.employee_id);
+  const month = Number(payload.month);
+  const year = Number(payload.year);
+  const user = db.prepare("SELECT id, staff_code, title, branch, salary FROM users WHERE id = ?").get(userId) as any;
+  if (!user) throw new Error("Không tìm thấy nhân sự.");
+
+  const gross = parseSalaryNumber(payload.base_salary ?? payload.gross ?? user.salary);
+  const allowance = parseSalaryNumber(payload.allowance);
+  const foodAllowance = parseSalaryNumber(payload.food_allowance);
+  const gasAllowance = parseSalaryNumber(payload.gas_allowance);
+  const phoneAllowance = parseSalaryNumber(payload.phone_allowance);
+  const componentAllowance = foodAllowance + gasAllowance + phoneAllowance;
+  const normalizedAllowance = payload.allowance_is_detail_split
+    ? allowance + componentAllowance
+    : allowance || componentAllowance;
+  const dependents = Math.max(0, Number(payload.dependents) || 0);
+  const workingDays = Number(payload.working_days) || 26;
+  const insurance = calculatePayrollTaxes(gross, dependents).insurance;
+  const tax = calculatePayrollTaxes(gross, dependents).tax;
+  const totalSalary = gross + normalizedAllowance;
+  const bonus = parseSalaryNumber(payload.bonus);
+  const violations = parseSalaryNumber(payload.violations);
+  const otherBenefits = parseSalaryNumber(payload.other_benefits);
+  const netSalary = totalSalary + otherBenefits + bonus - violations - insurance - tax;
+  const id = payload.id || `PAY-${userId}-${month}-${year}`;
+
+  db.prepare(`
+    INSERT INTO hr_payrolls (id, employee_id, month, year, base_salary, allowance, food_allowance, gas_allowance, phone_allowance, other_benefits, dependents, working_days, bonus, violations, insurance, tax, net_salary, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      base_salary=excluded.base_salary, allowance=excluded.allowance, food_allowance=excluded.food_allowance,
+      gas_allowance=excluded.gas_allowance, phone_allowance=excluded.phone_allowance, other_benefits=excluded.other_benefits,
+      dependents=excluded.dependents, working_days=excluded.working_days, bonus=excluded.bonus, violations=excluded.violations,
+      insurance=excluded.insurance, tax=excluded.tax, net_salary=excluded.net_salary,
+      status=excluded.status
+  `).run(id, userId, month, year, gross, normalizedAllowance, foodAllowance, gasAllowance, phoneAllowance, otherBenefits, dependents, workingDays, bonus, violations, insurance, tax, netSalary, payload.status || "Approved");
+
+  return {
+    id, employee_id: userId, month, year, base_salary: gross, allowance: normalizedAllowance,
+    food_allowance: foodAllowance, gas_allowance: gasAllowance, phone_allowance: phoneAllowance,
+    other_benefits: otherBenefits, dependents, working_days: workingDays, bonus, violations,
+    insurance, tax, net_salary: netSalary, status: payload.status || "Approved"
+  };
+};
+
+router.post("/payroll/upsert", canManageFinance, (req: any, res: any) => {
+  try {
+    const payroll = upsertHrPayroll(req.body);
+    res.json({ success: true, data: payroll });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message || "Không thể lưu bảng lương." });
+  }
+});
+
+router.put("/payroll/:id", canManageFinance, (req: any, res: any) => {
+  try {
+    const payroll = upsertHrPayroll({ ...req.body, id: req.params.id });
+    res.json({ success: true, data: payroll });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message || "Không thể cập nhật bảng lương." });
+  }
+});
 
 router.get("/monthly-payrolls", auth, (req: any, res: any) => {
   const { month, year } = req.query;
@@ -125,7 +207,7 @@ router.get("/monthly-payrolls", auth, (req: any, res: any) => {
   const enrichedUsers = enrichUsersWithStaffCode(allUsers);
 
   const targetUsers = enrichedUsers.filter(u => {
-    if (u.role === "client") return false;
+    if (mapRoleToDb(u.role) === "user") return false;
     if (hasAccess) return true;
     return u.id === user.id;
   });
@@ -137,6 +219,7 @@ router.get("/monthly-payrolls", auth, (req: any, res: any) => {
     const sumBonus = (db.prepare(`SELECT SUM(bonus_amount) as s FROM evaluations WHERE user_id=? AND month=? AND year=? AND target_type='personnel'`).get(u.id, month, year) as any)?.s || 0;
     
     if (existing) {
+      existing.is_virtual = false;
       existing.staff_code = u.staff_code;
       existing.title = u.title || u.role;
       existing.branch = u.branch || "";
@@ -170,6 +253,7 @@ router.get("/monthly-payrolls", auth, (req: any, res: any) => {
       
       const defaultP = {
         id: -u.id,
+        is_virtual: true,
         user_id: u.id,
         month: Number(month),
         year: Number(year),
@@ -283,7 +367,7 @@ router.get("/evaluations", auth, (req: any, res: any) => {
   const enrichedUsers = enrichUsersWithStaffCode(allUsers);
 
   const targetUsers = enrichedUsers.filter(u => {
-    if (u.role === "client") return false;
+    if (mapRoleToDb(u.role) === "user") return false;
     if (hasAccess) return true;
     return u.id === user.id;
   });
@@ -292,6 +376,7 @@ router.get("/evaluations", auth, (req: any, res: any) => {
   for (const u of targetUsers) {
     const existing = evaluations.find(ev => ev.user_id === u.id && ev.target_type === 'personnel');
     if (existing) {
+      existing.is_virtual = false;
       existing.staff_code = u.staff_code;
       existing.user_name = u.name;
       existing.title = u.title || u.role;
@@ -300,6 +385,7 @@ router.get("/evaluations", auth, (req: any, res: any) => {
     } else {
       results.push({
         id: -u.id, // negative ID to indicate virtual row
+        is_virtual: true,
         user_id: u.id,
         month: Number(month),
         year: Number(year),

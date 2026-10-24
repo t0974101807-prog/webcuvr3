@@ -29,8 +29,20 @@ interface SyncStatusDashboardProps {
 export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ language, user }) => {
   const isVi = language === "vi";
   const [syncData, setSyncData] = useState<any[]>([]);
+  const [auditAvailable, setAuditAvailable] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [firestoreRuntime, setFirestoreRuntime] = useState<{
+    status: "checking" | "available" | "unavailable" | "unknown";
+    startupImportEnabled: boolean;
+    realtimeSyncEnabled: boolean;
+    outboundSyncEnabled: boolean;
+  }>({
+    status: "checking",
+    startupImportEnabled: false,
+    realtimeSyncEnabled: false,
+    outboundSyncEnabled: false
+  });
   const [activeTab, setActiveTab] = useState<"all" | "cases" | "clients" | "conflicts">("all");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -42,6 +54,44 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
   const [filterUserRole, setFilterUserRole] = useState<string>("all");
   const [filterEventType, setFilterEventType] = useState<string>("all");
   const [showAdvancedFilters, setShowAdvancedFilters] = useState<boolean>(true); // Start visible for easier discovery
+  const canPushToFirestore = firestoreRuntime.status === "available" && firestoreRuntime.outboundSyncEnabled;
+  const canPullFromFirestore = firestoreRuntime.status === "available"
+    && firestoreRuntime.startupImportEnabled
+    && firestoreRuntime.realtimeSyncEnabled;
+  const firestoreSyncEnabled = canPushToFirestore && canPullFromFirestore;
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchFirestoreRuntime = async () => {
+      try {
+        const response = await fetchApi("/health/ready");
+        if (!response.ok) throw new Error(`Readiness check failed with HTTP ${response.status}`);
+        const health = await response.json();
+        if (cancelled) return;
+        setFirestoreRuntime({
+          status: health?.firestore?.status === "available" ? "available" : "unavailable",
+          startupImportEnabled: health?.firestore?.startupImportEnabled === true,
+          realtimeSyncEnabled: health?.firestore?.realtimeSyncEnabled === true,
+          outboundSyncEnabled: health?.firestore?.outboundSyncEnabled === true
+        });
+      } catch (runtimeError) {
+        if (cancelled) return;
+        console.error("Failed to check Firestore sync readiness:", runtimeError);
+        setFirestoreRuntime({
+          status: "unknown",
+          startupImportEnabled: false,
+          realtimeSyncEnabled: false,
+          outboundSyncEnabled: false
+        });
+      }
+    };
+    fetchFirestoreRuntime();
+    const timer = window.setInterval(fetchFirestoreRuntime, 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   // Helper to extract and normalize record date
   const getRecordDate = (item: any): Date | null => {
@@ -108,18 +158,29 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
 
   // Fetch sync audit results from backend
   const fetchSyncData = async () => {
+    if (firestoreRuntime.status !== "available") {
+      setSyncData([]);
+      setAuditAvailable(false);
+      setError(null);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       const response = await fetchApi("/api/system/sync-audit");
       const json = await response.json();
-      if (json && json.success) {
-        setSyncData(json.data || []);
+      if (response.ok && json?.success && Array.isArray(json.data)) {
+        setSyncData(json.data);
+        setAuditAvailable(true);
       } else {
+        setSyncData([]);
+        setAuditAvailable(false);
         setError(json.error || (isVi ? "Không thể tải dữ liệu đối soát đồng bộ." : "Failed to fetch sync audit data."));
       }
     } catch (err) {
       console.error("Error fetching sync data:", err);
+      setSyncData([]);
+      setAuditAvailable(false);
       setError(isVi ? "Lỗi kết nối máy chủ dữ liệu." : "Server communication error.");
     } finally {
       setLoading(false);
@@ -127,11 +188,24 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
   };
 
   useEffect(() => {
+    if (firestoreRuntime.status === "checking") return;
+    if (firestoreRuntime.status !== "available") {
+      setSyncData([]);
+      setAuditAvailable(false);
+      setError(null);
+      return;
+    }
     fetchSyncData();
-  }, []);
+  }, [firestoreRuntime.status]);
 
   // Handle manual sync override / overwrite actions
   const handleSyncOverride = async (id: string, tableName: string, direction: "push" | "pull") => {
+    if ((direction === "push" && !canPushToFirestore) || (direction === "pull" && !canPullFromFirestore)) {
+      setError(isVi
+        ? "Thao tác đồng bộ này đang bị tắt; SQLite vẫn là nguồn dữ liệu chuẩn."
+        : "This sync direction is disabled; SQLite remains the authoritative data source.");
+      return;
+    }
     setError(null);
     setSuccessMsg(null);
     try {
@@ -160,6 +234,7 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
 
   // Perform a full automatic resolution for all conflicts
   const handleAutoResolveAll = async () => {
+    if (!canPushToFirestore) return;
     const conflicts = syncData.filter(item => item.status === "conflict");
     if (conflicts.length === 0) return;
 
@@ -198,7 +273,10 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
 
   // Perform a full automatic synchronization for all unsynced records
   const handleSyncAllOutstanding = async () => {
-    const unsyncedItems = syncData.filter(item => item.status === "local_only" || item.status === "remote_only");
+    const unsyncedItems = syncData.filter(item =>
+      (item.status === "local_only" && canPushToFirestore)
+      || (item.status === "remote_only" && canPullFromFirestore)
+    );
     if (unsyncedItems.length === 0) return;
 
     setIsSyncingAll(true);
@@ -354,7 +432,7 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
     const conflicts = syncData.filter(i => i.status === "conflict").length;
     const localOnly = syncData.filter(i => i.status === "local_only").length;
     const remoteOnly = syncData.filter(i => i.status === "remote_only").length;
-    const healthScore = total > 0 ? Math.round((synced / total) * 100) : 100;
+    const healthScore = auditAvailable && total > 0 ? Math.round((synced / total) * 100) : null;
 
     const totalClients = clientProfiles.length;
     const syncedClients = clientProfiles.filter(c => c.status === "synced").length;
@@ -371,7 +449,9 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
       syncedClients,
       conflictingClients
     };
-  }, [syncData, clientProfiles]);
+  }, [syncData, clientProfiles, auditAvailable]);
+  const syncableUnsyncedCount = (canPushToFirestore ? stats.localOnly : 0)
+    + (canPullFromFirestore ? stats.remoteOnly : 0);
 
   const toggleExpand = (id: string) => {
     setExpandedId(expandedId === id ? null : id);
@@ -439,7 +519,7 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
             <div className="flex items-center gap-1.5 mb-3">
               <Cloud size={14} className="text-indigo-400" />
               <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                {isVi ? "Firestore Đám mây (Đồng bộ Live)" : "Firestore Remote State"}
+                {isVi ? "Trạng thái Firestore từ xa" : "Firestore Remote State"}
               </span>
             </div>
 
@@ -465,15 +545,19 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
         {/* Override Buttons */}
         <div className="flex flex-col sm:flex-row justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800/60">
           <button
+            disabled={!canPushToFirestore}
             onClick={() => handleSyncOverride(item.id, item.tableName, "push")}
-            className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-sm transition"
+            title={canPushToFirestore ? undefined : (isVi ? "Ghi lên Firestore đang bị tắt" : "Firestore push is disabled")}
+            className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-400 disabled:cursor-not-allowed text-white rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-sm transition"
           >
             <ArrowUpFromLine size={13} />
             <span>{isVi ? "Ghi đè Đám mây (Sử dụng dữ liệu Cục bộ)" : "Overwrite Cloud (Push Local)"}</span>
           </button>
           <button
+            disabled={!canPullFromFirestore}
             onClick={() => handleSyncOverride(item.id, item.tableName, "pull")}
-            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-sm transition"
+            title={canPullFromFirestore ? undefined : (isVi ? "Nhập từ Firestore đang bị tắt" : "Firestore import is disabled")}
+            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-400 disabled:cursor-not-allowed text-white rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-sm transition"
           >
             <ArrowDownToLine size={13} />
             <span>{isVi ? "Ghi đè Cục bộ (Sử dụng dữ liệu Đám mây)" : "Overwrite Local (Pull Cloud)"}</span>
@@ -485,16 +569,30 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
 
   return (
     <div className="space-y-6 w-full max-w-7xl mx-auto pb-12" id="sync-management-container">
-      {/* Realtime Sync Status Header */}
+      {/* Cloud Sync Status Header */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-slate-900 to-indigo-950 p-6 md:p-8 text-white border border-slate-800 shadow-md">
         <div className="relative z-10 space-y-4 max-w-3xl">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="px-3 py-1 text-[10px] uppercase font-black tracking-widest bg-emerald-500/20 text-emerald-300 rounded-full border border-emerald-500/30 flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>{isVi ? "HỆ THỐNG ĐỒNG BỘ REALTIME" : "REALTIME LIVE SYNC"}</span>
+            <span className={`px-3 py-1 text-[10px] uppercase font-black tracking-widest rounded-full border flex items-center gap-1.5 ${
+              firestoreSyncEnabled
+                ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
+                : "bg-amber-500/20 text-amber-200 border-amber-500/30"
+            }`}>
+              <span className={`h-2 w-2 rounded-full ${firestoreSyncEnabled ? "bg-emerald-500 animate-pulse" : "bg-amber-400"}`} />
+              <span>
+                {firestoreRuntime.status === "checking"
+                  ? (isVi ? "ĐANG KIỂM TRA FIRESTORE" : "CHECKING FIRESTORE")
+                  : firestoreRuntime.status === "unknown"
+                    ? (isVi ? "CHƯA XÁC MINH ĐỒNG BỘ" : "SYNC STATUS UNCONFIRMED")
+                    : firestoreSyncEnabled
+                      ? (isVi ? "ĐỒNG BỘ HAI CHIỀU ĐANG BẬT" : "BIDIRECTIONAL SYNC ENABLED")
+                      : firestoreRuntime.status === "unavailable"
+                        ? (isVi ? "CHỈ LƯU TRỮ SQLITE" : "SQLITE-ONLY STORAGE")
+                        : (isVi ? "ĐỒNG BỘ CLOUD ĐANG TẮT" : "CLOUD SYNC DISABLED")}
+              </span>
             </span>
             <span className="px-3 py-1 text-[10px] uppercase font-black tracking-widest bg-indigo-500/20 text-indigo-300 rounded-full border border-indigo-500/30">
-              SQLite ⇄ Firestore Cloud
+              {isVi ? "SQLite là nguồn dữ liệu chuẩn" : "SQLite is authoritative"}
             </span>
           </div>
 
@@ -503,9 +601,23 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
           </h2>
           
           <p className="text-xs md:text-sm text-slate-300 leading-relaxed font-medium">
-            {isVi 
-              ? "Giám sát trạng thái đồng bộ dữ liệu đa nền tảng giữa Cơ sở dữ liệu SQLite tại biên và Cloud Firestore. Phát hiện và xử lý tức thời các xung đột thuộc tính vụ việc hoặc hồ sơ khách hàng để đảm bảo tính toàn vẹn hệ thống." 
-              : "Monitor dynamic sync states between edge SQLite & secure Cloud Firestore. Instantly identify case properties discrepancies or client profiles mismatches with point-in-time override resolutions."}
+            {firestoreRuntime.status === "unavailable"
+              ? (isVi
+                ? "Firestore chưa khả dụng. Dữ liệu hiện chỉ được lưu trong SQLite; không có dữ liệu cloud để đối soát và các thao tác ghi/nhập cloud đang bị khóa."
+                : "Firestore is unavailable. Data is stored only in SQLite; no cloud data can be reconciled and cloud push/import actions are locked.")
+              : firestoreRuntime.status === "available" && !firestoreSyncEnabled
+                ? (isVi
+                  ? "Firestore đã sẵn sàng nhưng các hướng đồng bộ chưa được bật đầy đủ. Không có thao tác ghi hoặc nhập nào được thực hiện khi chưa có opt-in tương ứng."
+                  : "Firestore is available but sync directions are not fully enabled. Push and import actions remain locked without their explicit opt-ins.")
+                : firestoreRuntime.status === "unknown"
+                  ? (isVi
+                    ? "Không xác minh được cấu hình đồng bộ. SQLite tiếp tục là nguồn dữ liệu chuẩn và mọi thao tác đồng bộ bị khóa."
+                    : "Sync configuration could not be verified. SQLite remains authoritative and all sync actions are locked.")
+                  : firestoreRuntime.status === "checking"
+                    ? (isVi ? "Đang kiểm tra trạng thái Firestore và chính sách đồng bộ." : "Checking Firestore availability and sync policy.")
+                    : (isVi
+                      ? "Đối soát trạng thái dữ liệu SQLite và Firestore theo chính sách đồng bộ đã bật."
+                      : "Reconcile SQLite and Firestore state according to the enabled sync policy.")}
           </p>
         </div>
         
@@ -519,7 +631,7 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Database Health Score widget */}
         <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm flex items-center gap-4">
-          <div className={`p-3 rounded-xl ${stats.healthScore === 100 ? "bg-emerald-500/10 text-emerald-500" : "bg-amber-500/10 text-amber-500"} shrink-0`}>
+          <div className={`p-3 rounded-xl ${stats.healthScore === 100 ? "bg-emerald-500/10 text-emerald-500" : stats.healthScore === null ? "bg-slate-100 text-slate-400" : "bg-amber-500/10 text-amber-500"} shrink-0`}>
             <Database size={24} />
           </div>
           <div className="min-w-0 flex-1">
@@ -527,14 +639,19 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
               {isVi ? "Độ tin cậy dữ liệu" : "Data Health Score"}
             </span>
             <span className="text-2xl font-black font-mono text-slate-800 dark:text-slate-100">
-              {stats.healthScore}%
+              {stats.healthScore === null ? "—" : `${stats.healthScore}%`}
             </span>
             <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full mt-1.5 overflow-hidden">
               <div 
                 className={`h-full rounded-full transition-all duration-500 ${stats.healthScore === 100 ? "bg-emerald-500" : "bg-amber-500"}`} 
-                style={{ width: `${stats.healthScore}%` }} 
+                style={{ width: `${stats.healthScore ?? 0}%` }}
               />
             </div>
+            {stats.healthScore === null && (
+              <span className="mt-1 block text-[10px] text-slate-400">
+                {isVi ? "Chưa có dữ liệu đối soát" : "No reconciliation data"}
+              </span>
+            )}
           </div>
         </div>
 
@@ -551,7 +668,9 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
               {stats.synced}
             </span>
             <span className="block text-[10px] text-slate-400 font-medium mt-0.5">
-              {isVi ? "Nội dung đồng bộ tuyệt đối" : "100% cloud matched"}
+              {stats.total === 0
+                ? (isVi ? "Chưa có dữ liệu xác nhận" : "No confirmed reconciliation data")
+                : (isVi ? "Bản ghi khớp ở lần đối soát gần nhất" : "Matched in the latest audit")}
             </span>
           </div>
         </div>
@@ -587,7 +706,9 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
               {stats.localOnly + stats.remoteOnly}
             </span>
             <span className="block text-[10px] text-slate-400 font-medium mt-0.5">
-              {isVi ? "Chờ đồng bộ sao lưu" : "Awaiting sync lifecycle"}
+              {canPushToFirestore
+                ? (isVi ? "Chờ đồng bộ sao lưu" : "Awaiting cloud backup")
+                : (isVi ? "Chỉ SQLite · đẩy cloud đang tắt" : "SQLite-only · cloud push disabled")}
             </span>
           </div>
         </div>
@@ -659,7 +780,7 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
           </div>
 
           <div className="flex items-center gap-2">
-            {stats.conflicts > 0 && (
+            {stats.conflicts > 0 && canPushToFirestore && (
               <button
                 disabled={isSyncingAll}
                 onClick={handleAutoResolveAll}
@@ -671,7 +792,7 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
               </button>
             )}
 
-            {(stats.localOnly > 0 || stats.remoteOnly > 0) && (
+            {syncableUnsyncedCount > 0 && (
               <button
                 disabled={isSyncingAll}
                 onClick={handleSyncAllOutstanding}
@@ -684,9 +805,10 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
             )}
 
             <button
-              disabled={loading}
+              disabled={loading || firestoreRuntime.status !== "available"}
               onClick={fetchSyncData}
-              className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition flex items-center gap-1.5 cursor-pointer"
+              title={firestoreRuntime.status === "available" ? undefined : (isVi ? "Firestore chưa khả dụng" : "Firestore is unavailable")}
+              className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
               <span>{isVi ? "Đối soát ngay" : "Audit Now"}</span>
@@ -883,12 +1005,20 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
             {/* Filtered records view */}
             {filteredSyncData.length === 0 ? (
               <div className="py-16 text-center space-y-3 border border-dashed border-slate-200 dark:border-slate-800 rounded-3xl bg-slate-50/30 dark:bg-slate-900/10">
-                <CheckCircle size={44} className="text-emerald-500 mx-auto" />
+                {auditAvailable
+                  ? <CheckCircle size={44} className="text-slate-400 mx-auto" />
+                  : <AlertCircle size={44} className="text-amber-500 mx-auto" />}
                 <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
-                  {isVi ? "Không tìm thấy hồ sơ dữ liệu phù hợp" : "No matching documents found"}
+                  {!auditAvailable
+                    ? (isVi ? "Chưa thể đối soát dữ liệu Firestore" : "Firestore data has not been reconciled")
+                    : (isVi ? "Không tìm thấy hồ sơ dữ liệu phù hợp" : "No matching documents found")}
                 </p>
                 <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                  {isVi ? "Hãy thử điều chỉnh hoặc xóa các điều kiện lọc nâng cao của bạn." : "Try adjusting or clearing your advanced filtering criteria."}
+                  {!auditAvailable
+                    ? (isVi
+                      ? "Đây không phải kết quả đối soát rỗng: trạng thái cloud chưa xác minh được. SQLite vẫn hoạt động độc lập."
+                      : "This is not an empty audit result: cloud state could not be verified. SQLite remains available independently.")
+                    : (isVi ? "Hãy thử điều chỉnh hoặc xóa các điều kiện lọc nâng cao của bạn." : "Try adjusting or clearing your advanced filtering criteria.")}
                 </p>
               </div>
             ) : (
@@ -1104,17 +1234,23 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
                       {isConflict && (
                         <div className="flex gap-2 mt-4 pt-3 border-t border-slate-100 dark:border-slate-800/60 justify-end">
                           <button
+                            disabled={!canPushToFirestore}
                             onClick={() => handleSyncOverride(client.associatedIds[0], client.tableName, "push")}
-                            className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition shadow-sm"
-                            title={isVi ? "Ghi đè thông tin cục bộ lên đám mây Firestore" : "Overwrite cloud with local data"}
+                            className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:bg-slate-400 disabled:cursor-not-allowed text-white rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition shadow-sm"
+                            title={canPushToFirestore
+                              ? (isVi ? "Ghi đè thông tin cục bộ lên đám mây Firestore" : "Overwrite cloud with local data")
+                              : (isVi ? "Ghi đè bị tắt: Ghi lên Firestore chưa được bật" : "Overwrite disabled: Firestore push is not enabled")}
                           >
                             <ArrowUpFromLine size={10} />
                             <span>{isVi ? "Ghi đè Cloud" : "Push"}</span>
                           </button>
                           <button
+                            disabled={!canPullFromFirestore}
                             onClick={() => handleSyncOverride(client.associatedIds[0], client.tableName, "pull")}
-                            className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition shadow-sm"
-                            title={isVi ? "Ghi đè thông tin đám mây xuống SQLite cục bộ" : "Overwrite local with cloud data"}
+                            className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-400 disabled:cursor-not-allowed text-white rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition shadow-sm"
+                            title={canPullFromFirestore
+                              ? (isVi ? "Ghi đè thông tin đám mây xuống SQLite cục bộ" : "Overwrite local with cloud data")
+                              : (isVi ? "Ghi đè bị tắt: Nhập từ Firestore chưa được bật" : "Overwrite disabled: Firestore import is not enabled")}
                           >
                             <ArrowDownToLine size={10} />
                             <span>{isVi ? "Ghi đè SQLite" : "Pull"}</span>

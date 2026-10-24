@@ -1,31 +1,28 @@
 import { Router } from "express";
-import { auth } from "../../middleware/auth";
+import { auth, requirePermission } from "../../middleware/auth";
 import db from "../../db/database";
 import { mapRoleToDb } from "../../utils/role";
 import { encodeCursor, decodeCursor } from "../../utils/cursor";
 import { SystemDataAccess } from "../../system/data-access/SystemDataAccess";
+import { v4 as uuidv4 } from "uuid";
+import { parseFinanceTransactionInput } from "./financeTransactionInput";
+import { getCanonicalCaseCode } from "../../utils/formatCaseCode";
 
 const router = Router();
 
-// Helper to check if user has finance permission
-const checkFinancePermission = (req: any, res: any, next: any) => {
-  const user = req.session.user;
-  if (!user) {
-    return res.status(401).json({ success: false, error: "Unauthorized" });
-  }
-  const mappedRole = mapRoleToDb(user.role);
-  const p = db.prepare(`SELECT manageFinance FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-  const isFinanceManager = p?.manageFinance || mappedRole === 'admin' || mappedRole === 'director' || mappedRole === 'accountant';
-  
-  if (!isFinanceManager) {
-    return res.status(403).json({ success: false, error: "Permission denied" });
-  }
-  next();
-};
+const checkFinancePermission = requirePermission("manageFinance");
 
 // 1. Get transactions
 router.get("/transactions", auth, checkFinancePermission, (req: any, res: any) => {
   try {
+    if (req.query.summary === "true") {
+      const summary = db.prepare(`
+        SELECT COUNT(*) as count, COALESCE(SUM(CAST(amount AS REAL)), 0) as totalAmount
+        FROM finance_transactions
+      `).get() as { count: number; totalAmount: number };
+      return res.json({ success: true, summary });
+    }
+
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
 
@@ -75,21 +72,25 @@ router.get("/transactions", auth, checkFinancePermission, (req: any, res: any) =
 // 2. Create transaction
 router.post("/transactions", auth, checkFinancePermission, (req: any, res: any) => {
   try {
-    const { type, amount, category, description, date } = req.body;
+    const parsedInput = parseFinanceTransactionInput(req.body);
+    if (parsedInput.success === false) {
+      return res.status(422).json({ success: false, error: parsedInput.error });
+    }
+    const { type, amount, category, description, date } = parsedInput.data;
     const user = req.session.user;
     const mappedRole = mapRoleToDb(user.role);
     
     // Accountant role creates 'chi' with status 'pending_approval'
     // Admin & Director create directly as 'completed'
     let status = "completed";
-    if (type === "chi" && (mappedRole === "accountant" || user.role === "Kế toán" || user.role === "kế toán")) {
+    if (type === "chi" && mappedRole === "accountant") {
       status = "pending_approval";
     }
 
     const result = db.prepare(`
       INSERT INTO finance_transactions (type, amount, category, description, date, created_by, status)
       VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(type, Number(amount), category, description, date, user.name || user.username, status);
+    `).run(type, amount, category, description, date, user.name || user.username, status);
 
     try {
       const io = req.app.get("io");
@@ -163,18 +164,22 @@ router.get("/assets-debts", auth, checkFinancePermission, (req: any, res: any) =
         const remFee = Number(d?.remainingFee !== undefined ? d.remainingFee : (d?.debt || 0));
         if (remFee > 0) {
           const clientName = d.clientName || d.client || "Khách hàng";
-          const caseId = d.id;
+          const caseId = String(d.systemId || d.id || "");
+          const caseCode = getCanonicalCaseCode(d);
+          const caseLabel = caseCode === "—" ? `Mã hệ thống ${caseId}` : `Mã hồ sơ ${caseCode}`;
           // Check if already in debts list to prevent duplication
           const exists = debts.some((item: any) => String(item.description || '').includes(caseId));
           if (!exists) {
             erpDebts.push({
               id: `ERP-DEBT-${caseId}`,
-              debtor_name: `${clientName} (Hồ sơ ${caseId})`,
+              case_id: caseId,
+              case_code: caseCode === "—" ? null : caseCode,
+              debtor_name: `${clientName} (${caseLabel})`,
               type: "phai_thu",
               amount: remFee,
               due_date: d.deadline || d.date || "2026-07-30",
               status: "chua_thanh_toan",
-              description: `Phí dịch vụ pháp lý đợt tiếp theo còn nợ theo hợp đồng ${caseId}: ${d.title || ''}`
+              description: `Phí dịch vụ pháp lý đợt tiếp theo còn nợ theo ${caseLabel} [${caseId}]: ${d.title || ''}`
             });
           }
         }
@@ -348,12 +353,18 @@ router.post("/salary-orders/pay", auth, checkFinancePermission, (req: any, res: 
     if (!order) {
       return res.status(404).json({ success: false, error: "Salary order not found." });
     }
+    if (order.status !== "approved") {
+      return res.status(409).json({ success: false, error: `Lệnh lương chưa ở trạng thái approved (hiện tại: ${order.status}).` });
+    }
 
-    db.prepare(`
+    const update = db.prepare(`
       UPDATE salary_payment_orders 
       SET status = 'paid', paid_at = ? 
       WHERE id = ? AND status = 'approved'
     `).run(new Date().toISOString(), id);
+    if (update.changes !== 1) {
+      return res.status(409).json({ success: false, error: "Lệnh lương đã được xử lý hoặc không còn hợp lệ." });
+    }
 
     // Record as an expenditure transaction ('chi') in finance_transactions automatically!
     db.prepare(`
@@ -370,27 +381,25 @@ router.post("/salary-orders/pay", auth, checkFinancePermission, (req: any, res: 
 // 15. Get performance (analytical figures for dashboards)
 router.get("/performance", auth, checkFinancePermission, (req: any, res: any) => {
   try {
-    // Revenue: sum of all completed 'thu' transactions + sum of fee amounts from erp_records
-    const thuTrans = db.prepare("SELECT SUM(amount) as s FROM finance_transactions WHERE type='thu' AND status='completed'").get() as any;
-    let totalThu = thuTrans?.s || 0;
+    // Contract face values are receivables, not cash revenue; ignore ERP-created contract-value ledger placeholders.
+    const thuTrans = db.prepare(`
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM finance_transactions
+      WHERE type = 'thu' AND status = 'completed'
+        AND description NOT LIKE 'Doanh thu từ hồ sơ %'
+        AND description NOT LIKE 'Ghi nhận doanh thu từ hồ sơ quét CCCD %'
+    `).get() as any;
+    const verifiedBankReceipts = db.prepare(`
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM payment_transactions
+      WHERE LOWER(COALESCE(status, '')) = 'matched'
+        AND COALESCE(transaction_id, '') NOT LIKE 'SIM-%'
+        AND UPPER(COALESCE(transfer_content, '')) NOT LIKE 'CHUYEN KHOAN THANH TOAN%'
+        AND UPPER(COALESCE(reconciliation_notes, '')) <> UPPER('Tự động đối chiếu thành công qua Banking Gateway')
+    `).get() as any;
+    const totalThu = Number(thuTrans?.total || 0) + Number(verifiedBankReceipts?.total || 0);
 
-    const erpRecords = SystemDataAccess.getAllRecords();
-    let erpTotalRevenue = 0;
-    for (const d of erpRecords) {
-      try {
-        if (d && d.feeAmount) {
-          erpTotalRevenue += Number(String(d.feeAmount).replace(/,/g, "")) || 0;
-        } else if (d && d.revenue) {
-          erpTotalRevenue += Number(String(d.revenue).replace(/,/g, "")) || 0;
-        }
-      } catch (e) {}
-    }
-
-    if (erpTotalRevenue > totalThu) {
-      totalThu = erpTotalRevenue;
-    }
-
-    // Expenses: sum of completed 'chi' transactions + paid salary orders
+    // Expenses: only completed outflow entries in the finance ledger.
     const chiTrans = db.prepare("SELECT SUM(amount) as s FROM finance_transactions WHERE type='chi' AND status='completed'").get() as any;
     const totalChi = chiTrans?.s || 0;
 
@@ -401,7 +410,9 @@ router.get("/performance", auth, checkFinancePermission, (req: any, res: any) =>
       data: {
         revenue: totalThu,
         expense: totalChi,
-        profit: profit
+        profit,
+        revenueBasis: "completed_ledger_income_and_verified_bank_receipts",
+        expenseBasis: "completed_ledger_expenses"
       }
     });
   } catch (error: any) {
@@ -425,6 +436,69 @@ router.post("/config", auth, checkFinancePermission, (req: any, res: any) => {
   }
 });
 
+router.get("/credit-accounts", auth, checkFinancePermission, (req: any, res: any) => {
+  try {
+    const accounts = db.prepare(`
+      SELECT a.*, COALESCE(SUM(CASE WHEN t.transaction_type = 'draw' AND t.status = 'posted' THEN t.amount WHEN t.transaction_type = 'repayment' AND t.status = 'posted' THEN -t.amount ELSE 0 END), 0) AS calculated_utilized_amount
+      FROM finance_credit_accounts a
+      LEFT JOIN finance_credit_transactions t ON t.credit_account_id = a.id
+      GROUP BY a.id
+      ORDER BY a.created_at DESC
+    `).all();
+    res.json({ success: true, data: accounts });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.post("/credit-accounts", auth, checkFinancePermission, (req: any, res: any) => {
+  try {
+    const { counterparty_id, counterparty_name, credit_type, credit_limit, currency, expires_at, notes } = req.body || {};
+    const limit = Number(credit_limit);
+    if (!String(counterparty_name || '').trim() || !String(credit_type || '').trim() || !Number.isFinite(limit) || limit < 0) {
+      return res.status(400).json({ success: false, error: "Thông tin hạn mức tín dụng không hợp lệ." });
+    }
+    const now = new Date().toISOString();
+    const id = uuidv4();
+    db.prepare(`
+      INSERT INTO finance_credit_accounts (id, counterparty_id, counterparty_name, credit_type, credit_limit, currency, expires_at, notes, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, counterparty_id || null, String(counterparty_name).trim(), String(credit_type).trim(), Math.round(limit), currency || 'VND', expires_at || null, notes || '', req.user?.name || req.user?.username, now, now);
+    res.status(201).json({ success: true, data: db.prepare("SELECT * FROM finance_credit_accounts WHERE id = ?").get(id) });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.post("/credit-accounts/:id/transactions", auth, checkFinancePermission, (req: any, res: any) => {
+  try {
+    const { transaction_type, amount, reference_id } = req.body || {};
+    const value = Number(amount);
+    if (!['draw', 'repayment'].includes(transaction_type) || !Number.isFinite(value) || value <= 0) {
+      return res.status(400).json({ success: false, error: "Giao dịch tín dụng không hợp lệ." });
+    }
+    const account = db.prepare("SELECT * FROM finance_credit_accounts WHERE id = ?").get(req.params.id) as any;
+    if (!account) return res.status(404).json({ success: false, error: "Không tìm thấy tài khoản tín dụng." });
+    const utilized = (db.prepare("SELECT COALESCE(SUM(CASE WHEN transaction_type = 'draw' THEN amount WHEN transaction_type = 'repayment' THEN -amount ELSE 0 END), 0) AS amount FROM finance_credit_transactions WHERE credit_account_id = ? AND status = 'posted'").get(account.id) as any)?.amount || 0;
+    if (transaction_type === 'draw' && utilized + value > Number(account.credit_limit)) {
+      return res.status(409).json({ success: false, error: "Giao dịch vượt hạn mức tín dụng." });
+    }
+    if (transaction_type === 'repayment' && value > utilized) {
+      return res.status(409).json({ success: false, error: "Số tiền hoàn trả vượt dư nợ hiện tại." });
+    }
+    const now = new Date().toISOString();
+    const id = uuidv4();
+    const transaction = db.transaction(() => {
+      db.prepare("INSERT INTO finance_credit_transactions (id, credit_account_id, transaction_type, amount, reference_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(id, account.id, transaction_type, Math.round(value), reference_id || null, req.user?.name || req.user?.username, now);
+      db.prepare("UPDATE finance_credit_accounts SET utilized_amount = ?, updated_at = ? WHERE id = ?").run(transaction_type === 'draw' ? utilized + value : utilized - value, now, account.id);
+    });
+    transaction();
+    res.status(201).json({ success: true, data: db.prepare("SELECT * FROM finance_credit_transactions WHERE id = ?").get(id) });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 // 17. Get dynamic staff commissions
 router.get("/staff-commissions", auth, checkFinancePermission, (req: any, res: any) => {
   try {
@@ -432,7 +506,7 @@ router.get("/staff-commissions", auth, checkFinancePermission, (req: any, res: a
     const staff = db.prepare(`
       SELECT id, name, username, role, title, commission_percent, bonus_completion_percent 
       FROM users 
-      WHERE role != 'client'
+      WHERE LOWER(COALESCE(role, '')) NOT IN ('client', 'customer', 'khách hàng', 'khach hang')
     `).all() as any[];
 
     // Get all erp records

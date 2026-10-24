@@ -17,7 +17,9 @@ export default function RecruitmentTeaser() {
         const res = await fetchApi(`/api/recruitment?t=${Date.now()}`);
         if (res.ok) {
           const data = await res.json();
-          if (Array.isArray(data)) loadedJobs = data;
+          if (Array.isArray(data)) {
+            loadedJobs = data;
+          }
         } else {
           throw new Error(`Recruitment request failed with status ${res.status}`);
         }

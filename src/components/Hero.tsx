@@ -1,7 +1,7 @@
 import { motion } from 'motion/react';
 import { Link as ScrollLink } from 'react-scroll';
 const Link = ScrollLink as any;
-import { useContactSettings, defaultContactSettings } from '../hooks/useContactSettings';
+import { useContactSettings, defaultContactSettings, getHeroImageOverlayStyle } from '../hooks/useContactSettings';
 import { useLanguage } from '../hooks/useLanguage';
 
 export default function Hero() {
@@ -39,8 +39,8 @@ export default function Hero() {
     visible: {
       opacity: 1,
       transition: {
-        staggerChildren: 0.25,
-        delayChildren: 0.1,
+        staggerChildren: 0.05,
+        delayChildren: 0,
       }
     }
   };
@@ -52,7 +52,7 @@ export default function Hero() {
       y: 0,
       letterSpacing: "0.2em",
       transition: {
-        duration: 1.0,
+        duration: 0.25,
         ease: "easeOut" as any,
       }
     }
@@ -64,7 +64,7 @@ export default function Hero() {
       opacity: 1,
       y: 0,
       transition: {
-        duration: 0.9,
+        duration: 0.25,
         ease: "easeOut" as any,
       }
     }
@@ -76,7 +76,7 @@ export default function Hero() {
       opacity: 1,
       y: 0,
       transition: {
-        duration: 0.8,
+        duration: 0.22,
         ease: "easeOut" as any,
       }
     }
@@ -88,14 +88,14 @@ export default function Hero() {
       opacity: 1,
       y: 0,
       transition: {
-        duration: 0.8,
+        duration: 0.22,
         ease: "easeOut" as any,
       }
     }
   };
 
   return (
-    <section id="hero" className="relative min-h-[100dvh] w-full overflow-hidden flex items-center justify-center pt-28 sm:pt-32 pb-12">
+    <section id="hero" className="relative min-h-[100dvh] w-full overflow-hidden flex items-center justify-center pt-28 sm:pt-32 pb-10 sm:pb-12">
       {/* Background Image with Sophisticated Overlay */}
       <div className="absolute inset-0 z-0">
         <motion.div 
@@ -109,55 +109,63 @@ export default function Hero() {
             alt="Hero Banner"
             className="w-full h-full object-cover"
             loading="eager"
+            decoding="async"
             referrerPolicy="no-referrer"
+            onError={(event) => {
+              const image = event.currentTarget;
+              const fallback = defaultContactSettings.hero_image_url || '';
+              if (fallback && image.src !== new URL(fallback, window.location.href).href) {
+                image.src = fallback;
+              }
+            }}
           />
         </motion.div>
-        <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-black/40 to-black/80"></div>
-        <div className="absolute inset-0 bg-[var(--color-primary)]/20 mix-blend-overlay"></div>
+        <div className="absolute inset-0" style={getHeroImageOverlayStyle(settings.hero_image_opacity)} />
       </div>
 
       {/* Content */}
       <div className="relative z-10 text-center px-4 max-w-6xl mx-auto">
         <motion.div
           variants={containerVariants}
-          initial="hidden"
+          initial={false}
           animate="visible"
+          className="mx-auto max-w-5xl rounded-[2rem] border border-white/15 bg-slate-950/20 px-4 py-6 shadow-[0_30px_80px_rgba(2,6,12,0.35)] backdrop-blur-[2px] sm:px-8 sm:py-8 md:px-10 md:py-10"
         >
           <motion.div 
             variants={eyebrowVariants}
-            className="inline-block py-2 px-6 border-t border-b border-[var(--color-accent)] text-white/90 text-sm md:text-base uppercase mb-8 backdrop-blur-sm font-medium"
+            className="inline-flex items-center justify-center py-2 px-5 sm:px-6 border border-white/20 bg-white/5 text-white/90 text-[10px] sm:text-[11px] md:text-xs uppercase tracking-[0.26em] mb-7 sm:mb-8 backdrop-blur-md shadow-[0_10px_25px_rgba(0,0,0,0.12)]"
           >
             {subTitle}
           </motion.div>
           
           <motion.h1 
             variants={headlineVariants}
-            className="text-4xl sm:text-5xl md:text-7xl lg:text-8xl font-serif font-bold text-white mb-6 md:mb-8 leading-tight tracking-tight drop-shadow-md"
+            className="mx-auto max-w-5xl text-4xl sm:text-5xl md:text-7xl lg:text-[6.2rem] font-serif font-bold text-white mb-5 sm:mb-6 md:mb-8 leading-[0.94] tracking-[-0.05em] drop-shadow-[0_12px_30px_rgba(0,0,0,0.3)]"
           >
             {title1} <br />
-            <span className="text-[var(--color-accent)]">
+            <span className="text-[var(--color-accent)] drop-shadow-[0_12px_18px_rgba(200,155,47,0.28)]">
               {title2}
             </span>
           </motion.h1>
           
           <motion.p 
             variants={descriptionVariants}
-            className="text-base sm:text-lg md:text-xl text-white/80 max-w-2xl mx-auto mb-8 md:mb-12 font-light leading-relaxed tracking-wide px-4"
+            className="text-base sm:text-lg md:text-xl text-white/80 max-w-2xl mx-auto mb-7 md:mb-10 font-light leading-relaxed tracking-[0.01em] px-4"
           >
             {description}
           </motion.p>
           
           <motion.div 
             variants={buttonGroupVariants}
-            className="flex flex-col sm:flex-row gap-4 sm:gap-6 justify-center items-center w-full px-4 sm:px-0"
+            className="flex flex-col sm:flex-row gap-4 sm:gap-5 justify-center items-center w-full px-4 sm:px-0"
           >
             <Link
               to="contact"
               smooth={true}
               duration={700}
-              className="group relative w-full sm:w-auto px-8 py-3 sm:px-10 sm:py-4 bg-[var(--color-accent)] active:scale-95 text-white font-medium rounded-full overflow-hidden shadow-[0_0_20px_rgba(212,175,55,0.3)] hover:shadow-[0_0_30px_rgba(212,175,55,0.5)] transition-all cursor-pointer text-center"
+              className="group relative w-full sm:w-auto px-8 py-3 sm:px-10 sm:py-4 bg-[var(--color-accent)] active:scale-95 text-white font-semibold rounded-full overflow-hidden shadow-[0_16px_24px_rgba(200,155,47,0.28)] hover:shadow-[0_18px_28px_rgba(200,155,47,0.38)] transition-all cursor-pointer text-center"
             >
-              <span className="relative z-10 tracking-wider text-sm uppercase">{t('hero.contact_btn', "Liên hệ ngay")}</span>
+              <span className="relative z-10 tracking-[0.2em] text-[10px] sm:text-xs uppercase">{t('hero.contact_btn', "Liên hệ ngay")}</span>
               <div className="absolute inset-0 bg-white/20 transform -translate-x-full group-hover:translate-x-0 transition-transform duration-500 ease-out"></div>
             </Link>
             
@@ -167,9 +175,10 @@ export default function Hero() {
               duration={700}
               className="group w-full sm:w-auto px-8 py-3 sm:px-10 sm:py-4 bg-transparent active:scale-95 border border-white/30 text-white font-medium rounded-full hover:bg-white/10 transition-all cursor-pointer backdrop-blur-sm text-center"
             >
-              <span className="tracking-wider text-sm uppercase">{t('hero.services_btn', "Dịch vụ")}</span>
+              <span className="tracking-[0.2em] text-[10px] sm:text-xs uppercase">{t('hero.services_btn', "Dịch vụ")}</span>
             </Link>
           </motion.div>
+
         </motion.div>
       </div>
 
@@ -177,8 +186,8 @@ export default function Hero() {
       <motion.div
         initial={{ opacity: 0, height: 0 }}
         animate={{ opacity: 1, height: 100 }}
-        transition={{ delay: 1.5, duration: 1 }}
-        className="absolute bottom-0 left-1/2 transform -translate-x-1/2 z-10 w-[1px] bg-gradient-to-b from-transparent via-white/50 to-white"
+        transition={{ delay: 0.5, duration: 0.5 }}
+        className="absolute bottom-0 left-1/2 transform -translate-x-1/2 z-10 w-[1px] bg-gradient-to-b from-transparent via-white/60 to-white"
       ></motion.div>
     </section>
   );

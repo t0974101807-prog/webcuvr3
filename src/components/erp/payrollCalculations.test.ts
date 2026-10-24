@@ -1,6 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateFullPayroll, calculatePayrollTaxes } from "./payrollCalculations";
+import {
+  calculateFullPayroll,
+  calculatePayrollTaxes,
+  getPayrollTaxBrackets,
+} from "./payrollCalculations";
+
+test("uses tax bracket labels and rates consistent with payroll calculation", () => {
+  assert.deepEqual(
+    getPayrollTaxBrackets("en").map(({ label, rate }) => ({ label, rate })),
+    [
+      { label: "Up to 10M", rate: 5 },
+      { label: "Over 10M to 30M", rate: 10 },
+      { label: "Over 30M to 50M", rate: 20 },
+      { label: "Over 50M to 100M", rate: 30 },
+      { label: "Over 100M", rate: 35 },
+    ],
+  );
+});
 
 test("calculates insurance and PIT using the ERP payroll formula", () => {
   assert.deepEqual(calculatePayrollTaxes(50_000_000, 0), {

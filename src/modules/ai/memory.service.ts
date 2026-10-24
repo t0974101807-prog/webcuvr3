@@ -37,6 +37,7 @@ export interface RecallOptions {
   user_email?: string;
   entity_type?: string;
   entity_id?: string;
+  memory_filter?: (memory: MemoryItem) => boolean;
   category?: string;
   memory_types?: string[];
   limit?: number;
@@ -335,7 +336,8 @@ export class AgentMemoryService {
         params.push(...memory_types);
       }
 
-      const rows = db.prepare(sql).all(...params) as any[];
+      const rows = (db.prepare(sql).all(...params) as any[])
+        .filter(row => !options.memory_filter || options.memory_filter(row));
       if (!rows || rows.length === 0) return [];
 
       const nowTime = Date.now();

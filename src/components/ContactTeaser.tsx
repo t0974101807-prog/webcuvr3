@@ -165,10 +165,13 @@ export default function ContactTeaser() {
         
         const popupContent = document.createElement('div');
         popupContent.className = 'p-2 min-w-[200px]';
-        popupContent.innerHTML = `
-          <h5 class="font-bold text-[#0F172A] mb-1 text-sm">${branch.name}</h5>
-          <p class="text-xs text-gray-600">${branch.address}</p>
-        `;
+        const heading = document.createElement('h5');
+        heading.className = 'font-bold text-[#0F172A] mb-1 text-sm';
+        heading.textContent = String(branch.name || '');
+        const address = document.createElement('p');
+        address.className = 'text-xs text-gray-600';
+        address.textContent = String(branch.address || '');
+        popupContent.append(heading, address);
         marker.bindPopup(popupContent);
       });
 

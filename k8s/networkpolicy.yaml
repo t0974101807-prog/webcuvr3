@@ -33,13 +33,13 @@ spec:
         - protocol: TCP
           port: 3000
   egress:
-    # Allow egress to Core DNS for external service discovery (eg. Gemini, SQLite, Redis cluster)
+    # Allow DNS for external integrations.
     - ports:
         - protocol: UDP
           port: 53
         - protocol: TCP
           port: 53
-    # Allow egress to external HTTPS APIs (eg. Gemini API, Cloud Databases)
+    # Allow HTTPS for configured external integrations.
     - ports:
         - protocol: TCP
           port: 443

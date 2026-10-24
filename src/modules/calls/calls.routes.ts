@@ -1,8 +1,18 @@
 import { Router } from "express";
+import { GoogleGenAI } from "@google/genai";
 import db from "../../db/database";
 import { auth } from "../../middleware/auth";
 import { mapRoleToDb } from "../../utils/role";
 import { TrashService } from "../../services/trash.service";
+import { assertAiAvailable, recordAiFailure, recordAiSuccess } from "../ai/ai.gateway";
+import { getConfiguredGeminiProvider } from "../ai/ai.routes";
+import {
+  buildCallAccessScope,
+  buildCallAiSummaryPrompt,
+  calculateInboundAnswerRate,
+  createCallAnalyticsAggregate,
+  toSafeAiMetrics
+} from "./calls.analytics";
 
 const router = Router();
 
@@ -144,19 +154,9 @@ router.get("/", auth, (req: any, res: any) => {
     const params: any[] = [];
 
     // RBAC Permissions Filter
-    if (!isManager) {
-      query += " AND (staffName = ? OR staffName LIKE ?)";
-      params.push(userName, `%${userName}%`);
-    } else {
-      // Office managers only see calls within their branch
-      if (mappedRole === "manager" || mappedRole === "head_of_department") {
-        const userBranch = currentUser.branch || "";
-        if (userBranch) {
-          query += " AND branch = ?";
-          params.push(userBranch);
-        }
-      }
-    }
+    const accessScope = buildCallAccessScope({ ...currentUser, role: mappedRole });
+    query += ` AND ${accessScope.clause}`;
+    params.push(...accessScope.params);
 
     // Custom Filters
     if (startDate) {
@@ -261,27 +261,15 @@ router.get("/stats", auth, (req: any, res: any) => {
 
     const userRole = currentUser.role;
     const mappedRole = mapRoleToDb(userRole);
-    const isManager = isManagementRole(mappedRole);
-    const userName = currentUser.name || currentUser.username || "";
-
     const { startDate, endDate, office, employee, direction, status, result } = req.query;
 
     let query = "SELECT * FROM voip_calls WHERE 1=1";
     const params: any[] = [];
 
     // RBAC Boundaries
-    if (!isManager) {
-      query += " AND (staffName = ? OR staffName LIKE ?)";
-      params.push(userName, `%${userName}%`);
-    } else {
-      if (mappedRole === "manager" || mappedRole === "head_of_department") {
-        const userBranch = currentUser.branch || "";
-        if (userBranch) {
-          query += " AND branch = ?";
-          params.push(userBranch);
-        }
-      }
-    }
+    const accessScope = buildCallAccessScope({ ...currentUser, role: mappedRole });
+    query += ` AND ${accessScope.clause}`;
+    params.push(...accessScope.params);
 
     // Custom Filters
     if (startDate) { query += " AND (timestamp >= ? OR start_time >= ?)"; params.push(startDate, startDate); }
@@ -312,7 +300,7 @@ router.get("/stats", auth, (req: any, res: any) => {
 
     for (const call of calls) {
       const dir = call.direction || (call.type === "incoming" ? "INBOUND" : "OUTBOUND");
-      if (dir === "INBOUND") inboundCalls++;
+      if (["INBOUND", "INCOMING"].includes(String(dir).toUpperCase())) inboundCalls++;
       else outboundCalls++;
 
       const st = (call.status || "").toUpperCase();
@@ -334,8 +322,9 @@ router.get("/stats", auth, (req: any, res: any) => {
     }
 
     // Connected rates & averages
-    const answerRate = inboundCalls > 0 ? parseFloat(((connectedCalls / inboundCalls) * 100).toFixed(1)) : 0;
-    const missedRate = inboundCalls > 0 ? parseFloat(((missedCalls / inboundCalls) * 100).toFixed(1)) : 0;
+    const aggregate = createCallAnalyticsAggregate(calls);
+    const answerRate = calculateInboundAnswerRate(inboundCalls, aggregate.answeredInboundCalls);
+    const missedRate = inboundCalls > 0 ? parseFloat(((aggregate.missedInboundCalls / inboundCalls) * 100).toFixed(1)) : 0;
     const successRate = totalCalls > 0 ? parseFloat(((connectedCalls / totalCalls) * 100).toFixed(1)) : 0;
     const avgTalkTime = connectedCalls > 0 ? Math.round(totalDuration / connectedCalls) : 0;
     const avgWaitTime = totalCalls > 0 ? Math.round(totalWaitDuration / totalCalls) : 0;
@@ -363,7 +352,10 @@ router.get("/stats", auth, (req: any, res: any) => {
       currentConcurrent: activeCalls.size,
       peakConcurrent: Math.max(peakConcurrent, activeCalls.size),
       contactedCustomers: customerPhones.size,
-      dossierCount: activeDossiers.size
+      dossierCount: activeDossiers.size,
+      violatedCalls: aggregate.recordedComplianceFlags,
+      qualityReviewedCalls: aggregate.qualityReviewedCalls,
+      qualityRatingCounts: aggregate.qualityRatingCounts
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -393,10 +385,10 @@ router.get("/realtime", auth, (req: any, res: any) => {
     const userName = currentUser.name || currentUser.username || "";
     const userBranch = currentUser.branch || "";
     const data = Array.from(activeCalls.values()).filter((call: any) => {
-      if (canViewAll && (mappedRole !== "manager" && mappedRole !== "head_of_department" || !userBranch)) return true;
       if (canViewAll && (mappedRole === "manager" || mappedRole === "head_of_department")) {
-        return !userBranch || call.branch === userBranch || call.office_id === userBranch;
+        return Boolean(userBranch) && (call.branch === userBranch || call.office_id === userBranch);
       }
+      if (canViewAll) return true;
       return call.staffName === userName || call.employee_id === userName;
     });
     res.json({
@@ -417,32 +409,34 @@ router.get("/analytics", auth, (req: any, res: any) => {
 
     const userRole = currentUser.role;
     const mappedRole = mapRoleToDb(userRole);
-    const isManager = isManagementRole(mappedRole);
-    const userName = currentUser.name || currentUser.username || "";
-
-    const { startDate, endDate, office, employee, timeGroup = "day" } = req.query;
+    const { startDate, endDate, office, employee, direction, status, result, search, timeGroup = "day" } = req.query;
 
     let query = "SELECT * FROM voip_calls WHERE 1=1";
     const params: any[] = [];
 
     // RBAC
-    if (!isManager) {
-      query += " AND (staffName = ? OR staffName LIKE ?)";
-      params.push(userName, `%${userName}%`);
-    } else {
-      if (mappedRole === "manager" || mappedRole === "head_of_department") {
-        const userBranch = currentUser.branch || "";
-        if (userBranch) {
-          query += " AND branch = ?";
-          params.push(userBranch);
-        }
-      }
-    }
+    const accessScope = buildCallAccessScope({ ...currentUser, role: mappedRole });
+    query += ` AND ${accessScope.clause}`;
+    params.push(...accessScope.params);
 
     if (startDate) { query += " AND (timestamp >= ? OR start_time >= ?)"; params.push(startDate, startDate); }
     if (endDate) { query += " AND (timestamp <= ? OR start_time <= ?)"; params.push(endDate, endDate); }
     if (office) { query += " AND (branch = ? OR office_id = ?)"; params.push(office, office); }
     if (employee) { query += " AND (staffName = ? OR employee_id = ?)"; params.push(employee, employee); }
+    if (direction) {
+      const mappedDirection = direction === "INBOUND" ? "incoming" : "outgoing";
+      query += " AND (direction = ? OR type = ?)";
+      params.push(direction, mappedDirection);
+    }
+    if (status) { query += " AND status = ?"; params.push(status); }
+    if (result) {
+      query += " AND (call_result = ? OR status = ?)";
+      params.push(result, result);
+    }
+    if (search) {
+      query += " AND (name LIKE ? OR phone LIKE ? OR phone_number LIKE ? OR dossierTitle LIKE ? OR consultationNote LIKE ?)";
+      params.push(...Array(5).fill(`%${search}%`));
+    }
 
     const calls = db.prepare(query).all(...params) as any[];
 
@@ -486,8 +480,8 @@ router.get("/analytics", auth, (req: any, res: any) => {
 
       const entry = timeSeriesMap.get(groupKey);
       entry.total++;
-      const dir = call.direction || (call.type === "incoming" ? "INBOUND" : "OUTBOUND");
-      if (dir === "INBOUND") entry.inbound++;
+      const dir = String(call.direction || (call.type === "incoming" ? "INBOUND" : "OUTBOUND")).toUpperCase();
+      if (dir === "INBOUND" || dir === "INCOMING") entry.inbound++;
       else entry.outbound++;
 
       const st = (call.status || "").toUpperCase();
@@ -503,31 +497,105 @@ router.get("/analytics", auth, (req: any, res: any) => {
       return a.name.localeCompare(b.name);
     });
 
-    // 2. Conversion Funnel calculation (Real database backed funnel)
+    // Keep funnel stages within this request's call scope; case and lead counts are not
+    // linked to these calls, so presenting them as conversions would be misleading.
     const funnelCalls = calls.length;
     const funnelConsultations = calls.filter(c => c.consultationNote && c.consultationNote.trim().length > 0).length;
-    // Query leads and cases directly
-    const leadsCountRow = db.prepare("SELECT COUNT(*) as count FROM erp_records WHERE data LIKE '%\"category\":\"Lead\"%' OR data LIKE '%\"is_lead\":true%' OR data LIKE '%\"isLead\":true%'").get() as any;
-    const casesCountRow = db.prepare("SELECT COUNT(*) as count FROM cases").get() as any;
-
-    const leadConversionRate = funnelCalls > 0 ? Number(((funnelConsultations / funnelCalls) * 100).toFixed(1)) : 0;
-    const caseConversionRate = funnelConsultations > 0 ? Number((((casesCountRow?.count || 0) / funnelConsultations) * 100).toFixed(1)) : 0;
 
     res.json({
       timeSeries,
       funnel: [
         { stage: "CALLS", label: "Tổng cuộc gọi", count: funnelCalls, pct: 100 },
-        { stage: "CONSULTATION", label: "Hồ sơ tư vấn", count: funnelConsultations, pct: funnelCalls > 0 ? Math.round((funnelConsultations / funnelCalls) * 100) : 0 },
-        { stage: "LEAD", label: "Lead Tiềm năng", count: leadsCountRow?.count || Math.round(funnelConsultations * 0.6), pct: funnelCalls > 0 ? Math.round(((leadsCountRow?.count || funnelConsultations * 0.6) / funnelCalls) * 100) : 0 },
-        { stage: "CASE", label: "Vụ việc / Hợp đồng", count: casesCountRow?.count || Math.round(funnelConsultations * 0.3), pct: funnelCalls > 0 ? Math.round(((casesCountRow?.count || funnelConsultations * 0.3) / funnelCalls) * 100) : 0 }
-      ],
-      conversionRates: {
-        leadRate: leadConversionRate,
-        caseRate: caseConversionRate
-      }
+        { stage: "CONSULTATION", label: "Cuộc gọi có ghi nhận tư vấn", count: funnelConsultations, pct: funnelCalls > 0 ? Math.round((funnelConsultations / funnelCalls) * 100) : 0 }
+      ]
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/calls/ai-summary - Aggregate-only performance, quality, and compliance analysis
+router.post("/ai-summary", auth, async (req: any, res: any) => {
+  const currentUser = req.user || req.session?.user;
+  if (!currentUser) return res.status(401).json({ error: "Chưa đăng nhập." });
+
+  try {
+    const mappedRole = mapRoleToDb(currentUser.role);
+    const scope = buildCallAccessScope({ ...currentUser, role: mappedRole }, req.body?.office);
+    let query = `
+      SELECT direction, type, status, duration, isViolated, qcRating
+      FROM voip_calls
+      WHERE ${scope.clause}
+    `;
+    const params: any[] = [...scope.params];
+    const { startDate, endDate, employee, direction, status, result, search } = req.body || {};
+    if (startDate) {
+      query += " AND (timestamp >= ? OR start_time >= ?)";
+      params.push(startDate, startDate);
+    }
+    if (endDate) {
+      query += " AND (timestamp <= ? OR start_time <= ?)";
+      params.push(endDate, endDate);
+    }
+    if (employee) {
+      query += " AND (staffName = ? OR employee_id = ?)";
+      params.push(employee, employee);
+    }
+    if (direction) {
+      const mappedDirection = direction === "INBOUND" ? "incoming" : "outgoing";
+      query += " AND (direction = ? OR type = ?)";
+      params.push(direction, mappedDirection);
+    }
+    if (status) {
+      query += " AND status = ?";
+      params.push(status);
+    }
+    if (result) {
+      query += " AND (call_result = ? OR status = ?)";
+      params.push(result, result);
+    }
+    if (search) {
+      query += " AND (name LIKE ? OR phone LIKE ? OR phone_number LIKE ? OR dossierTitle LIKE ? OR consultationNote LIKE ?)";
+      params.push(...Array(5).fill(`%${search}%`));
+    }
+
+    const callInputs = db.prepare(query).all(...params) as any[];
+    const metrics = toSafeAiMetrics(createCallAnalyticsAggregate(callInputs));
+
+    let provider;
+    try {
+      assertAiAvailable();
+      provider = getConfiguredGeminiProvider();
+    } catch {
+      return res.status(503).json({
+        error: "Aggregate AI analysis is unavailable because the AI service is disabled or temporarily degraded."
+      });
+    }
+
+    if (!provider?.api_key) {
+      return res.status(503).json({
+        error: "Aggregate AI analysis is unavailable: no configured Gemini provider is active."
+      });
+    }
+
+    try {
+      const ai = new GoogleGenAI({ apiKey: provider.api_key });
+      const response = await ai.models.generateContent({
+        model: provider.default_model || "gemini-2.5-flash",
+        contents: buildCallAiSummaryPrompt(metrics)
+      });
+      const summary = response.text?.trim();
+      if (!summary) throw new Error("Empty AI response");
+      recordAiSuccess();
+      return res.json({ summary, metrics });
+    } catch {
+      recordAiFailure();
+      return res.status(502).json({
+        error: "The configured Gemini provider could not complete the aggregate analysis. Check provider availability and try again."
+      });
+    }
+  } catch {
+    return res.status(500).json({ error: "Unable to prepare scoped aggregate call metrics." });
   }
 });
 
@@ -539,7 +607,6 @@ router.get("/employees", auth, (req: any, res: any) => {
 
     const userRole = currentUser.role;
     const mappedRole = mapRoleToDb(userRole);
-    const isManager = isManagementRole(mappedRole);
     const userName = currentUser.name || currentUser.username || "";
 
     const { startDate, endDate, search, office } = req.query;
@@ -550,9 +617,10 @@ router.get("/employees", auth, (req: any, res: any) => {
         staffRole as employee_role,
         branch as office_name,
         COUNT(*) as total_calls,
-        SUM(CASE WHEN direction = 'INBOUND' OR type = 'incoming' THEN 1 ELSE 0 END) as incoming,
-        SUM(CASE WHEN direction = 'OUTBOUND' OR type = 'outgoing' THEN 1 ELSE 0 END) as outgoing,
-        SUM(CASE WHEN status IN ('connected', 'ANSWERED', 'CONNECTED', 'ENDED') OR status = 'connected' THEN 1 ELSE 0 END) as answered,
+        SUM(CASE WHEN UPPER(COALESCE(direction, '')) IN ('INBOUND', 'INCOMING') OR LOWER(COALESCE(type, '')) = 'incoming' THEN 1 ELSE 0 END) as incoming,
+        SUM(CASE WHEN UPPER(COALESCE(direction, '')) IN ('OUTBOUND', 'OUTGOING') OR LOWER(COALESCE(type, '')) = 'outgoing' THEN 1 ELSE 0 END) as outgoing,
+        SUM(CASE WHEN (UPPER(COALESCE(direction, '')) IN ('INBOUND', 'INCOMING') OR LOWER(COALESCE(type, '')) = 'incoming') AND UPPER(COALESCE(status, '')) IN ('CONNECTED', 'ANSWERED', 'ENDED') THEN 1 ELSE 0 END) as answered_incoming,
+        SUM(CASE WHEN UPPER(COALESCE(status, '')) IN ('CONNECTED', 'ANSWERED', 'ENDED') THEN 1 ELSE 0 END) as answered,
         SUM(CASE WHEN status IN ('missed', 'MISSED', 'no_answer') OR type = 'missed' THEN 1 ELSE 0 END) as missed,
         SUM(duration) as total_duration
       FROM voip_calls
@@ -560,18 +628,9 @@ router.get("/employees", auth, (req: any, res: any) => {
     `;
     const params: any[] = [];
 
-    if (!isManager) {
-      query += " AND (staffName = ? OR staffName LIKE ?)";
-      params.push(userName, `%${userName}%`);
-    } else {
-      if (mappedRole === "manager" || mappedRole === "head_of_department") {
-        const userBranch = currentUser.branch || "";
-        if (userBranch) {
-          query += " AND branch = ?";
-          params.push(userBranch);
-        }
-      }
-    }
+    const accessScope = buildCallAccessScope({ ...currentUser, role: mappedRole });
+    query += ` AND ${accessScope.clause}`;
+    params.push(...accessScope.params);
 
     if (startDate) { query += " AND (timestamp >= ? OR start_time >= ?)"; params.push(startDate, startDate); }
     if (endDate) { query += " AND (timestamp <= ? OR start_time <= ?)"; params.push(endDate, endDate); }
@@ -587,7 +646,7 @@ router.get("/employees", auth, (req: any, res: any) => {
 
     // Calculate rates on backend
     const calculated = employees.map(emp => {
-      const answerRate = emp.incoming > 0 ? parseFloat(((emp.answered / emp.incoming) * 100).toFixed(1)) : 100;
+      const answerRate = calculateInboundAnswerRate(emp.incoming, emp.answered_incoming);
       const avgDuration = emp.answered > 0 ? Math.round(emp.total_duration / emp.answered) : 0;
       return {
         ...emp,
@@ -605,14 +664,20 @@ router.get("/employees", auth, (req: any, res: any) => {
 // GET /api/calls/offices - Office performance compilation
 router.get("/offices", auth, (req: any, res: any) => {
   try {
-    const { startDate, endDate } = req.query;
+    const currentUser = req.user || req.session?.user;
+    if (!currentUser) return res.status(401).json({ error: "Chưa đăng nhập." });
+
+    const { startDate, endDate, office, employee, direction, status, result, search } = req.query;
+    const mappedRole = mapRoleToDb(currentUser.role);
+    const accessScope = buildCallAccessScope({ ...currentUser, role: mappedRole }, office);
     let query = `
       SELECT 
         branch as office_name,
         COUNT(*) as total_calls,
-        SUM(CASE WHEN direction = 'INBOUND' OR type = 'incoming' THEN 1 ELSE 0 END) as incoming,
-        SUM(CASE WHEN direction = 'OUTBOUND' OR type = 'outgoing' THEN 1 ELSE 0 END) as outgoing,
-        SUM(CASE WHEN status IN ('connected', 'ANSWERED', 'CONNECTED', 'ENDED') OR status = 'connected' THEN 1 ELSE 0 END) as answered,
+        SUM(CASE WHEN UPPER(COALESCE(direction, '')) IN ('INBOUND', 'INCOMING') OR LOWER(COALESCE(type, '')) = 'incoming' THEN 1 ELSE 0 END) as incoming,
+        SUM(CASE WHEN UPPER(COALESCE(direction, '')) IN ('OUTBOUND', 'OUTGOING') OR LOWER(COALESCE(type, '')) = 'outgoing' THEN 1 ELSE 0 END) as outgoing,
+        SUM(CASE WHEN (UPPER(COALESCE(direction, '')) IN ('INBOUND', 'INCOMING') OR LOWER(COALESCE(type, '')) = 'incoming') AND UPPER(COALESCE(status, '')) IN ('CONNECTED', 'ANSWERED', 'ENDED') THEN 1 ELSE 0 END) as answered_incoming,
+        SUM(CASE WHEN UPPER(COALESCE(status, '')) IN ('CONNECTED', 'ANSWERED', 'ENDED') THEN 1 ELSE 0 END) as answered,
         SUM(CASE WHEN status IN ('missed', 'MISSED', 'no_answer') OR type = 'missed' THEN 1 ELSE 0 END) as missed,
         SUM(duration) as total_duration
       FROM voip_calls
@@ -620,6 +685,28 @@ router.get("/offices", auth, (req: any, res: any) => {
     `;
     const params: any[] = [];
 
+    if (accessScope.clause !== "1 = 1") {
+      query += ` AND ${accessScope.clause}`;
+      params.push(...accessScope.params);
+    }
+    if (employee) {
+      query += " AND (staffName = ? OR employee_id = ?)";
+      params.push(employee, employee);
+    }
+    if (direction) {
+      const mappedDirection = direction === "INBOUND" ? "incoming" : "outgoing";
+      query += " AND (direction = ? OR type = ?)";
+      params.push(direction, mappedDirection);
+    }
+    if (status) { query += " AND status = ?"; params.push(status); }
+    if (result) {
+      query += " AND (call_result = ? OR status = ?)";
+      params.push(result, result);
+    }
+    if (search) {
+      query += " AND (name LIKE ? OR phone LIKE ? OR phone_number LIKE ? OR dossierTitle LIKE ? OR consultationNote LIKE ?)";
+      params.push(...Array(5).fill(`%${search}%`));
+    }
     if (startDate) { query += " AND (timestamp >= ? OR start_time >= ?)"; params.push(startDate, startDate); }
     if (endDate) { query += " AND (timestamp <= ? OR start_time <= ?)"; params.push(endDate, endDate); }
 
@@ -628,7 +715,7 @@ router.get("/offices", auth, (req: any, res: any) => {
     const offices = db.prepare(query).all(...params) as any[];
 
     const processed = offices.map(off => {
-      const answerRate = off.incoming > 0 ? parseFloat(((off.answered / off.incoming) * 100).toFixed(1)) : 100;
+      const answerRate = calculateInboundAnswerRate(off.incoming, off.answered_incoming);
       const avgDuration = off.answered > 0 ? Math.round(off.total_duration / off.answered) : 0;
       return {
         ...off,
@@ -675,18 +762,9 @@ router.get("/customers", auth, (req: any, res: any) => {
     `;
     const params: any[] = [];
 
-    if (!isManager) {
-      query += " AND (staffName = ? OR staffName LIKE ?)";
-      params.push(userName, `%${userName}%`);
-    } else {
-      if (mappedRole === "manager" || mappedRole === "head_of_department") {
-        const userBranch = currentUser.branch || "";
-        if (userBranch) {
-          query += " AND branch = ?";
-          params.push(userBranch);
-        }
-      }
-    }
+    const accessScope = buildCallAccessScope({ ...currentUser, role: mappedRole });
+    query += ` AND ${accessScope.clause}`;
+    params.push(...accessScope.params);
 
     if (startDate) { query += " AND (timestamp >= ? OR start_time >= ?)"; params.push(startDate, startDate); }
     if (endDate) { query += " AND (timestamp <= ? OR start_time <= ?)"; params.push(endDate, endDate); }
@@ -730,7 +808,7 @@ router.get("/:id", auth, (req: any, res: any) => {
     const isManager = isManagementRole(mappedRole);
     const userName = currentUser.name || currentUser.username || "";
 
-    if (!isManager && call.staffName !== userName && !call.staffName?.includes(userName)) {
+    if (!isManager && call.staffName !== userName && call.employee_id !== userName) {
       return res.status(403).json({ error: "Không có quyền xem chi tiết cuộc gọi này." });
     }
 
@@ -754,7 +832,8 @@ router.get("/:id", auth, (req: any, res: any) => {
 router.post("/event", auth, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user;
-    const employee_id = currentUser?.name || currentUser?.username || "Yeastar System";
+    const employee_id = currentUser?.name || currentUser?.username || "";
+    const isManager = isManagementRole(mapRoleToDb(currentUser?.role));
 
     const {
       call_id = `call_${Date.now()}`,
@@ -768,8 +847,14 @@ router.post("/event", auth, (req: any, res: any) => {
       dossierTitle = ""
     } = req.body;
 
-    if (!event_type) {
-      return res.status(400).json({ error: "Thiếu event_type" });
+    const supportedEventTypes = ["RINGING", "ANSWERED", "CONNECTED", "HOLD", "RESUMED", "TRANSFERRED", "MISSED", "REJECTED", "FAILED", "ENDED"];
+    if (!supportedEventTypes.includes(event_type)) {
+      return res.status(400).json({ error: "event_type không hợp lệ" });
+    }
+
+    const existingCall = db.prepare("SELECT * FROM voip_calls WHERE id = ?").get(call_id) as any;
+    if (!isManager && (!employee_id || (existingCall && existingCall.staffName !== employee_id && existingCall.employee_id !== employee_id))) {
+      return res.status(403).json({ error: "Không có quyền cập nhật sự kiện của cuộc gọi này." });
     }
 
     const event_id = `evt_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
@@ -782,8 +867,6 @@ router.post("/event", auth, (req: any, res: any) => {
     `).run(event_id, call_id, event_type, event_time, employee_id, metadataStr);
 
     // State Machine logic to update or create call entries on the fly
-    const existingCall = db.prepare("SELECT * FROM voip_calls WHERE id = ?").get(call_id) as any;
-
     const start_time = existingCall?.start_time || (event_type === "RINGING" ? event_time : new Date().toISOString());
     let answer_time = existingCall?.answer_time || null;
     let end_time = existingCall?.end_time || null;
@@ -909,7 +992,46 @@ router.post("/", auth, (req: any, res: any) => {
       gateway = "yeastar"
     } = req.body;
 
+    const currentUser = req.user || req.session?.user;
+    const userRole = mapRoleToDb(currentUser?.role);
+    const isManager = isManagementRole(userRole);
+    const userName = currentUser?.name || currentUser?.username || "";
+    const hasSupervisorOnlyFields = ["qcRating", "qcNotes", "qcEvaluator", "isViolated", "violatedKeywords"]
+      .some(field => Object.hasOwn(req.body, field));
+
+    if (!isManager && hasSupervisorOnlyFields) {
+      return res.status(403).json({ error: "Chỉ người quản lý được phép ghi nhận kết quả kiểm soát chất lượng cuộc gọi." });
+    }
+
+    if (!isManager && !userName) {
+      return res.status(403).json({ error: "Không xác định được nhân viên ghi nhận cuộc gọi." });
+    }
+
+    const existingCall = db.prepare("SELECT staffName, employee_id FROM voip_calls WHERE id = ?").get(id) as {
+      staffName?: string;
+      employee_id?: string;
+    } | undefined;
+    if (existingCall && !isManager && existingCall.staffName !== userName && existingCall.employee_id !== userName) {
+      return res.status(403).json({ error: "Không có quyền cập nhật cuộc gọi này." });
+    }
+
+    const recordedStaffName = isManager ? staffName : userName;
+    const recordedStaffRole = isManager ? staffRole : currentUser?.role || staffRole;
+    const recordedBranch = isManager ? branch : currentUser?.branch || "Trụ sở chính";
     const dbDirection = type === "incoming" ? "INBOUND" : "OUTBOUND";
+    const conflictUpdates = [
+      "duration = excluded.duration",
+      "status = excluded.status",
+      "transcript = excluded.transcript",
+      "consultationNote = excluded.consultationNote",
+      "call_result = excluded.call_result",
+      ...(isManager ? [
+        "qcRating = excluded.qcRating",
+        "qcNotes = excluded.qcNotes",
+        "qcEvaluator = excluded.qcEvaluator",
+      ] : []),
+      "updated_at = excluded.updated_at",
+    ].join(",\n        ");
 
     db.prepare(`
       INSERT INTO voip_calls (
@@ -918,18 +1040,10 @@ router.post("/", auth, (req: any, res: any) => {
         dossierId, customer_id, dossierTitle, category, consultationNote, call_result, qcRating, qcNotes, qcEvaluator, gateway, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
-        duration = excluded.duration,
-        status = excluded.status,
-        transcript = excluded.transcript,
-        consultationNote = excluded.consultationNote,
-        call_result = excluded.call_result,
-        qcRating = excluded.qcRating,
-        qcNotes = excluded.qcNotes,
-        qcEvaluator = excluded.qcEvaluator,
-        updated_at = excluded.updated_at
+        ${conflictUpdates}
     `).run(
       id, name, phone, phone, type, dbDirection, duration, timestamp, timestamp, hasRecording ? 1 : 0, recordingUrl,
-      staffName, staffName, staffRole, branch, branch, status, transcript, isViolated ? 1 : 0,
+      recordedStaffName, recordedStaffName, recordedStaffRole, recordedBranch, recordedBranch, status, transcript, isViolated ? 1 : 0,
       typeof violatedKeywords === 'string' ? violatedKeywords : JSON.stringify(violatedKeywords),
       dossierId, dossierId, dossierTitle, category, consultationNote, consultationNote, qcRating, qcNotes, qcEvaluator, gateway,
       timestamp, new Date().toISOString()
@@ -954,6 +1068,18 @@ router.put("/:id", auth, (req: any, res: any) => {
     const userRole = currentUser?.role;
     const mappedRole = mapRoleToDb(userRole);
     const isManager = isManagementRole(mappedRole);
+    const userName = currentUser?.name || currentUser?.username || "";
+    const existingCall = db.prepare("SELECT staffName, employee_id FROM voip_calls WHERE id = ?").get(id) as {
+      staffName?: string;
+      employee_id?: string;
+    } | undefined;
+
+    if (!existingCall) {
+      return res.status(404).json({ error: "Không tìm thấy cuộc gọi." });
+    }
+    if (!isManager && existingCall.staffName !== userName && existingCall.employee_id !== userName) {
+      return res.status(403).json({ error: "Không có quyền cập nhật cuộc gọi này." });
+    }
 
     const fields: string[] = [];
     const params: any[] = [];

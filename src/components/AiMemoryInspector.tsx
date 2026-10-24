@@ -25,6 +25,7 @@ import {
   Filter,
   Check
 } from "lucide-react";
+import { fetchApi } from "../utils/api";
 
 export interface MemoryItem {
   id: number;
@@ -90,8 +91,8 @@ export const AiMemoryInspector: React.FC<AiMemoryInspectorProps> = ({
       if (selectedCategory !== "all") queryParams.set("category", selectedCategory);
 
       const [resMem, resStats] = await Promise.all([
-        fetch(`/api/ai/memory?${queryParams.toString()}`),
-        fetch("/api/ai/memory/stats")
+        fetchApi(`/api/ai/memory?${queryParams.toString()}`),
+        fetchApi("/api/ai/memory/stats")
       ]);
 
       if (resMem.ok) {
@@ -122,7 +123,7 @@ export const AiMemoryInspector: React.FC<AiMemoryInspectorProps> = ({
     if (!simQuery.trim()) return;
     setSimLoading(true);
     try {
-      const res = await fetch("/api/ai/memory/recall-test", {
+      const res = await fetchApi("/api/ai/memory/recall-test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query: simQuery, limit: 6 })
@@ -142,7 +143,7 @@ export const AiMemoryInspector: React.FC<AiMemoryInspectorProps> = ({
     e.preventDefault();
     if (!newTitle.trim() || !newContent.trim()) return;
     try {
-      const res = await fetch("/api/ai/memory", {
+      const res = await fetchApi("/api/ai/memory", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -171,7 +172,7 @@ export const AiMemoryInspector: React.FC<AiMemoryInspectorProps> = ({
   const handleDeleteMemory = async (id: number) => {
     if (!confirm("Bạn có chắc chắn muốn lưu trữ mẩu ký ức này?")) return;
     try {
-      const res = await fetch(`/api/ai/memory/${id}`, { method: "DELETE" });
+      const res = await fetchApi(`/api/ai/memory/${id}`, { method: "DELETE" });
       if (res.ok) {
         fetchData();
       }
@@ -183,7 +184,7 @@ export const AiMemoryInspector: React.FC<AiMemoryInspectorProps> = ({
   const handleConsolidate = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/ai/memory/consolidate", { method: "POST" });
+      const res = await fetchApi("/api/ai/memory/consolidate", { method: "POST" });
       if (res.ok) {
         const data = await res.json();
         alert(data.message || "Đã hợp nhất bộ nhớ thành công!");

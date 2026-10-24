@@ -26,6 +26,7 @@ import {
   ,UserMinus
 } from "lucide-react";
 import { io, Socket } from "socket.io-client";
+import { mapRoleToDb } from "../utils/role";
 
 interface KenhChatViewProps {
   language: "vi" | "en";
@@ -82,7 +83,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isPartner = user?.role === 'partner' || user?.account_type === 'PARTNER';
-  const isAdminOrManager = ['admin', 'manager', 'director', 'superadmin'].includes(user?.role?.toLowerCase() || "");
+  const isAdminOrManager = ['admin', 'manager', 'director', 'superadmin'].includes(mapRoleToDb(user?.role) || "");
 
   // Connect socket and listen
   useEffect(() => {
@@ -91,8 +92,9 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
 
     s.on("connect", () => {
       if (user?.id) {
-        s.emit("join_chat_user", user.id);
+        s.emit("join_chat_user");
       }
+      if (selectedChannel?.id) s.emit("join_chat_channel", selectedChannel.id);
     });
 
     s.on("receive_chat_message", (msg: any) => {
@@ -132,7 +134,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
 
     s.on("chat_channel_updated", (updated: any) => {
       setChannels(prev => prev.map(channel => Number(channel.id) === Number(updated.id) ? { ...channel, ...updated } : channel));
-      setSelectedChannel(prev => prev && Number(prev.id) === Number(updated.id) ? { ...prev, ...updated } : prev);
+      setSelectedChannel((prev: any | null) => prev && Number(prev.id) === Number(updated.id) ? { ...prev, ...updated } : prev);
     });
 
     s.on("chat_channel_members_updated", (data: any) => {
@@ -159,7 +161,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
   // Fetch channels list
   const fetchChannels = async () => {
     try {
-      const res = await fetch("/api/chat/channels", {
+      const res = await fetchApi("/api/chat/channels", {
         headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
       });
       const data = await res.json();
@@ -183,7 +185,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
   // Fetch messages when channel or DM user is selected
   useEffect(() => {
     if (selectedChannel) {
-      fetch(`/api/chat/channels/${selectedChannel.id}/messages`, {
+      fetchApi(`/api/chat/channels/${selectedChannel.id}/messages`, {
         headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
       })
         .then(res => res.json())
@@ -192,11 +194,8 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
         })
         .catch(console.error);
 
-      if (socket) {
-        socket.emit("join_chat_channel", selectedChannel.id);
-      }
     } else if (selectedDMUser) {
-      fetch(`/api/chat/direct/${selectedDMUser.id}/messages`, {
+      fetchApi(`/api/chat/direct/${selectedDMUser.id}/messages`, {
         headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
       })
         .then(res => res.json())
@@ -213,7 +212,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
       setShowChannelInfo(false);
       return;
     }
-    fetch(`/api/chat/channels/${selectedChannel.id}/members`, {
+    fetchApi(`/api/chat/channels/${selectedChannel.id}/members`, {
       headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
     }).then(res => res.json()).then(data => {
       if (Array.isArray(data)) setChannelMembers(data);
@@ -241,7 +240,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
     if (!newChannelName.trim()) return;
 
     try {
-      const res = await fetch("/api/chat/channels", {
+      const res = await fetchApi("/api/chat/channels", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -290,7 +289,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
   const handleUpdateChannel = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingChannel || !editChannelName.trim()) return;
-    const res = await fetch(`/api/chat/channels/${editingChannel.id}`, {
+    const res = await fetchApi(`/api/chat/channels/${editingChannel.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem('token')}` },
       body: JSON.stringify({ name: editChannelName, description: editChannelDesc, category: editChannelCategory, is_private: editChannelPrivate })
@@ -306,7 +305,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
 
   const addChannelMembers = async (userIds: number[]) => {
     if (!selectedChannel || userIds.length === 0) return;
-    const res = await fetch(`/api/chat/channels/${selectedChannel.id}/members`, {
+    const res = await fetchApi(`/api/chat/channels/${selectedChannel.id}/members`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem('token')}` },
       body: JSON.stringify({ user_ids: userIds })
@@ -319,7 +318,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
 
   const removeChannelMember = async (memberId: number) => {
     if (!selectedChannel || !confirm("Xóa thành viên này khỏi kênh?")) return;
-    const res = await fetch(`/api/chat/channels/${selectedChannel.id}/members/${memberId}`, {
+    const res = await fetchApi(`/api/chat/channels/${selectedChannel.id}/members/${memberId}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
     });
@@ -331,7 +330,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
 
   const updateMemberRole = async (memberId: number, role: "admin" | "member") => {
     if (!selectedChannel) return;
-    const res = await fetch(`/api/chat/channels/${selectedChannel.id}/members/${memberId}/role`, {
+    const res = await fetchApi(`/api/chat/channels/${selectedChannel.id}/members/${memberId}/role`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem('token')}` },
       body: JSON.stringify({ role })
@@ -346,7 +345,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
     if (!selectedChannel) return;
     setIsDeleting(true);
     try {
-      const res = await fetch(`/api/chat/channels/${selectedChannel.id}`, {
+      const res = await fetchApi(`/api/chat/channels/${selectedChannel.id}`, {
         method: "DELETE",
         headers: {
           "Content-Type": "application/json",
@@ -376,7 +375,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
   // Pin / Unpin message
   const handleTogglePin = async (messageId: number) => {
     try {
-      const res = await fetch(`/api/chat/messages/${messageId}/pin`, {
+      const res = await fetchApi(`/api/chat/messages/${messageId}/pin`, {
         method: "POST",
         headers: {
           'Authorization': `Bearer ${localStorage.getItem('token')}`
@@ -394,7 +393,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
   // Add / Toggle reaction
   const handleToggleReaction = async (messageId: number, emoji: string) => {
     try {
-      const res = await fetch(`/api/chat/messages/${messageId}/reactions`, {
+      const res = await fetchApi(`/api/chat/messages/${messageId}/reactions`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -418,7 +417,6 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
 
     socket.emit("send_chat_message", {
       channelId: selectedChannel?.id || null,
-      senderId: user.id,
       receiverId: selectedDMUser?.id || null,
       content: newMessage,
       fileUrl: null,
@@ -450,7 +448,6 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
       if (data.url) {
         socket.emit("send_chat_message", {
           channelId: selectedChannel?.id || null,
-          senderId: user.id,
           receiverId: selectedDMUser?.id || null,
           content: `${language === "vi" ? "📎 Đã gửi tệp đính kèm:" : "📎 Sent attachment:"} ${file.name}`,
           fileUrl: data.url,

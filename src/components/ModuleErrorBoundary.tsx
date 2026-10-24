@@ -33,10 +33,10 @@ export default class ModuleErrorBoundary extends React.Component<ModuleErrorBoun
         <p className="mt-2 max-w-xl text-sm text-rose-700">Module này đã được cô lập để các module ERP khác vẫn tiếp tục hoạt động.</p>
         <button
           type="button"
-          onClick={() => this.setState({ hasError: false, message: "" })}
+          onClick={() => window.location.reload()}
           className="mt-4 rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700"
         >
-          Thử tải lại
+          Thử tải lại trang
         </button>
         {this.state.message && <p className="mt-3 max-w-xl text-xs text-rose-600/80">{this.state.message}</p>}
       </div>

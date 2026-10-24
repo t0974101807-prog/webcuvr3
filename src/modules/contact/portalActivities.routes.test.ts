@@ -15,9 +15,10 @@ process.env.SESSION_SECRET = randomBytes(32).toString("hex");
 process.env.SQLITE_DATA_DIR = isolatedRoot;
 process.env.SQLITE_DB_PATH = path.join(isolatedRoot, "lawfirm.db");
 
-const [{ default: db }, { default: contactRoutes }, { config }] = await Promise.all([
+const [{ default: db }, { default: contactRoutes }, { AuthService }, { config }] = await Promise.all([
   import("../../db/database"),
   import("./contact.routes"),
+  import("../auth/auth.service"),
   import("../../config/env"),
 ]);
 
@@ -29,12 +30,29 @@ await once(server, "listening");
 const address = server.address();
 assert.ok(address && typeof address !== "string");
 const baseUrl = `http://127.0.0.1:${address.port}`;
+const activeSessions = new Map<number, string>();
 
 function authHeader(user: Record<string, unknown>) {
   return {
     Authorization: `Bearer ${jwt.sign({ ...user, sid: randomUUID() }, config.SESSION_SECRET)}`,
     "Content-Type": "application/json",
   };
+}
+
+function activeAuthHeader(user: Record<string, unknown>) {
+  const headers = authHeader(user);
+  const token = headers.Authorization.slice("Bearer ".length);
+  const decoded = jwt.decode(token);
+  if (!decoded || typeof decoded === "string" || typeof decoded.sid !== "string") {
+    throw new Error("Test JWT is missing its session identity.");
+  }
+
+  const userId = Number(user.id);
+  const previousSessionId = activeSessions.get(userId);
+  if (previousSessionId) AuthService.releaseLoginSession(userId, previousSessionId);
+  assert.equal(AuthService.claimLoginSession(userId, decoded.sid, Date.now() + 60_000), true);
+  activeSessions.set(userId, decoded.sid);
+  return headers;
 }
 
 after(async () => {
@@ -46,7 +64,7 @@ after(async () => {
 test("authenticated portal users can log document access under their own identity", async () => {
   const response = await fetch(`${baseUrl}/portal-activities`, {
     method: "POST",
-    headers: authHeader({
+    headers: activeAuthHeader({
       id: 42,
       username: "client-42",
       name: "Portal Client",
@@ -83,7 +101,7 @@ test("portal activity logging rejects unauthenticated requests and unsupported e
   });
   const unsupported = await fetch(`${baseUrl}/portal-activities`, {
     method: "POST",
-    headers: authHeader({
+    headers: activeAuthHeader({
       id: 42,
       username: "client-42",
       name: "Portal Client",

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { fetchApi } from "../utils/api";
 import { io } from "socket.io-client";
+import { normalizeBrandLogoUrl, OFFICIAL_BRAND_LOGO_URL } from "../utils/brandIdentity";
 
 export interface ContactSettings {
   hotline_consult: string;
@@ -19,6 +20,7 @@ export interface ContactSettings {
   logo_cms_url?: string;
   logo_portal_url?: string;
   hero_image_url?: string;
+  hero_image_opacity?: number | string;
   hero_subtitle?: string;
   hero_title_1?: string;
   hero_title_2?: string;
@@ -45,10 +47,11 @@ export const defaultContactSettings: ContactSettings = {
   instagram_url: "https://instagram.com/anhduonglaw",
   twitter_url: "https://x.com/anhduonglaw",
   linkedin_url: "https://linkedin.com/company/anhduonglaw",
-  logo_url: "/logo.svg",
-  logo_cms_url: "/logo.svg",
-  logo_portal_url: "/logo.svg",
+  logo_url: OFFICIAL_BRAND_LOGO_URL,
+  logo_cms_url: OFFICIAL_BRAND_LOGO_URL,
+  logo_portal_url: OFFICIAL_BRAND_LOGO_URL,
   hero_image_url: "https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?q=60&w=1280&auto=format&fit=crop",
+  hero_image_opacity: 100,
   hero_subtitle: "Công ty Luật TNHH Ánh Dương",
   hero_title_1: "Vững Pháp Lý",
   hero_title_2: "Sáng Tương Lai",
@@ -62,6 +65,33 @@ export const defaultContactSettings: ContactSettings = {
   about_mission_text: '"Chiếu sáng lộ trình pháp lý - Bảo vệ giá trị thịnh vượng."',
 };
 
+export function normalizeContactLogoSettings(settings: Partial<ContactSettings>) {
+  const normalizeStoredLogo = (value: string | undefined, fallback: string | undefined) =>
+    typeof value === "string"
+      ? normalizeBrandLogoUrl(value, "")
+      : normalizeBrandLogoUrl(fallback);
+  const legacyLogo = settings.logo_url ?? defaultContactSettings.logo_url;
+
+  return {
+    logo_url: normalizeStoredLogo(settings.logo_url, defaultContactSettings.logo_url),
+    logo_cms_url: normalizeStoredLogo(settings.logo_cms_url, legacyLogo),
+    logo_portal_url: normalizeStoredLogo(settings.logo_portal_url, legacyLogo)
+  };
+}
+
+export function normalizeHeroImageOpacity(value: unknown): number {
+  const opacity = Number(value);
+  if (!Number.isFinite(opacity)) return 100;
+  return Math.min(100, Math.max(0, Math.round(opacity)));
+}
+
+export function getHeroImageOverlayStyle(value: unknown) {
+  return {
+    backgroundImage: "radial-gradient(circle at center, rgba(17,31,41,0.18), rgba(5,9,14,0.72) 62%, rgba(2,6,12,0.88)), linear-gradient(180deg, rgba(13,23,33,0.32), rgba(13,23,33,0.78))",
+    opacity: normalizeHeroImageOpacity(value) / 100,
+  };
+}
+
 export function useContactSettings() {
   const [settings, setSettings] = useState<ContactSettings>(defaultContactSettings);
   const [loading, setLoading] = useState<boolean>(true);
@@ -71,11 +101,14 @@ export function useContactSettings() {
       const res = await fetchApi("/api/settings");
       if (res.ok) {
         const data = await res.json();
-        const activeLogo = data.logo_url || defaultContactSettings.logo_url;
-        if (activeLogo === "/logo.svg") {
+        const logoSettings = normalizeContactLogoSettings(data);
+        const activeLogo = logoSettings.logo_url;
+        if (activeLogo === OFFICIAL_BRAND_LOGO_URL) {
           try { localStorage.removeItem("lawfirm_custom_logo"); } catch (e) {}
         } else if (activeLogo) {
           try { localStorage.setItem("lawfirm_custom_logo", activeLogo); } catch (e) {}
+        } else {
+          try { localStorage.removeItem("lawfirm_custom_logo"); } catch (e) {}
         }
         // Merge with defaults to ensure all keys exist
         setSettings({
@@ -91,10 +124,9 @@ export function useContactSettings() {
           instagram_url: data.instagram_url || defaultContactSettings.instagram_url,
           twitter_url: data.twitter_url || defaultContactSettings.twitter_url,
           linkedin_url: data.linkedin_url || defaultContactSettings.linkedin_url,
-          logo_url: activeLogo,
-          logo_cms_url: data.logo_cms_url || defaultContactSettings.logo_cms_url,
-          logo_portal_url: data.logo_portal_url || defaultContactSettings.logo_portal_url,
+          ...logoSettings,
           hero_image_url: data.hero_image_url || defaultContactSettings.hero_image_url,
+          hero_image_opacity: normalizeHeroImageOpacity(data.hero_image_opacity),
           hero_subtitle: data.hero_subtitle || defaultContactSettings.hero_subtitle,
           hero_title_1: data.hero_title_1 || defaultContactSettings.hero_title_1,
           hero_title_2: data.hero_title_2 || defaultContactSettings.hero_title_2,

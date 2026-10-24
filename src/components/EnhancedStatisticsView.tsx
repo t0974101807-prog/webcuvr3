@@ -136,14 +136,7 @@ export function EnhancedStatisticsView({
       const num = parseFloat(val.replace(/[^0-9.]/g, ""));
       if (!isNaN(num) && num > 0) return num;
     }
-    // Fallback baseline estimate for case analysis based on category
-    const cat = String(r.category || r.practice_area || "").toLowerCase();
-    if (cat.includes("đất") || cat.includes("bất động sản")) return 35000000;
-    if (cat.includes("doanh nghiệp") || cat.includes("đầu tư")) return 50000000;
-    if (cat.includes("tố tụng") || cat.includes("hình sự")) return 45000000;
-    if (cat.includes("hợp đồng")) return 25000000;
-    if (cat.includes("hôn nhân")) return 20000000;
-    return 15000000;
+    return 0;
   };
 
   // Robust date parser supporting Date, Timestamp object with seconds/toDate, and various string formats

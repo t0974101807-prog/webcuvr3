@@ -13,11 +13,15 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [sessionConflict, setSessionConflict] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setNotice('');
+    setSessionConflict(false);
     setIsLoading(true);
 
     try {
@@ -56,7 +60,28 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
           }
         }
         if (data.isNewDevice) {
-          alert("Hệ thống nhận thấy bạn đang đăng nhập từ một thiết bị mới.");
+          const confirmNewDevice = window.confirm(
+            'Thiết bị mới đã được phát hiện. Tài khoản này chỉ được phép đăng nhập trên 1 thiết bị. Bạn xác nhận tiếp tục trên thiết bị này?'
+          );
+          if (!confirmNewDevice) {
+            try {
+              const logoutResponse = await fetchApi('/api/logout', { method: 'POST' });
+              const logoutData = await logoutResponse.json().catch(() => ({}));
+              if (!logoutResponse.ok || logoutData.success !== true) {
+                throw new Error(logoutData.message || logoutData.error || 'Không thể thu hồi phiên đăng nhập mới.');
+              }
+              try {
+                localStorage.removeItem('token');
+              } catch (storageError) {
+                console.warn('Failed to clear the cancelled login token:', storageError);
+              }
+              setError('Đăng nhập đã bị hủy và phiên mới đã được thu hồi.');
+            } catch (logoutError) {
+              console.error('[Auth] Failed to revoke a cancelled new-device login:', logoutError);
+              setError('Không thể hủy phiên đăng nhập an toàn. Vui lòng đăng xuất phiên này trước khi thử lại.');
+            }
+            return;
+          }
         }
         if (data.user) {
           onLoginSuccess?.(data.user);
@@ -64,11 +89,45 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
         setUsername('');
         setPassword('');
       } else {
+        setSessionConflict(data.code === 'ACCOUNT_SESSION_ACTIVE');
         setError(data.message || data.error || 'Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.');
       }
     } catch (err: any) {
       setError(err?.message || 'Lỗi kết nối đến máy chủ. Vui lòng thử lại sau.');
       console.error("Login attempt failed:", err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleLogoutAll = async () => {
+    if (!username.trim() || !password) {
+      setError('Vui lòng nhập tài khoản và mật khẩu trước khi thu hồi các phiên.');
+      return;
+    }
+    if (!window.confirm('Thao tác này sẽ đăng xuất tài khoản khỏi tất cả thiết bị đang hoạt động. Bạn muốn tiếp tục?')) {
+      return;
+    }
+
+    setIsLoading(true);
+    setError('');
+    setNotice('');
+    try {
+      const response = await fetchApi('/api/auth/logout-all', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success !== true) {
+        setError(data.message || data.error || 'Không thể đăng xuất các thiết bị. Vui lòng thử lại.');
+        return;
+      }
+      setSessionConflict(false);
+      setNotice('Đã đăng xuất các phiên cũ. Hãy nhấn “Đăng nhập hệ thống” để tiếp tục trên thiết bị này.');
+    } catch (err: any) {
+      setError(err?.message || 'Lỗi kết nối khi đăng xuất các thiết bị.');
+      console.error('Logout-all request failed:', err);
     } finally {
       setIsLoading(false);
     }
@@ -130,13 +189,22 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                     {error}
                   </div>
                 )}
+                {notice && (
+                  <div role="status" className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3.5 rounded-xl text-xs">
+                    {notice}
+                  </div>
+                )}
                 
                 <div>
                   <label className="block text-[10px] font-bold uppercase tracking-widest text-[#8c6239] mb-2">Số điện thoại hoặc tài khoản</label>
                   <input
                     type="text"
                     value={username}
-                    onChange={(e) => setUsername(e.target.value)}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      setSessionConflict(false);
+                      setNotice('');
+                    }}
                     className="w-full px-4 py-3 rounded-xl border border-[#ebd8c8] focus:border-[#c2a278] focus:ring-1 focus:ring-[#c2a278] bg-white text-slate-800 outline-none transition-all text-sm placeholder:text-slate-400"
                     placeholder="Nhập tài khoản..."
                   />
@@ -146,7 +214,11 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                   <input
                     type="password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setSessionConflict(false);
+                      setNotice('');
+                    }}
                     className="w-full px-4 py-3 rounded-xl border border-[#ebd8c8] focus:border-[#c2a278] focus:ring-1 focus:ring-[#c2a278] bg-white text-slate-800 outline-none transition-all text-sm placeholder:text-slate-400"
                     placeholder="Nhập mật khẩu..."
                   />
@@ -182,6 +254,17 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                     'Đăng nhập hệ thống'
                   )}
                 </button>
+
+                {sessionConflict && (
+                  <button
+                    type="button"
+                    onClick={handleLogoutAll}
+                    disabled={isLoading}
+                    className="w-full py-3 border border-red-200 text-red-700 hover:bg-red-50 font-semibold rounded-xl transition-all disabled:opacity-70 disabled:cursor-not-allowed text-xs"
+                  >
+                    Đăng xuất tất cả thiết bị cũ
+                  </button>
+                )}
                 
                 <div className="text-center text-xs text-slate-500 mt-4 space-y-1.5 flex flex-col items-center">
                   <div className="flex items-center gap-2 border border-[#c2a278]/40 bg-[#faf6f0] px-2.5 py-1 rounded-lg text-[10px] font-bold text-[#8c6239] shadow-sm">

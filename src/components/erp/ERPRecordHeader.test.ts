@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import React, { createRef } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ERPRecordHeader from "./ERPRecordHeader";
+
+test("the add-record action appears before Excel import", () => {
+  const markup = renderToStaticMarkup(
+    React.createElement(ERPRecordHeader, {
+      language: "vi",
+      t: { addRecord: "Thêm mới", importExcel: "Nhập Excel" },
+      viewMode: "grid",
+      setViewMode: () => {},
+      canViewAll: false,
+      fileInputRef: createRef<HTMLInputElement>(),
+      handleImport: () => {},
+      handleExport: () => {},
+      handleExportCSV: () => {},
+      records: [],
+      setEditingRecord: () => {},
+      setFormData: () => {},
+      setShowAddRecord: () => {},
+      setShowCccdScanner: () => {},
+    })
+  );
+
+  assert.ok(markup.indexOf("Thêm mới") < markup.indexOf("Nhập Excel"));
+});

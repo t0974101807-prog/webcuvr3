@@ -6,7 +6,17 @@ import { IotDevice } from "../types/iot";
 
 interface DigitalTwinProps {
   devices: IotDevice[];
-  onTriggerAction: (deviceId: string, action: string) => void;
+  onTriggerAction: (deviceId: string, action: string) => Promise<void>;
+}
+
+interface DigitalTwinPin {
+  id: string;
+  x: number;
+  y: number;
+  room: string;
+  type: string;
+  color: string;
+  accent: string;
 }
 
 export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices, onTriggerAction }) => {
@@ -14,45 +24,33 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices, onTriggerA
   const [actionStatus, setActionStatus] = useState<string | null>(null);
   const [draggedPinId, setDraggedPinId] = useState<string | null>(null);
 
-  // Map coordinate placement and colors for devices inside state to support dragging
-  const [pins, setPins] = useState([
-    {
-      id: "DEV-ESP32-CAM-01",
-      x: 400,
-      y: 380,
-      room: "Khu vực Lễ tân",
-      type: "FaceID Terminal",
-      color: "bg-emerald-500",
-      accent: "text-emerald-400"
-    },
-    {
-      id: "DEV-WEATHER-01",
-      x: 180,
-      y: 160,
-      room: "Phòng họp lớn",
-      type: "Weather Station",
-      color: "bg-indigo-500",
-      accent: "text-indigo-400"
-    },
-    {
-      id: "DEV-RFID-01",
-      x: 620,
-      y: 180,
-      room: "P. Giám đốc",
-      type: "RFID Access Gate",
-      color: "bg-amber-500",
-      accent: "text-amber-400"
-    },
-    {
-      id: "DEV-SERVER-TEMP",
-      x: 660,
-      y: 360,
-      room: "Phòng Server",
-      type: "Server Climate Probe",
-      color: "bg-rose-500",
-      accent: "text-rose-400"
-    }
-  ]);
+  const [pins, setPins] = useState<DigitalTwinPin[]>([]);
+
+  useEffect(() => {
+    const colors = [
+      ["bg-emerald-500", "text-emerald-400"],
+      ["bg-indigo-500", "text-indigo-400"],
+      ["bg-amber-500", "text-amber-400"],
+      ["bg-rose-500", "text-rose-400"],
+    ];
+    setPins(previous => {
+      const priorPins = new globalThis.Map(previous.map(pin => [pin.id, pin]));
+      return devices.map((device, index) => {
+        const existing = priorPins.get(device.id);
+        const [color, accent] = colors[index % colors.length];
+        return {
+          id: device.id,
+          x: existing?.x ?? 110 + (index % 3) * 280,
+          y: existing?.y ?? 100 + Math.floor(index / 3) * 220,
+          room: device.location || "Khu vực chưa gán",
+          type: device.device_type || "IoT",
+          color,
+          accent,
+        };
+      });
+    });
+    if (selectedPin && !devices.some(device => device.id === selectedPin)) setSelectedPin(null);
+  }, [devices, selectedPin]);
 
   // Handle document/mouse move for smooth dragging
   useEffect(() => {
@@ -108,28 +106,31 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices, onTriggerA
     };
   }, [draggedPinId]);
 
-  const handleActionClick = (deviceId: string, action: string) => {
+  const handleActionClick = async (deviceId: string, action: string) => {
     setActionStatus(`Đang thực hiện ${action} cho thiết bị ${deviceId}...`);
-    onTriggerAction(deviceId, action);
-    setTimeout(() => {
-      setActionStatus(`✅ ${action} thành công!`);
-      setTimeout(() => setActionStatus(null), 3000);
-    }, 2000);
+    try {
+      await onTriggerAction(deviceId, action);
+      setActionStatus(`Thiết bị đã xác nhận ${action}.`);
+    } catch (error) {
+      setActionStatus(error instanceof Error ? error.message : "Thiết bị chưa xác nhận hành động.");
+    }
   };
 
-  // Get active device info from devices prop, else fallback to a default
   const getDeviceDetails = (id: string) => {
     const matched = devices.find(d => d.id === id);
     const pinConf = pins.find(p => p.id === id);
+    if (!matched) return null;
     return {
       id,
-      name: matched?.name || pinConf?.type || "Thiết bị IoT",
-      status: matched?.status || "online",
-      location: matched?.location || pinConf?.room || "Văn phòng",
-      ip: matched?.ip_address || "192.168.1.150",
-      mac: matched?.mac_address || "A4:CF:12:89:55:01",
-      type: matched?.device_type || "ESP32",
-      room: pinConf?.room || "Khu vực chung",
+      name: matched.name,
+      status: matched.status || "offline",
+      location: matched.location || "Chưa cập nhật",
+      ip: matched.ip_address || "Chưa báo cáo",
+      mac: matched.mac_address || "Chưa báo cáo",
+      rssi: matched.rssi,
+      lastSeen: matched.last_seen,
+      type: matched.device_type || "IoT",
+      room: pinConf?.room || matched.location || "Khu vực chưa gán",
       color: pinConf?.color || "bg-indigo-500",
       accent: pinConf?.accent || "text-indigo-400"
     };
@@ -200,10 +201,11 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices, onTriggerA
 
           {/* Interactive beacon overlay elements */}
           {pins.map((pin) => {
-            const currentDev = devices.find(d => d.id === pin.id) || { status: "online" };
+            const currentDev = devices.find(d => d.id === pin.id);
+            if (!currentDev) return null;
             const isSelected = selectedPin === pin.id;
             const isWarning = currentDev.status === "warning";
-            const isOffline = currentDev.status === "offline";
+            const isOffline = currentDev.status !== "online" && !isWarning;
             const isCurrentlyDragged = draggedPinId === pin.id;
 
             return (
@@ -274,13 +276,13 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices, onTriggerA
                   </div>
                   <div className="p-2 bg-slate-900 rounded border border-slate-800">
                     <p className="text-slate-400 text-[10px]">Tín hiệu Wi-Fi</p>
-                    <p className="text-emerald-400 font-semibold mt-0.5 flex items-center gap-1">
-                      <Wifi className="w-3.5 h-3.5" /> -56 dBm
+                    <p className="text-slate-200 font-semibold mt-0.5 flex items-center gap-1">
+                      <Wifi className="w-3.5 h-3.5" /> {selectedDevice.rssi == null ? "Chưa báo cáo" : `${selectedDevice.rssi} dBm`}
                     </p>
                   </div>
                   <div className="p-2 bg-slate-900 rounded border border-slate-800">
-                    <p className="text-slate-400 text-[10px]">Cấp điện</p>
-                    <p className="text-slate-200 font-semibold mt-0.5">AC 220V</p>
+                    <p className="text-slate-400 text-[10px]">Heartbeat gần nhất</p>
+                    <p className="text-slate-200 font-semibold mt-0.5">{selectedDevice.lastSeen ? new Date(selectedDevice.lastSeen).toLocaleString() : "Chưa kết nối"}</p>
                   </div>
                 </div>
               </div>
@@ -313,7 +315,7 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices, onTriggerA
           ) : (
             <div className="flex flex-col items-center justify-center h-full text-center text-slate-500 space-y-2">
               <Map className="w-8 h-8 opacity-20" />
-              <p className="text-xs">Click và kéo thả các thiết bị trên sơ đồ để di chuyển vị trí, hoặc click để mở bảng điều khiển trực tiếp.</p>
+              <p className="text-xs">Chưa có thiết bị được đăng ký. Thiết bị sẽ xuất hiện trên bản đồ sau khi được thêm vào hệ thống.</p>
             </div>
           )}
         </div>

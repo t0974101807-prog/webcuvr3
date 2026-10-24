@@ -40,7 +40,14 @@ export default function DashboardWidget() {
     const loadActivities = async () => {
       try {
         const response = await fetchApi('/api/portal-activities');
-        if (!response.ok) throw new Error('Không thể tải hoạt động cổng khách hàng.');
+        if (!response.ok) {
+          if (response.status === 403) {
+            setActivities([]);
+            setError(null);
+            return;
+          }
+          throw new Error('Không thể tải hoạt động cổng khách hàng.');
+        }
         const data = await response.json();
         setActivities(Array.isArray(data) ? data : []);
         setError(null);

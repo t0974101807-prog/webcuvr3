@@ -127,6 +127,12 @@ export default function CMSControlCenter({ language = "vi" }: CMSControlCenterPr
   const pageViewCount = Number(summary.totalPageViewsThisMonth || 0);
   const chatCount = Number(summary.totalChatsThisMonth || 0);
   const engagementRate = visitorCount ? Math.round((chatCount / visitorCount) * 1000) / 10 : 0;
+  const hasLiveMetrics = contentTotal > 0 || visitorCount > 0 || chatCount > 0 || Number(summary.unreadMessages || 0) > 0;
+  const formatEmptyMetric = (value: number, emptyLabel = "Chưa có dữ liệu") => {
+    if (value > 0) return value.toLocaleString("vi-VN");
+    return hasLiveMetrics ? "0" : emptyLabel;
+  };
+  const formatWorkflowValue = (value: number) => (value > 0 ? value.toLocaleString("vi-VN") : "Chưa có");
   const getContentStatus = (row: any) => {
     const rawStatus = String(row.status || row.publish_status || row.state || "").toLowerCase();
     if (rawStatus.includes("publish") || rawStatus.includes("xuất bản")) return { label: "Đã xuất bản", className: "bg-emerald-50 text-emerald-700 border-emerald-100" };
@@ -146,8 +152,8 @@ export default function CMSControlCenter({ language = "vi" }: CMSControlCenterPr
   });
   const workflowChecks = [
     { label: "Nội dung đã xuất bản", value: `${publishedCount}/${contentTotal}`, complete: contentTotal > 0 && publishedCount === contentTotal, icon: CheckCircle2 },
-    { label: "Bản nháp cần hoàn thiện", value: draftCount, complete: draftCount === 0, icon: BookOpen },
-    { label: "Tin nhắn đang chờ xử lý", value: Number(summary.unreadMessages || 0), complete: Number(summary.unreadMessages || 0) === 0, icon: MessageSquare },
+    { label: "Bản nháp cần hoàn thiện", value: draftCount > 0 ? draftCount : "Chưa có", complete: draftCount === 0, icon: BookOpen },
+    { label: "Tin nhắn đang chờ xử lý", value: Number(summary.unreadMessages || 0) > 0 ? Number(summary.unreadMessages || 0) : "Chưa có", complete: Number(summary.unreadMessages || 0) === 0, icon: MessageSquare },
   ];
 
   const kpis = [
@@ -189,7 +195,7 @@ export default function CMSControlCenter({ language = "vi" }: CMSControlCenterPr
         {kpis.map(({ label, value, icon: Icon, tone, note }) => (
           <div key={label} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
             <div className="flex items-center justify-between"><span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{label}</span><Icon size={18} className={tone} /></div>
-            <p className={`text-3xl font-black mt-3 ${tone}`}>{content.loading ? "—" : value.toLocaleString("vi-VN")}</p>
+            <p className={`text-3xl font-black mt-3 ${tone}`}>{content.loading ? "—" : formatEmptyMetric(value)}</p>
             <p className="text-xs text-slate-500 mt-2">{note}</p>
           </div>
         ))}
@@ -213,7 +219,7 @@ export default function CMSControlCenter({ language = "vi" }: CMSControlCenterPr
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between mb-4"><div><h3 className="font-bold text-lg text-slate-900">Lưu lượng website</h3><p className="text-xs text-slate-500 mt-1">Theo dõi khách truy cập, lượt xem và chat theo tháng.</p></div><Cloud size={18} className="text-blue-600" /></div>
           <div className="h-64">
-            {chartData.length ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}><defs><linearGradient id="cmsVisitors" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#2563eb" stopOpacity={0.3} /><stop offset="95%" stopColor="#2563eb" stopOpacity={0} /></linearGradient><linearGradient id="cmsViews" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#0f766e" stopOpacity={0.22} /><stop offset="95%" stopColor="#0f766e" stopOpacity={0} /></linearGradient></defs><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" /><XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(value) => String(value).slice(5)} /><YAxis tick={{ fontSize: 10 }} /><Tooltip labelFormatter={(value) => `Ngày ${value}`} formatter={(value: number) => value.toLocaleString("vi-VN")} /><Area type="monotone" dataKey="visitors" name="Khách truy cập" stroke="#2563eb" fill="url(#cmsVisitors)" strokeWidth={2} /><Area type="monotone" dataKey="page_views" name="Lượt xem" stroke="#0f766e" fill="url(#cmsViews)" strokeWidth={2} /></AreaChart></ResponsiveContainer> : <div className="h-full flex items-center justify-center rounded-xl bg-slate-50 border border-slate-100 text-sm text-slate-400">Chưa có dữ liệu tracking theo tháng.</div>}
+            {chartData.length ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={chartData} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}><defs><linearGradient id="cmsVisitors" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#2563eb" stopOpacity={0.3} /><stop offset="95%" stopColor="#2563eb" stopOpacity={0} /></linearGradient><linearGradient id="cmsViews" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#0f766e" stopOpacity={0.22} /><stop offset="95%" stopColor="#0f766e" stopOpacity={0} /></linearGradient></defs><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" /><XAxis dataKey="date" tick={{ fontSize: 10 }} tickFormatter={(value) => String(value).slice(5)} /><YAxis tick={{ fontSize: 10 }} /><Tooltip labelFormatter={(value) => `Ngày ${value}`} formatter={(value) => Number(value ?? 0).toLocaleString("vi-VN")} /><Area type="monotone" dataKey="visitors" name="Khách truy cập" stroke="#2563eb" fill="url(#cmsVisitors)" strokeWidth={2} /><Area type="monotone" dataKey="page_views" name="Lượt xem" stroke="#0f766e" fill="url(#cmsViews)" strokeWidth={2} /></AreaChart></ResponsiveContainer> : <div className="h-full flex items-center justify-center rounded-xl bg-slate-50 border border-slate-100 text-sm text-slate-400">Chưa có dữ liệu tracking theo tháng.</div>}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">

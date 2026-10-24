@@ -2,14 +2,14 @@ import express from "express";
 import db from "../../db/database";
 import { upload } from "../../middleware/upload";
 import { GoogleGenAI, Type } from "@google/genai";
-import mammoth from "mammoth";
+import { extractDocxText } from "../../utils/docxText";
 import { auth, requirePermission } from "../../middleware/auth";
-import { getResolvedAiProvider } from "../ai/ai.routes";
+import { getConfiguredGeminiProvider } from "../ai/ai.routes";
 import { encodeCursor, decodeCursor } from "../../utils/cursor";
 
 const router = express.Router();
 
-router.post("/legal_documents/parse-file", requirePermission("manageLegalDocs"), upload.single("file"), async (req, res) => {
+router.post("/parse-file", requirePermission("manageLegalDocs"), upload.single("file"), async (req, res) => {
   try {
     const file = req.file;
     if (!file) {
@@ -28,10 +28,9 @@ router.post("/legal_documents/parse-file", requirePermission("manageLegalDocs"),
       textContent = file.buffer.toString("utf-8");
     } else if (fileExt === ".docx" || fileExt === ".doc") {
       try {
-        const result = await mammoth.extractRawText({ buffer: file.buffer });
-        textContent = result.value;
+        textContent = await extractDocxText(file.buffer);
       } catch (err: any) {
-        console.error("Mammoth error:", err);
+        console.error("DOCX parsing error:", err);
         return res.status(400).json({ error: "Lỗi giải nén tệp Word: " + err.message });
       }
     } else if (fileExt === ".pdf") {
@@ -57,8 +56,8 @@ router.post("/legal_documents/parse-file", requirePermission("manageLegalDocs"),
     }
 
     // 2. Setup Gemini AI if key is available
-    const aiProvider = getResolvedAiProvider("all");
-    let apiKey = aiProvider.api_key || process.env.GEMINI_API_KEY;
+    const aiProvider = getConfiguredGeminiProvider();
+    let apiKey = aiProvider?.api_key || process.env.GEMINI_API_KEY;
     if (apiKey === 'MY_GEMINI_API_KEY' || apiKey === 'dummy' || apiKey === 'your_api_key_here') {
       apiKey = undefined; 
     }
@@ -186,7 +185,7 @@ router.post("/legal_documents/parse-file", requirePermission("manageLegalDocs"),
   }
 });
 
-router.get("/legal_documents", (req, res) => {
+router.get("/", auth, (req, res) => {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
@@ -236,7 +235,7 @@ router.get("/legal_documents", (req, res) => {
   }
 });
 
-router.get("/legal_documents/history", auth, (req: any, res: any) => {
+router.get("/history", auth, (req: any, res: any) => {
   try {
     const logs = db.prepare("SELECT * FROM legal_documents_history ORDER BY id DESC LIMIT 100").all();
     res.json(logs);
@@ -245,7 +244,7 @@ router.get("/legal_documents/history", auth, (req: any, res: any) => {
   }
 });
 
-router.post("/legal_documents", requirePermission("manageLegalDocs"), (req: any, res: any) => {
+router.post("/", requirePermission("manageLegalDocs"), (req: any, res: any) => {
   try {
     const { title, document_number, issue_date, effective_date, agency, signer, content, status, summary, category } = req.body;
     const created_at = new Date().toISOString();
@@ -276,7 +275,7 @@ router.post("/legal_documents", requirePermission("manageLegalDocs"), (req: any,
   }
 });
 
-router.put("/legal_documents/:id", requirePermission("manageLegalDocs"), (req: any, res: any) => {
+router.put("/:id", requirePermission("manageLegalDocs"), (req: any, res: any) => {
   try {
     const { title, document_number, issue_date, effective_date, agency, signer, content, status, summary, category } = req.body;
     const { id } = req.params;
@@ -310,7 +309,7 @@ router.put("/legal_documents/:id", requirePermission("manageLegalDocs"), (req: a
   }
 });
 
-router.delete("/legal_documents/:id", requirePermission("manageLegalDocs"), (req: any, res: any) => {
+router.delete("/:id", requirePermission("manageLegalDocs"), (req: any, res: any) => {
   try {
     const { id } = req.params;
     

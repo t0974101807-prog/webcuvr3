@@ -14,6 +14,7 @@ export default function FloatingActions() {
   const [messages, setMessages] = useState<any[]>([]);
   const [input, setInput] = useState('');
   const [visitorId, setVisitorId] = useState<string>('');
+  const [visitorChatToken, setVisitorChatToken] = useState('');
   const [socket, setSocket] = useState<Socket | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -24,52 +25,73 @@ export default function FloatingActions() {
   const [formStatus, setFormStatus] = useState<'idle' | 'sending' | 'success' | 'error'>('idle');
 
   useEffect(() => {
-    let vid: string | null = null;
-    try {
-      vid = localStorage.getItem('visitor_id');
-      if (!vid) {
-        vid = 'v_' + Math.random().toString(36).substr(2, 9);
-        localStorage.setItem('visitor_id', vid);
+    let active = true;
+    let activeSocket: Socket | null = null;
+    const initializeLiveChat = async () => {
+      try {
+        let vid = "";
+        let token = "";
+        try {
+          vid = localStorage.getItem("live_chat_visitor_id") || "";
+          token = localStorage.getItem("live_chat_capability") || "";
+        } catch {}
+
+        if (!vid || !token) {
+          const response = await fetchApi("/api/live-chat/session", { method: "POST" });
+          if (!response.ok) throw new Error("Không thể tạo phiên trò chuyện an toàn.");
+          const result = await response.json();
+          vid = String(result?.data?.visitorId || "");
+          token = String(result?.data?.token || "");
+          if (!vid || !token) throw new Error("Máy chủ không cấp được phiên trò chuyện.");
+          try {
+            localStorage.setItem("live_chat_visitor_id", vid);
+            localStorage.setItem("live_chat_capability", token);
+          } catch {}
+        }
+        if (!active) return;
+        setVisitorId(vid);
+        setVisitorChatToken(token);
+
+        const chatHeaders = {
+          "x-live-chat-token": token,
+          "x-live-chat-visitor-id": vid
+        };
+        const historyResponse = await fetchApi(`/api/live-messages/${encodeURIComponent(vid)}`, { headers: chatHeaders });
+        if (historyResponse.ok) {
+          const history = await historyResponse.json();
+          if (active && Array.isArray(history)) setMessages(history);
+        }
+
+        const newSocket = io({ auth: { liveChatToken: token } });
+        activeSocket = newSocket;
+        if (!active) {
+          newSocket.disconnect();
+          return;
+        }
+        setSocket(newSocket);
+        newSocket.on('connect', () => newSocket.emit('join_visitor', vid));
+        newSocket.on('receive_message', (msg) => {
+          setMessages(prev => {
+            const exists = prev.find(m => m.created_at === msg.created_at && m.content === msg.content);
+            if (exists) return prev;
+            return [...prev, msg];
+          });
+        });
+      } catch (error) {
+        console.error("Failed to initialize secure live chat:", error);
       }
-    } catch (e) {
-      vid = 'v_' + Math.random().toString(36).substr(2, 9);
-      console.warn('Local storage disabled or failed:', e);
-    }
-    setVisitorId(vid);
+    };
 
-    fetchApi(`/api/live-messages/${vid}`)
-      .then(res => res.json())
-      .then(data => {
-        if (Array.isArray(data)) setMessages(data);
-      })
-      .catch(() => {});
-
-    const newSocket = io();
-    setSocket(newSocket);
-
-    newSocket.on('connect', () => {
-      newSocket.emit('join_visitor', vid);
-    });
-
-    newSocket.on('receive_message', (msg) => {
-      setMessages(prev => {
-        const exists = prev.find(m => m.created_at === msg.created_at && m.content === msg.content);
-        if (exists) return prev;
-        return [...prev, msg];
-      });
-    });
-
+    void initializeLiveChat();
     return () => {
-      newSocket.disconnect();
+      active = false;
+      activeSocket?.disconnect();
     };
   }, []);
 
   useEffect(() => {
     if (isOpen && currentTab === 'chat') {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-      if (socket && visitorId) {
-        socket.emit('mark_read', visitorId);
-      }
     }
   }, [messages, isOpen, currentTab, socket, visitorId]);
 
@@ -102,9 +124,14 @@ export default function FloatingActions() {
     try {
       const res = await fetchApi('/api/live-upload', {
         method: 'POST',
+        headers: {
+          'x-live-chat-token': visitorChatToken,
+          'x-live-chat-visitor-id': visitorId
+        },
         body: fd
       });
       const data = await res.json();
+      if (!res.ok || !data.url) throw new Error(data.error || 'Không thể tải tệp lên.');
       
       const msg = {
         visitorId,
@@ -262,7 +289,7 @@ export default function FloatingActions() {
                     <span className="text-xs text-gray-600 mb-1 ml-10">Nhân viên hỗ trợ</span>
                     <div className="flex max-w-[85%] self-start">
                       <div className="w-8 h-8 rounded-full bg-[var(--color-primary)] shrink-0 flex items-center justify-center text-white mr-2 shadow-sm relative overflow-hidden">
-                         <img src={settings.logo_url || "/logo.svg"} alt="Admin" className="w-full h-full object-cover p-1 bg-white" onError={(e) => { e.currentTarget.src = '/logo.svg'; }} />
+                         {settings.logo_url && <img src={settings.logo_url} alt="Admin" className="w-full h-full object-cover p-1 bg-white" onError={e => { e.currentTarget.style.display = 'none'; }} />}
                       </div>
                       <div className="flex flex-col gap-1 items-start">
                         <div className="px-4 py-2.5 text-sm shadow-sm bg-[#cfa961] text-white rounded-lg rounded-lg font-medium">
@@ -283,7 +310,7 @@ export default function FloatingActions() {
                         <div className={`flex max-w-[85%] ${isVisitor ? 'self-end' : 'self-start'}`}>
                           {!isVisitor && (
                             <div className="w-8 h-8 rounded-full bg-[var(--color-primary)] shrink-0 flex items-center justify-center text-white mr-2 mt-auto text-xs font-bold shadow-sm relative overflow-hidden">
-                              <img src={settings.logo_url || "/logo.svg"} alt="Admin" className="w-full h-full object-cover p-1 bg-white" onError={(e) => { e.currentTarget.src = '/logo.svg'; }} />
+                              {settings.logo_url && <img src={settings.logo_url} alt="Admin" className="w-full h-full object-cover p-1 bg-white" onError={e => { e.currentTarget.style.display = 'none'; }} />}
                             </div>
                           )}
                           <div className={`flex flex-col gap-1 ${isVisitor ? 'items-end' : 'items-start'}`}>
@@ -301,10 +328,11 @@ export default function FloatingActions() {
                                   href={msg.file_url || msg.fileUrl} 
                                   target="_blank" 
                                   rel="noopener noreferrer"
+                                  aria-label={`Mở tệp đính kèm: ${msg.file_name || msg.fileName || 'Tệp đính kèm'}`}
                                   className={`mt-2 flex items-center gap-2 p-2 rounded-lg ${isVisitor ? 'bg-black/10' : 'bg-black/10'} hover:opacity-80 transition-opacity`}
                                 >
                                   {(msg.file_url || msg.fileUrl).match(/\.(jpeg|jpg|gif|png|webp)$/i) ? (
-                                    <img src={msg.file_url || msg.fileUrl} alt="attachment" className="max-w-[200px] rounded-lg object-cover cursor-pointer" />
+                                    <div aria-hidden="true" className="h-[120px] w-[200px] rounded-lg bg-black/10 cursor-pointer" />
                                   ) : (
                                     <>
                                      <FileText size={16} />

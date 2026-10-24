@@ -2,15 +2,18 @@ import React, { useEffect, useMemo, useState } from "react";
 import { AlertCircle, Check, RefreshCw, Save, Shield, Users, X } from "lucide-react";
 import { fetchApi } from "../utils/api";
 
-const ROLES = ["admin", "director", "deputyDirector", "controller", "head_of_department", "manager", "prosecutor", "lawyer", "specialist", "legal_associate", "accountant", "editor", "traineeLawyer", "intern", "consultant", "uploader", "user"];
+const ROLES = ["admin", "director", "deputyDirector", "controller", "head_of_department", "manager", "prosecutor", "lawyer", "specialist", "legal_associate", "accountant", "hr_admin", "editor", "traineeLawyer", "intern", "consultant", "uploader", "user"];
 const PERMISSIONS = [
   ["manageUsers", "Quản lý người dùng"], ["manageWeb", "Quản lý nội dung Web"], ["manageEvents", "Quản lý sự kiện"],
   ["manageFinance", "Quản lý tài chính"], ["manageLegalDocs", "Quản lý văn bản PL"], ["editPersonalRecords", "Sửa hồ sơ cá nhân"],
   ["editAllRecords", "Sửa tất cả hồ sơ"], ["viewReports", "Xem báo cáo"], ["viewPersonalRecords", "Xem hồ sơ cá nhân"],
-  ["viewEventHistory", "Xem lịch sử sự kiện"], ["viewAllRecords", "Xem tất cả hồ sơ"], ["deleteRecords", "Xóa hồ sơ"],
+  ["viewEventHistory", "Xem lịch sử sự kiện"], ["viewAllRecords", "Xem tất cả hồ sơ"], ["deleteRecords", "Xóa hồ sơ"], ["manageHR", "Quản lý nghiệp vụ HR"], ["createUserAccounts", "Tạo tài khoản nhân viên"],
+  ["readDocumentRegistry", "Xem sổ văn bản"], ["createDocumentRegistryDraft", "Tạo bản nháp văn bản"], ["registerDocument", "Cấp số văn bản"],
+  ["exportDocumentRegistry", "Xuất sổ văn bản"], ["manageDocumentTypes", "Quản lý loại văn bản"], ["requestDocumentEdit", "Yêu cầu sửa văn bản"],
+  ["approveDocumentEdit", "Duyệt yêu cầu sửa"], ["editAuthorizedDocument", "Sửa theo quyền duyệt"], ["cancelRegisteredDocument", "Hủy văn bản đã cấp số"],
 ] as const;
-const LABELS: Record<string, string> = { admin: "Quản trị viên", director: "Giám đốc", deputyDirector: "Phó giám đốc", controller: "Kiểm soát viên", head_of_department: "Trưởng phòng", manager: "Quản lý", prosecutor: "Kiểm soát chất lượng", lawyer: "Luật sư", specialist: "Chuyên viên pháp lý", legal_associate: "Trợ lý pháp lý", accountant: "Kế toán", editor: "Biên tập viên", traineeLawyer: "Luật sư Tập sự", intern: "Thực tập sinh", consultant: "Nhân viên tư vấn", uploader: "IT - Quản trị hồ sơ", user: "Người dùng" };
-const DESCRIPTIONS: Record<string, string> = { admin: "Toàn quyền kiểm soát hệ thống", director: "Quản lý tổng thể, xem báo cáo và duyệt hồ sơ", controller: "Kiểm soát viên điều hành toàn bộ hệ thống", head_of_department: "Quản lý phòng ban, phê duyệt và điều phối công việc", manager: "Quản lý hoạt động bộ phận, phân công công việc", lawyer: "Luật sư", specialist: "Chuyên viên pháp lý", accountant: "Kế toán", prosecutor: "Kiểm soát chất lượng văn bản pháp lý" };
+const LABELS: Record<string, string> = { admin: "Quản trị viên", director: "Giám đốc", deputyDirector: "Phó giám đốc", controller: "Kiểm soát viên", head_of_department: "Trưởng phòng", manager: "Quản lý", prosecutor: "Kiểm soát chất lượng", lawyer: "Luật sư", specialist: "Chuyên viên pháp lý", legal_associate: "Trợ lý pháp lý", accountant: "Kế toán", hr_admin: "Hành chính nhân sự", editor: "Biên tập viên", traineeLawyer: "Luật sư Tập sự", intern: "Thực tập sinh", consultant: "Nhân viên tư vấn", uploader: "IT - Quản trị hồ sơ", user: "Người dùng" };
+const DESCRIPTIONS: Record<string, string> = { admin: "Toàn quyền kiểm soát hệ thống", director: "Quản lý tổng thể, xem báo cáo và duyệt hồ sơ", controller: "Kiểm soát viên điều hành toàn bộ hệ thống", head_of_department: "Quản lý phòng ban, phê duyệt và điều phối công việc", manager: "Quản lý hoạt động bộ phận, phân công công việc", lawyer: "Luật sư", specialist: "Chuyên viên pháp lý", accountant: "Kế toán", hr_admin: "Quản lý nghiệp vụ nhân sự; không quản trị tài khoản, hồ sơ pháp lý hoặc lương", prosecutor: "Kiểm soát chất lượng văn bản pháp lý" };
 
 type PermissionMap = Record<string, Record<string, boolean>>;
 const blank = () => Object.fromEntries(PERMISSIONS.map(([key]) => [key, false]));

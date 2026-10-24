@@ -3,14 +3,44 @@ import path from "path";
 // @ts-ignore
 import * as pdfParseModule from "pdf-parse";
 const pdfParse = (pdfParseModule as any).default || pdfParseModule;
-import mammoth from "mammoth";
-import * as XLSX from "xlsx";
+import * as XLSX from "@e965/xlsx";
+import { extractDocxText } from "./docxText";
 
-const NAS = process.env.NODE_ENV === "production" ? path.join("/tmp", "nas_storage") : path.join(process.cwd(), "nas_storage");
-if (!fs.existsSync(NAS)) fs.mkdirSync(NAS, { recursive: true });
+export const NAS_STORAGE_PATH = path.resolve(process.env.NAS_STORAGE_DIR || (process.env.NODE_ENV === "production"
+  ? path.join(process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads"), "nas_storage")
+  : path.join(process.cwd(), "nas_storage")));
+if (!fs.existsSync(NAS_STORAGE_PATH)) fs.mkdirSync(NAS_STORAGE_PATH, { recursive: true });
+
+function isPathWithin(rootPath: string, targetPath: string): boolean {
+  const relativePath = path.relative(path.resolve(rootPath), path.resolve(targetPath));
+  return relativePath === "" || (
+    relativePath !== ".."
+    && !relativePath.startsWith(`..${path.sep}`)
+    && !path.isAbsolute(relativePath)
+  );
+}
+
+export function isPublicUploadPath(uploadRoot: string, privateRoot: string, requestPath: string): boolean {
+  const resolvedUploadRoot = path.resolve(uploadRoot);
+  const resolvedPrivateRoot = path.resolve(privateRoot);
+  const requestedPath = path.resolve(resolvedUploadRoot, `.${requestPath}`);
+  if (isPathWithin(resolvedPrivateRoot, requestedPath)) return false;
+
+  try {
+    const realRequestedPath = fs.realpathSync(requestedPath);
+    const realPrivateRoot = fs.existsSync(resolvedPrivateRoot)
+      ? fs.realpathSync(resolvedPrivateRoot)
+      : resolvedPrivateRoot;
+    return !isPathWithin(realPrivateRoot, realRequestedPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return true;
+    throw error;
+  }
+}
 
 export function saveFileToNAS(file: any, caseId: string) {
-  const folder = path.join(NAS, caseId);
+  const folder = path.join(NAS_STORAGE_PATH, caseId);
   if (!fs.existsSync(folder)) fs.mkdirSync(folder, { recursive: true });
   const filename = `${Date.now()}_${file.originalname}`;
   const full = path.join(folder, filename);
@@ -26,8 +56,7 @@ export async function extractTextFromFile(filePath: string) {
       return data.text;
     }
     if (ext === ".docx") {
-      const result = await mammoth.extractRawText({ path: filePath });
-      return result.value;
+      return await extractDocxText(fs.readFileSync(filePath));
     }
     if (ext === ".xlsx") {
       const wb = XLSX.readFile(filePath);

@@ -47,6 +47,10 @@ import {
 } from "lucide-react";
 import { Solar, Lunar } from "lunar-javascript";
 import DatePickerInput from "./DatePickerInput";
+import { mapRoleToDb } from "../utils/role";
+import { getCanonicalCaseCode } from "../utils/formatCaseCode";
+import { getStableCaseId } from "../utils/caseIdentity";
+import { resolveEventCaseLink } from "../utils/eventCaseLink";
 
 interface Event {
   id: number;
@@ -61,6 +65,8 @@ interface Event {
   priority?: 'high' | 'medium' | 'low';
   participants?: string[];
   reminder?: string;
+  caseId?: string;
+  caseCode?: string;
 }
 
 interface CustomCalendarProps {
@@ -68,6 +74,7 @@ interface CustomCalendarProps {
   user?: any;
   myPermissions?: any;
   users?: any[];
+  records?: any[];
   events?: any[];
   setEvents?: React.Dispatch<React.SetStateAction<any[]>>;
 }
@@ -77,6 +84,7 @@ export default function CustomCalendar({
   user,
   myPermissions,
   users = [],
+  records = [],
   events: parentEvents,
   setEvents: parentSetEvents,
 }: CustomCalendarProps) {
@@ -123,12 +131,10 @@ export default function CustomCalendar({
 
   const canManageEvents = myPermissions
     ? myPermissions.manageEvents
-    : ["admin", "director", "deputyDirector", "deputy_director", "manager", "head_of_department", "manage"].includes(
-        user?.role || "",
-      );
+    : ["admin", "director", "deputyDirector", "manager", "head_of_department"].includes(mapRoleToDb(user?.role));
   const canViewEventHistory = myPermissions
     ? myPermissions.viewEventHistory
-    : ["admin", "director", "deputyDirector", "deputy_director"].includes(user?.role || "");
+    : ["admin", "director", "deputyDirector"].includes(mapRoleToDb(user?.role));
   const [currentDate, setCurrentDate] = useState(new Date());
   const [view, setView] = useState<"year" | "month" | "day">("year");
   const [selectedDate, setSelectedDate] = useState(new Date());
@@ -254,6 +260,8 @@ export default function CustomCalendar({
       participants: e.participants || [],
       reminder: calReminder,
       color,
+      caseId: e.caseId || e.case_id || "",
+      caseCode: e.caseCode || e.case_code || "",
     };
   };
 
@@ -303,8 +311,11 @@ export default function CustomCalendar({
       allDay: formData.allDay || false,
       reminder: parentReminder,
       notes: formData.description || "",
+      participants: formData.participants || [],
       color,
       icon,
+      caseId: formData.caseId || "",
+      caseCode: formData.caseCode || "",
     };
   };
 
@@ -405,7 +416,32 @@ export default function CustomCalendar({
     title: "",
     start: new Date(),
     end: new Date(),
+    caseId: "",
+    caseCode: "",
   });
+  const [caseLinkError, setCaseLinkError] = useState("");
+
+  const caseOptions = useMemo(() => {
+    const seen = new Set<string>();
+    return records.flatMap((record) => {
+      const id = getStableCaseId(record);
+      if (!id || seen.has(id)) return [];
+      seen.add(id);
+      return [{
+        id,
+        code: getCanonicalCaseCode(record),
+        name: record.client || record.clientName || record.title || "Hồ sơ",
+      }];
+    });
+  }, [records]);
+
+  const getEventCaseLabel = (event: Event) => {
+    const caseLink = resolveEventCaseLink(records, event);
+    if (caseLink.status === "ambiguous") return "Mã hồ sơ trùng khớp";
+    if (caseLink.status === "invalid" || caseLink.status === "mismatch") return "Liên kết hồ sơ không hợp lệ";
+    if (caseLink.status !== "linked") return "";
+    return caseLink.caseCode || (caseLink.caseId ? "Chưa cấp mã hồ sơ" : "");
+  };
 
   const [history, setHistory] = useState<
     { action: string; title: string; user: string; time: string }[]
@@ -431,6 +467,7 @@ export default function CustomCalendar({
     setModalMode("add");
     setTitleError(false);
     setDateError(false);
+    setCaseLinkError("");
     const now = new Date();
     const oneHourLater = new Date(Date.now() + 60 * 60 * 1000);
     setFormData({
@@ -446,6 +483,8 @@ export default function CustomCalendar({
       priority: "medium",
       participants: [],
       reminder: "none",
+      caseId: "",
+      caseCode: "",
     });
     setShowModal(true);
   };
@@ -459,6 +498,19 @@ export default function CustomCalendar({
       setDateError(true);
       return;
     }
+
+    const caseLink = resolveEventCaseLink(records, formData);
+    if (["invalid", "ambiguous", "mismatch"].includes(caseLink.status)) {
+      setCaseLinkError(
+        caseLink.status === "ambiguous"
+          ? "Mã hồ sơ đang trùng; vui lòng chọn hồ sơ cụ thể."
+          : caseLink.status === "mismatch"
+            ? "Mã hồ sơ không khớp với hồ sơ đã chọn."
+            : "Liên kết hồ sơ không hợp lệ.",
+      );
+      return;
+    }
+    setCaseLinkError("");
 
     const startStr = `${formData.startDate}T${formData.startTime || "00:00"}`;
     const endStr = `${formData.endDate || formData.startDate}T${formData.endTime || "23:59"}`;
@@ -481,6 +533,8 @@ export default function CustomCalendar({
       participants: formData.participants,
       reminder: formData.reminder,
       color: finalColor,
+      caseId: caseLink.status === "linked" ? caseLink.caseId : "",
+      caseCode: caseLink.status === "linked" ? caseLink.caseCode : "",
     };
 
     const parentEventData = mapCalendarToParent(formData);
@@ -532,7 +586,9 @@ export default function CustomCalendar({
     setModalMode("edit");
     setTitleError(false);
     setDateError(false);
+    setCaseLinkError("");
     setSelectedEvent(event);
+    const caseLink = resolveEventCaseLink(records, event);
     const startObj = new Date(event.start);
     const endObj = new Date(event.end);
     setFormData({
@@ -548,6 +604,8 @@ export default function CustomCalendar({
       priority: event.priority || "medium",
       participants: event.participants || [],
       reminder: event.reminder || "none",
+      caseId: caseLink.status === "linked" ? caseLink.caseId : String(event.caseId || ""),
+      caseCode: caseLink.status === "linked" ? caseLink.caseCode : String(event.caseCode || ""),
     });
     setShowModal(true);
   };
@@ -1100,6 +1158,9 @@ export default function CustomCalendar({
                     >
                       <CalendarIcon size={14} />
                       {event.title}
+                      {getEventCaseLabel(event) && (
+                        <span className="text-xs font-bold">· {getEventCaseLabel(event)}</span>
+                      )}
                     </div>
                   );
                 })}
@@ -1224,6 +1285,9 @@ export default function CustomCalendar({
                               {event.title}
                             </span>
                           </div>
+                          {getEventCaseLabel(event) && (
+                            <div className="text-[10px] font-bold opacity-75">{getEventCaseLabel(event)}</div>
+                          )}
                           {height > 40 && event.location && (
                             <div className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5 truncate">
                               <MapPin size={10} className="shrink-0" />
@@ -1319,6 +1383,34 @@ export default function CustomCalendar({
                     ⚠️ Vui lòng nhập tên sự kiện hoặc tiêu đề công việc.
                   </p>
                 )}
+              </div>
+
+              <div>
+                <label htmlFor="calendar-case-link" className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                  Hồ sơ liên quan
+                </label>
+                <select
+                  id="calendar-case-link"
+                  value={formData.caseId || ""}
+                  onChange={(e) => {
+                    const selected = caseOptions.find((record) => record.id === e.target.value);
+                    setFormData({
+                      ...formData,
+                      caseId: selected?.id || "",
+                      caseCode: selected?.code === "—" ? "" : selected?.code || "",
+                    });
+                    setCaseLinkError("");
+                  }}
+                  className="w-full px-4 py-2.5 border border-slate-200 rounded-xl bg-white text-slate-800 text-sm font-medium focus:ring-2 focus:ring-[#0a2d37] outline-none"
+                >
+                  <option value="">Không liên kết hồ sơ</option>
+                  {caseOptions.map((record) => (
+                    <option key={record.id} value={record.id}>
+                      {record.code === "—" ? "Chưa cấp mã hồ sơ" : record.code} · {record.name}
+                    </option>
+                  ))}
+                </select>
+                {caseLinkError && <p className="mt-1.5 text-xs font-semibold text-red-600" role="alert">{caseLinkError}</p>}
               </div>
 
               {/* Event Type & Priority Grid */}

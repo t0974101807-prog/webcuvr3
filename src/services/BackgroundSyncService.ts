@@ -1,4 +1,5 @@
 import { fetchApi } from "../utils/api";
+import { getQaEvaluationSyncDisposition } from "../utils/qualityAssurance";
 
 export interface SyncItem {
   uid: string; // Unique queue ID
@@ -20,7 +21,6 @@ class BackgroundSyncService {
     // Listen for network online status to flush the queue immediately
     if (typeof window !== "undefined") {
       window.addEventListener("online", () => {
-        console.log("[BackgroundSync] Network is back online. Flushing queue...");
         this.flushQueue();
       });
 
@@ -59,7 +59,7 @@ class BackgroundSyncService {
     if (this.intervalId) return;
     this.intervalId = setInterval(() => {
       this.flushQueue();
-    }, 15000); // Check every 15s
+    }, 60000); // Check every 60s; enqueued items still sync immediately.
   }
 
   /**
@@ -170,12 +170,10 @@ class BackgroundSyncService {
   public async flushQueue() {
     if (this.isSyncing || this.queue.length === 0) return;
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      console.log("[BackgroundSync] App is currently offline. Buffering records locally.");
       return;
     }
 
     this.isSyncing = true;
-    console.log(`[BackgroundSync] Flushing ${this.queue.length} items to database and backend...`);
 
     const itemsToProcess = [...this.queue];
 
@@ -199,11 +197,16 @@ class BackgroundSyncService {
           success = true;
 
         } else if (item.type === "qa_evaluation") {
-          await fetchApi("/api/system/qa-evaluation", {
+          const response = await fetchApi("/api/system/qa-evaluation", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(item.payload)
           });
+          const disposition = getQaEvaluationSyncDisposition(response.status);
+          if (disposition === "defer") continue;
+          if (disposition === "retry") {
+            throw new Error(`QA sync failed with HTTP ${response.status}`);
+          }
           success = true;
         }
       } catch (err) {
@@ -224,7 +227,6 @@ class BackgroundSyncService {
     }
 
     this.isSyncing = false;
-    console.log("[BackgroundSync] Sync execution run finished.");
   }
 
   /**

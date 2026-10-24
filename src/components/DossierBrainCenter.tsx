@@ -54,7 +54,7 @@ import {
   AreaChart,
   Area
 } from "recharts";
-import * as XLSX from "xlsx";
+import * as XLSX from "@e965/xlsx";
 import { filterNonAdminPersonnel } from "../utils/personnelFilters";
 
 interface DossierBrainCenterProps {

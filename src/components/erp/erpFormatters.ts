@@ -7,31 +7,7 @@ export const formatDisplayDate = (dateString: string) => {
   return dateString;
 };
 
-export const formatCaseCode = (rawCode: string): string => {
-  if (!rawCode) return "HS-2026-000";
-  const cleaned = rawCode.replace(/\s+/g, "").toUpperCase();
-  if (/^[A-Z]+-\d{4}-\d{3}$/.test(cleaned)) return cleaned;
-  const prefixes = ["HS", "DS", "HC", "TV", "DN", "HN", "TK", "SHTT", "LĐ", "TMQT", "TA", "PC", "DD", "HD"];
-  if (prefixes.some(prefix => cleaned.startsWith(prefix))) {
-    const prefixMatch = cleaned.match(/^([A-Z]+)/);
-    const prefix = prefixMatch ? prefixMatch[1] : "HS";
-    let digits = cleaned.replace(prefix, "").replace(/-/g, "");
-    let year = digits.substring(0, 4);
-    if (!/^\d{4}$/.test(year)) year = "2026";
-    let num = digits.substring(4) || "001";
-    if (num.length < 3) num = num.padStart(3, "0");
-    return `${prefix}-${year}-${num.substring(0, 3)}`;
-  }
-  const numbersOnly = cleaned.replace(/-/g, "");
-  if (numbersOnly.length >= 4) {
-    let year = numbersOnly.substring(0, 4);
-    if (!/^\d{4}$/.test(year)) year = "2026";
-    let num = numbersOnly.substring(4) || "001";
-    if (num.length < 3) num = num.padStart(3, "0");
-    return `HS-${year}-${num.substring(0, 3)}`;
-  }
-  return `HS-2026-${cleaned.padStart(3, "0")}`;
-};
+export { formatCaseCode } from "../../utils/formatCaseCode";
 
 export function getShortTitle(titleOrRole: string): string {
   if (!titleOrRole) return "";

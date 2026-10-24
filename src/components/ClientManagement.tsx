@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Users, Activity, DollarSign, Search, User, UserCheck, Trash2, ExternalLink, Maximize2, Minimize2, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import { fetchApi } from '../utils/api';
+import { buildClientRows } from '../utils/clientManagement';
+import { getCanonicalCaseCode } from '../utils/formatCaseCode';
 import { io } from 'socket.io-client';
 import { useContactSettings } from '../hooks/useContactSettings';
 import { useFullscreen } from '../hooks/useFullscreen';
@@ -52,7 +54,7 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
   const [clients, setClients] = useState<any[]>([]);
   const [records, setRecords] = useState<any[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
-  const [onlineVisitors, setOnlineVisitors] = useState(1);
+  const [onlinePresence, setOnlinePresence] = useState<{ customers: number; partners: number } | null>(null);
   const [offices, setOffices] = useState<any[]>([]);
   const [allUsers, setAllUsers] = useState<any[]>([]);
   const [selectedClientRecords, setSelectedClientRecords] = useState<{ name: string; records: any[] } | null>(null);
@@ -108,6 +110,42 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
   }, [activeCategory]);
 
   useEffect(() => {
+    let mounted = true;
+
+    const loadPresence = async () => {
+      try {
+        const response = await fetchApi("/api/clients/presence");
+        if (!response.ok) {
+          throw new Error(`Client presence request failed: HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+        if (
+          !data ||
+          !Number.isSafeInteger(data.customers) ||
+          data.customers < 0 ||
+          !Number.isSafeInteger(data.partners) ||
+          data.partners < 0
+        ) {
+          throw new Error("Client presence response has an invalid shape.");
+        }
+
+        if (mounted) setOnlinePresence({ customers: data.customers, partners: data.partners });
+      } catch (error) {
+        console.error("Failed to load client portal presence", error);
+        if (mounted) setOnlinePresence(null);
+      }
+    };
+
+    void loadPresence();
+    const intervalId = window.setInterval(() => void loadPresence(), 15_000);
+    return () => {
+      mounted = false;
+      window.clearInterval(intervalId);
+    };
+  }, []);
+
+  useEffect(() => {
     let s: any = null;
     try {
       s = io();
@@ -123,7 +161,8 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const fd = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const fd = new FormData(form);
     const rawRes = await fetchApi("/api/users", {
       method: "POST",
       headers: { 'Content-Type': 'application/json' },
@@ -140,7 +179,7 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
     });
     
     if (rawRes.ok) {
-      e.currentTarget.reset();
+      form.reset();
       load();
     } else {
       let err = 'Thêm mới thất bại';
@@ -149,30 +188,7 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
     }
   };
 
-  const handleDeleteClient = async (id: any, name?: string) => {
-    const isVirtual = typeof id === 'string' && id.startsWith('virtual-');
-    if (isVirtual) {
-      const clientName = name || id.replace('virtual-', '');
-      if (confirm(`Bạn có chắc chắn muốn xóa khách hàng "${clientName}" và toàn bộ hồ sơ của họ? Các hồ sơ liên quan của họ sẽ được chuyển vào Thùng rác.`)) {
-        try {
-          // Find all records belonging to this client name
-          const clientRecords = records.filter(r => {
-            const rClient = (r.client || r.clientName || "").trim().toLowerCase();
-            return rClient === clientName.trim().toLowerCase();
-          });
-          
-          for (const rec of clientRecords) {
-            await fetchApi(`/api/erp-records/${rec.id}`, { method: 'DELETE' });
-          }
-          
-          load();
-        } catch (error: any) {
-          alert('Xoá thất bại: ' + (error.message || error));
-        }
-      }
-      return;
-    }
-
+  const handleDeleteClient = async (id: any) => {
     if (confirm("Các hồ sơ liên quan của khách hàng vẫn sẽ được giữ lại, bạn có chắc chắn xóa tài khoản khách hàng này? Hành động này không thể hoàn tác.")) {
       try {
         const res = await fetchApi(`/api/users/${id}`, { method: 'DELETE' });
@@ -236,31 +252,10 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
   }, [clients, records]);
 
   // Merge client data
-  const processedClients = useMemo(() => {
-    const clientsArr = Array.isArray(clients) ? clients : [];
-    const merged = [...clientsArr.map(c => ({
-      ...c,
-      isApiAdded: true,
-      stats: clientStats[c.name] || { totalCases: 0, activeCases: 0 }
-    }))];
-    
-    Object.entries(clientStats).forEach(([name, cStats]) => {
-      if (!merged.find(c => c.name === name)) {
-        merged.push({
-          id: `virtual-${name}`,
-          name: name,
-          phone: "---",
-          isApiAdded: false,
-          stats: cStats
-        });
-      }
-    });
-
-    return merged.filter(c => 
-      c.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-      c.phone.toLowerCase().includes(searchTerm.toLowerCase())
-    ).sort((a,b) => b.stats.totalCases - a.stats.totalCases); 
-  }, [clients, clientStats, searchTerm]);
+  const processedClients = useMemo(
+    () => buildClientRows(Array.isArray(clients) ? clients : [], clientStats, searchTerm),
+    [clients, clientStats, searchTerm]
+  );
 
   const overview = useMemo(() => {
     let totals = { clients: 0, active: 0 };
@@ -270,6 +265,9 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
     });
     return totals;
   }, [processedClients]);
+  const onlineCount = onlinePresence
+    ? onlinePresence[activeCategory === "client" ? "customers" : "partners"]
+    : null;
 
   const getClientRecords = (client: any) => records.filter((record: any) => {
     const recordClient = String(record.client || record.clientName || '').trim().toLowerCase();
@@ -281,11 +279,14 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
       {!isEmbedded && (
         <header className="bg-white border-b border-slate-200 sticky top-0 z-10 px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center gap-4">
-            <img 
-              src="/logo.svg" 
-              alt="Logo" 
-              className="h-10 w-auto object-contain"
-            />
+            {contactSettings.logo_portal_url && (
+              <img
+                src={contactSettings.logo_portal_url}
+                alt="Logo"
+                className="h-10 w-auto object-contain"
+                onError={event => { event.currentTarget.style.display = "none"; }}
+              />
+            )}
             <h1 className="text-xl font-bold text-slate-800 hidden sm:block">
               {language === "vi" ? "Quản lý Khách hàng & Đối tác" : "Client & Partner Management"}
             </h1>
@@ -361,12 +362,14 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
               </div>
               <div className="text-white/90 text-sm font-medium mb-1 drop-shadow-sm relative z-10 flex items-center gap-2">
                 {activeCategory === "client" ? t.onlineClients : t.onlinePartners}
-                <span className="relative flex h-2.5 w-2.5 mt-0.5">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-white"></span>
-                </span>
+                {onlineCount !== null && onlineCount > 0 && (
+                  <span className="relative flex h-2.5 w-2.5 mt-0.5">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-white"></span>
+                  </span>
+                )}
               </div>
-              <div className="text-3xl font-bold text-white drop-shadow-md relative z-10">{onlineVisitors}</div>
+              <div className="text-3xl font-bold text-white drop-shadow-md relative z-10">{onlineCount ?? "—"}</div>
           </div>
         </div>
 
@@ -523,20 +526,13 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
                         <td className="px-6 py-3">
                           <div className="font-medium text-slate-800 flex items-center gap-2">
                             {c.name}
-                            {!c.isApiAdded && (
-                              <span className="text-[10px] bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded font-medium border border-slate-200" title="Được tự động thêm từ hồ sơ">Auto</span>
-                            )}
                           </div>
                         </td>
                         <td className="px-6 py-3">
-                          {c.isApiAdded ? (
-                            <div className="flex flex-col gap-0.5">
-                              <span className="text-sm text-slate-700 font-medium">{c.phone || c.username}</span>
-                              <span className="text-xs text-slate-400 font-mono">TK/MK: {c.username || c.phone} / ******</span>
-                            </div>
-                          ) : (
-                            <span className="text-slate-600 text-sm">{c.phone}</span>
-                          )}
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-sm text-slate-700 font-medium">{c.phone || c.username}</span>
+                            <span className="text-xs text-slate-400 font-mono">TK/MK: {c.username || c.phone} / ******</span>
+                          </div>
                         </td>
                         <td className="px-6 py-3 text-slate-600 font-medium">
                           {c.branch ? `🏢 ${c.branch}` : "—"}
@@ -564,7 +560,7 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
                         </td>
                         <td className="px-6 py-3 text-right">
                           <button
-                            onClick={() => handleDeleteClient(c.id, c.name)}
+                            onClick={() => handleDeleteClient(c.id)}
                             className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors inline-block cursor-pointer"
                             title="Xóa"
                           >
@@ -639,7 +635,10 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
               <button type="button" onClick={() => setSelectedClientRecords(null)} className="p-2 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700" title="Đóng"><span className="text-xl leading-none">×</span></button>
             </div>
             <div className="p-5 overflow-y-auto max-h-[60vh] space-y-3">
-              {selectedClientRecords.records.length > 0 ? selectedClientRecords.records.map((record: any) => <div key={record.id || record.systemId} className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-4"><div className="min-w-0"><p className="font-semibold text-slate-800 truncate">{record.title || record.caseName || record.name || 'Hồ sơ vụ việc'}</p><p className="text-xs text-slate-500 mt-1">{record.systemId || record.caseCode || record.id || 'Chưa có mã hồ sơ'}</p></div><span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 whitespace-nowrap">{record.status || 'Đang xử lý'}</span></div>) : <div className="py-10 text-center text-sm text-slate-400">Không có hồ sơ thực tế để hiển thị.</div>}
+              {selectedClientRecords.records.length > 0 ? selectedClientRecords.records.map((record: any) => {
+                const caseCode = getCanonicalCaseCode(record);
+                return <div key={record.id || record.systemId} className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-4"><div className="min-w-0"><p className="font-semibold text-slate-800 truncate">{record.title || record.caseName || record.name || 'Hồ sơ vụ việc'}</p><p className="text-xs text-slate-500 mt-1">{caseCode === "—" ? "Chưa cấp mã hồ sơ" : caseCode}</p></div><span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 whitespace-nowrap">{record.status || 'Đang xử lý'}</span></div>;
+              }) : <div className="py-10 text-center text-sm text-slate-400">Không có hồ sơ thực tế để hiển thị.</div>}
             </div>
           </div>
         </div>

@@ -5,9 +5,10 @@ import { ConsultationRepository } from "../modules/consultation/repositories/Con
 import { RepresentationRepository } from "../modules/representation/repositories/RepresentationRepository";
 import { ComplianceRepository } from "../modules/compliance/repositories/ComplianceRepository";
 import { ArbitrationRepository } from "../modules/arbitration/repositories/ArbitrationRepository";
+import { debugLog } from "../utils/logger";
 
 export function runMigration() {
-  console.log("=== STARTING LEGACY DATA MIGRATION ===");
+  debugLog("=== STARTING LEGACY DATA MIGRATION ===");
   
   // Check if erp_records exists in the main database
   let tableExists = false;
@@ -19,7 +20,7 @@ export function runMigration() {
   }
 
   if (!tableExists) {
-    console.log("Legacy erp_records table not found. No migration required.");
+    debugLog("Legacy erp_records table not found. No migration required.");
     return;
   }
 
@@ -32,11 +33,11 @@ export function runMigration() {
   }
 
   if (legacyRows.length === 0) {
-    console.log("Legacy erp_records table is empty. No data to migrate.");
+    debugLog("Legacy erp_records table is empty. No data to migrate.");
     return;
   }
 
-  console.log(`Found ${legacyRows.length} legacy records to migrate.`);
+  debugLog(`Found ${legacyRows.length} legacy records to migrate.`);
 
   // Calculate old counts per domain and track legacy IDs to validate migration accurately.
   const oldCounts: Record<string, number> = {
@@ -63,14 +64,18 @@ export function runMigration() {
         const recordId = String(item.id || item.systemId || row.id || "").trim();
         if (recordId) oldIdsByDomain[domain].add(recordId);
       }
-      // Save to correct domain database
-      SystemDataAccess.saveRecord(item);
+      // Domain repositories are authoritative; legacy rows only backfill records not already migrated.
+      const recordId = String(item.id || item.systemId || row.id || "").trim();
+      const existingDomainRecord = recordId ? SystemDataAccess.getRecordById(recordId) : null;
+      if (!existingDomainRecord) {
+        SystemDataAccess.saveRecord({ ...item, id: recordId || item.id });
+      }
     } catch (parseErr) {
       console.error(`Failed to parse/migrate record ID: ${row.id}`, parseErr);
     }
   }
 
-  console.log("Migration finished. Starting Verification Phase...");
+  debugLog("Migration finished. Starting Verification Phase...");
 
   // Count new records in each domain database and validate against original legacy IDs.
   const newCounts: Record<string, number> = {
@@ -89,9 +94,9 @@ export function runMigration() {
   };
 
   // Verification Report
-  console.log("\n============================================================");
-  console.log("MIGRATION INTEGRITY REPORT");
-  console.log("============================================================");
+  debugLog("\n============================================================");
+  debugLog("MIGRATION INTEGRITY REPORT");
+  debugLog("============================================================");
   
   let totalMismatch = 0;
   for (const domain of Object.keys(oldCounts)) {
@@ -103,18 +108,18 @@ export function runMigration() {
     const missingLegacy = Math.max(0, legacyIds.size - matchedLegacy);
     const mismatch = missingLegacy;
     totalMismatch += mismatch;
-    console.log(`${domain.toUpperCase()}:`);
-    console.log(`  OLD COUNT: ${oldVal}`);
-    console.log(`  NEW COUNT: ${newVal}`);
-    console.log(`  MISSING LEGACY IDS: ${missingLegacy}`);
-    console.log(`  MISMATCH : ${mismatch === 0 ? "0 (✓ MATCHED)" : mismatch + " (❌ MISMATCH)"}`);
+    debugLog(`${domain.toUpperCase()}:`);
+    debugLog(`  OLD COUNT: ${oldVal}`);
+    debugLog(`  NEW COUNT: ${newVal}`);
+    debugLog(`  MISSING LEGACY IDS: ${missingLegacy}`);
+    debugLog(`  MISMATCH : ${mismatch === 0 ? "0 (✓ MATCHED)" : mismatch + " (❌ MISMATCH)"}`);
   }
 
-  console.log("============================================================");
+  debugLog("============================================================");
   if (totalMismatch === 0) {
-    console.log("STATUS: SUCCESS - All records migrated and verified successfully.");
+    debugLog("STATUS: SUCCESS - All records migrated and verified successfully.");
   } else {
     console.warn("STATUS: PARTIALLY COMPLETE - Mismatches detected. Please inspect.");
   }
-  console.log("============================================================\n");
+  debugLog("============================================================\n");
 }

@@ -6,6 +6,7 @@ import {
   Phone,
   Trash2,
 } from "lucide-react";
+import { getCanonicalCaseCode } from "../../utils/formatCaseCode";
 
 export type ERPRecordGridViewProps = {
   records: any[];
@@ -55,7 +56,10 @@ export default function ERPRecordGridView({
             <div className="flex justify-between items-start mb-3">
               <div className="flex flex-col gap-2">
                 <span className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-[#3b82f6] via-[#6366f1] to-[#8b5cf6] bg-[length:200%_200%] animate-gradient text-white shadow-sm w-fit uppercase tracking-wider">
-                  {formatCaseCode(record.id)}
+                  {formatCaseCode(getCanonicalCaseCode(record))}
+                </span>
+                <span className="text-[10px] font-mono text-slate-500">
+                  Mã hệ thống: {record.systemId || record.id || "—"}
                 </span>
                 <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-600 w-fit uppercase tracking-wider">
                   {record.category}

@@ -1,0 +1,228 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+
+const isolatedRoot = mkdtempSync(path.join(os.tmpdir(), "lawfirm-auth-test-"));
+process.chdir(isolatedRoot);
+process.env.NODE_ENV = "test";
+process.env.SQLITE_DATA_DIR = isolatedRoot;
+process.env.SQLITE_DB_PATH = path.join(isolatedRoot, "lawfirm.db");
+process.env.ADMIN_INITIAL_PASSWORD = randomBytes(32).toString("hex");
+process.env.SESSION_SECRET = randomBytes(32).toString("hex");
+
+const [{ default: db }, { AuthService }] = await Promise.all([
+  import("../../db/database"),
+  import("./auth.service"),
+]);
+(db as any).isSyncingFromFirestore = true;
+
+after(() => {
+  db.close();
+  rmSync(isolatedRoot, { recursive: true, force: true });
+});
+
+test("finds Admin username regardless of casing and surrounding whitespace", () => {
+  const user = AuthService.findUserByUsernameOrPhone("  Admin  ");
+  assert.equal(user?.username, "admin");
+  assert.equal(user?.role, "admin");
+});
+
+test("uses the isolated temporary database for authentication tests", () => {
+  assert.equal(db.name, process.env.SQLITE_DB_PATH);
+});
+
+test("returns no user for an empty login identifier", () => {
+  assert.equal(AuthService.findUserByUsernameOrPhone("  "), null);
+});
+
+test("finds a user by email as well as username and phone", () => {
+  const username = `email-login-${Date.now()}`;
+  db.prepare(`INSERT INTO users (username, password, name, role, email, phone) VALUES (?, ?, ?, ?, ?, ?)`)
+    .run(username, "hashed-password", "Email Login User", "staff", "email-login@example.com", "+84123456789");
+
+  const byEmail = AuthService.findUserByUsernameOrPhone("email-login@example.com");
+  const byPhone = AuthService.findUserByUsernameOrPhone("+84123456789");
+
+  assert.equal(byEmail?.email, "email-login@example.com");
+  assert.equal(byPhone?.phone, "+84123456789");
+});
+
+test("keeps existing device registrations while adding a new device", () => {
+  const username = `device-login-${Date.now()}`;
+  const row = db.prepare(`INSERT INTO users (username, password, name, role, known_devices) VALUES (?, ?, ?, ?, ?)`)
+    .run(username, "hashed-password", "Device Login User", "staff", JSON.stringify(["device-a", "device-b"]));
+
+  const result = AuthService.handleDeviceVerification(Number(row.lastInsertRowid), "device-c", JSON.stringify(["device-a", "device-b"]));
+
+  assert.deepEqual(result.knownDevices, ["device-a", "device-b", "device-c"]);
+  assert.equal(result.isNewDevice, true);
+});
+
+test("migrates legacy plaintext passwords to bcrypt during login", () => {
+  const username = `legacy-login-${Date.now()}`;
+  const row = db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
+    .run(username, "Legacy@123", "Legacy Login User", "staff");
+
+  const user = AuthService.findUserByUsernameOrPhone(username);
+  assert.equal(AuthService.verifyAndMigratePassword("Legacy@123", user), true);
+
+  const updated = db.prepare(`SELECT password, password_reset_required FROM users WHERE id = ?`).get(Number(row.lastInsertRowid)) as { password: string; password_reset_required: number };
+  assert.match(updated.password, /^\$2[aby]\$/);
+  assert.equal(updated.password_reset_required, 1);
+});
+
+test("allows only one active login session per account until that session is released", () => {
+  const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
+    .run(`single-session-${Date.now()}`, "hashed-password", "Single Session User", "staff").lastInsertRowid);
+  const expiry = Date.now() + 60_000;
+
+  assert.equal(AuthService.claimLoginSession(userId, "session-device-a", expiry), true);
+  assert.equal(AuthService.claimLoginSession(userId, "session-device-b", expiry), false);
+  assert.equal(AuthService.isLoginSessionActive(userId, "session-device-a"), true);
+  assert.equal(AuthService.isLoginSessionActive(userId, "session-device-b"), false);
+
+  AuthService.releaseLoginSession(userId, "session-device-a");
+
+  assert.equal(AuthService.claimLoginSession(userId, "session-device-b", expiry), true);
+  assert.equal(AuthService.isLoginSessionActive(userId, "session-device-a"), false);
+  assert.equal(AuthService.isLoginSessionActive(userId, "session-device-b"), true);
+});
+
+test("does not replace another device's active session", () => {
+  const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
+    .run(`local-session-replacement-${Date.now()}`, "hashed-password", "Local Session User", "staff").lastInsertRowid);
+  const expiry = Date.now() + 60_000;
+
+  assert.equal(AuthService.claimLoginSession(userId, "session-localhost", expiry), true);
+  assert.equal(AuthService.claimLoginSession(userId, "session-loopback", expiry), false);
+  assert.equal(AuthService.claimLoginSession(userId, "session-loopback", expiry), false);
+  assert.equal(AuthService.isLoginSessionActive(userId, "session-localhost"), true);
+  assert.equal(AuthService.isLoginSessionActive(userId, "session-loopback"), false);
+});
+
+test("rotates the active session only when the presented session owns it", () => {
+  const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
+    .run(`rotate-session-${Date.now()}`, "hashed-password", "Rotate Session User", "staff").lastInsertRowid);
+  const expiry = Date.now() + 60_000;
+
+  assert.equal(AuthService.claimLoginSession(userId, "session-before-rotation", expiry), true);
+  assert.equal(AuthService.claimLoginSession(userId, "session-attacker", expiry, "session-not-owner"), false);
+  assert.equal(AuthService.claimLoginSession(userId, "session-after-rotation", expiry, "session-before-rotation"), true);
+  assert.equal(AuthService.isLoginSessionActive(userId, "session-before-rotation"), false);
+  assert.equal(AuthService.isLoginSessionActive(userId, "session-after-rotation"), true);
+});
+
+test("replaces expired login sessions and supports IT revocation", () => {
+  const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
+    .run(`expire-session-${Date.now()}`, "hashed-password", "Expire Session User", "staff").lastInsertRowid);
+
+  assert.equal(AuthService.claimLoginSession(userId, "expired-session", Date.now() - 1), true);
+  assert.equal(AuthService.claimLoginSession(userId, "replacement-session", Date.now() + 60_000), true);
+  assert.equal(AuthService.revokeLoginSession(userId), true);
+  assert.equal(AuthService.isLoginSessionActive(userId, "replacement-session"), false);
+});
+
+test("invalidates the active login session after a password change", () => {
+  const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
+    .run(`password-session-${Date.now()}`, AuthService.hashPassword("Current@1234"), "Password Session User", "staff").lastInsertRowid);
+  const sessionId = "password-change-session";
+  assert.equal(AuthService.claimLoginSession(userId, sessionId, Date.now() + 60_000), true);
+
+  const result = AuthService.changePassword(userId, "Current@1234", "Updated@5678");
+
+  assert.equal(result.success, true);
+  assert.equal(AuthService.isLoginSessionActive(userId, sessionId), false);
+});
+
+test("clears the forced-reset flag and preserves the session completing the reset", () => {
+  const userId = Number(db.prepare(`
+    INSERT INTO users (username, password, name, role, password_reset_required)
+    VALUES (?, ?, ?, ?, 1)
+  `).run(`complete-password-reset-${Date.now()}`, AuthService.hashPassword("Temporary@1234"), "Reset User", "staff").lastInsertRowid);
+  const sessionId = "complete-password-reset-session";
+  AuthService.claimLoginSession(userId, sessionId, Date.now() + 60_000);
+
+  const result = AuthService.changePassword(userId, "Temporary@1234", "Updated@5678", sessionId);
+  const account = db.prepare("SELECT password_reset_required FROM users WHERE id = ?").get(userId) as { password_reset_required: number };
+
+  assert.equal(result.success, true);
+  assert.equal(account.password_reset_required, 0);
+  assert.equal(AuthService.isLoginSessionActive(userId, sessionId), true);
+});
+
+test("requires password-reset accounts to change their password before protected requests", async () => {
+  const { auth } = await import("../../middleware/auth");
+  const userId = Number(db.prepare(`
+    INSERT INTO users (username, password, name, role, password_reset_required)
+    VALUES (?, ?, ?, ?, 1)
+  `).run(`password-reset-${Date.now()}`, AuthService.hashPassword("Temporary@1234"), "Reset User", "staff").lastInsertRowid);
+  const sessionId = "password-reset-session";
+  const user = { id: userId, username: "password-reset-user", role: "staff" };
+  AuthService.claimLoginSession(userId, sessionId, Date.now() + 60_000);
+
+  const runAuth = (method: string, originalUrl: string) => {
+    let statusCode = 200;
+    let body: unknown;
+    let cacheControl: string | undefined;
+    let calledNext = false;
+    const req = { headers: {}, method, originalUrl, path: new URL(originalUrl, "http://localhost").pathname, sessionID: sessionId, session: { user } };
+    const res = {
+      set(name: string, value: string) {
+        if (name.toLowerCase() === "cache-control") cacheControl = value;
+        return this;
+      },
+      status(code: number) { statusCode = code; return this; },
+      json(value: unknown) { body = value; return this; },
+    };
+    auth(req, res, () => { calledNext = true; });
+    return { statusCode, body, cacheControl, calledNext };
+  };
+
+  assert.equal(runAuth("GET", "/api/users").statusCode, 403);
+  assert.deepEqual(runAuth("GET", "/api/users").body, {
+    success: false,
+    code: "PASSWORD_CHANGE_REQUIRED",
+    error: "Đổi mật khẩu tạm thời trước khi tiếp tục.",
+  });
+  assert.equal(runAuth("GET", "/api/users").cacheControl, "no-store");
+  assert.equal(runAuth("POST", "/api/users/change-password").statusCode, 403);
+  assert.equal(runAuth("GET", "/api/users/me").statusCode, 403);
+  assert.equal(runAuth("POST", "/api/auth/me").statusCode, 403);
+  assert.equal(runAuth("POST", "/api/auth/change-password").calledNext, true);
+  assert.equal(runAuth("POST", "/api/change-password").calledNext, true);
+  assert.equal(runAuth("GET", "/api/auth/me").calledNext, true);
+  assert.equal(runAuth("POST", "/api/auth/logout").calledNext, true);
+});
+
+test("rejects bearer tokens and session cookies after their account session is revoked", async () => {
+  const { auth } = await import("../../middleware/auth");
+  const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
+    .run(`revoked-token-${Date.now()}`, "hashed-password", "Revoked Token User", "staff").lastInsertRowid);
+  const sessionId = "revoked-auth-session";
+  const user = { id: userId, username: "revoked-token-user", name: "Revoked Token User", role: "staff" };
+  const token = AuthService.generateJwtToken(user, sessionId);
+  assert.equal(AuthService.claimLoginSession(userId, sessionId, Date.now() + 60_000), true);
+
+  const runAuth = (req: Record<string, any>) => {
+    let statusCode = 200;
+    let body: unknown;
+    let calledNext = false;
+    const res = {
+      status(code: number) { statusCode = code; return this; },
+      json(value: unknown) { body = value; return this; },
+    };
+    auth(req, res, () => { calledNext = true; });
+    return { statusCode, body, calledNext };
+  };
+
+  assert.equal(runAuth({ headers: { authorization: `Bearer ${token}` } }).calledNext, true);
+  assert.equal(runAuth({ headers: {}, sessionID: sessionId, session: { user } }).calledNext, true);
+
+  AuthService.revokeLoginSession(userId);
+
+  assert.equal(runAuth({ headers: { authorization: `Bearer ${token}` } }).statusCode, 401);
+  assert.equal(runAuth({ headers: {}, sessionID: sessionId, session: { user } }).statusCode, 401);
+});

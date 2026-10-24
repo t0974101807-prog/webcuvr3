@@ -15,7 +15,7 @@ import {
   BarChart, Bar, Cell, PieChart, Pie, LineChart, Line, Legend, ComposedChart,
   RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar
 } from "recharts";
-import * as XLSX from "xlsx";
+import * as XLSX from "@e965/xlsx";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import RealtimeMonitoringDashboard from "./RealtimeMonitoringDashboard";
@@ -24,6 +24,8 @@ import { AiMemoryInspector } from "./AiMemoryInspector";
 import { ApiGatewayDashboard } from "./ApiGatewayDashboard";
 import { useFullscreen } from "../hooks/useFullscreen";
 import ErpLegalMeetingWorkspace from "./ErpLegalMeetingWorkspace";
+import { mapRoleToDb } from "../utils/role";
+import { fetchApi } from "../utils/api";
 
 // Custom styles for PDF generation types
 declare module "jspdf" {
@@ -160,7 +162,7 @@ export default function ExecutiveDashboard({
     const fetchOffices = async () => {
       if (offices && offices.length > 0) return;
       try {
-        const res = await fetch("/api/offices");
+        const res = await fetchApi("/api/offices");
         if (res.ok) {
           const data = await res.json();
           if (active && Array.isArray(data) && data.length > 0) {
@@ -195,9 +197,9 @@ export default function ExecutiveDashboard({
       category: "Lịch & Sự kiện",
       description: "Tự động đồng bộ lịch phiên tòa, lịch làm việc tố tụng và cuộc họp tư vấn 2 chiều.",
       icon: "📅",
-      connected: true,
-      status: "Active",
-      lastSync: "Vừa xong",
+      connected: false,
+      status: "Chưa xác nhận",
+      lastSync: "Chưa có dữ liệu đồng bộ",
       config: { webhookUrl: "https://api.anhduonglaw.vn/v1/sync/calendar", autoSync: true }
     },
     {
@@ -206,9 +208,9 @@ export default function ExecutiveDashboard({
       category: "Ghi âm & Viễn thông",
       description: "Kết nối hệ thống tổng đài ghi âm cuộc gọi tư vấn, chấm điểm tuân thủ AI tự động.",
       icon: "📞",
-      connected: true,
-      status: "Active (SIP Trunking)",
-      lastSync: "1 phút trước",
+      connected: false,
+      status: "Chưa xác nhận",
+      lastSync: "Chưa có dữ liệu đồng bộ",
       config: { sipServer: "voip.anhduonglaw.vn:5060", recordCalls: true }
     },
     {
@@ -217,9 +219,9 @@ export default function ExecutiveDashboard({
       category: "Thông báo Khách hàng",
       description: "Gửi tin nhắn Zalo ZNS và Email nhắc lịch hầu tòa, thông báo phê duyệt tự động.",
       icon: "💬",
-      connected: true,
-      status: "Active",
-      lastSync: "5 phút trước",
+      connected: false,
+      status: "Chưa xác nhận",
+      lastSync: "Chưa có dữ liệu đồng bộ",
       config: { oaId: "28374928172", templateId: "ZNS_COURT_NOTIF" }
     },
     {
@@ -228,9 +230,9 @@ export default function ExecutiveDashboard({
       category: "Ký số & Pháp lý",
       description: "Tích hợp xác thực chữ ký số chuyên dùng cho Luật sư và Ban Giám đốc.",
       icon: "🔏",
-      connected: true,
-      status: "Active (Mã hóa SSL)",
-      lastSync: "10 phút trước",
+      connected: false,
+      status: "Chưa xác nhận",
+      lastSync: "Chưa có dữ liệu đồng bộ",
       config: { caProvider: "VNPT SmartCA Enterprise", certificateId: "VN-CA-883921" }
     },
     {
@@ -239,9 +241,9 @@ export default function ExecutiveDashboard({
       category: "Trí tuệ nhân tạo",
       description: "Trích xuất tài liệu OCR, phân tích mâu thuẫn điều khoản và tóm tắt bản án.",
       icon: "✨",
-      connected: true,
-      status: "Active (Response ~0.8s)",
-      lastSync: "Live Endpoint",
+      connected: false,
+      status: "Chưa xác nhận",
+      lastSync: "Chưa có dữ liệu endpoint",
       config: { model: "gemini-2.5-flash", temperature: 0.2 }
     }
   ]);
@@ -251,9 +253,9 @@ export default function ExecutiveDashboard({
       id: "powerbi_exec",
       title: "Bảng Phân Tích Hiệu Quả Tố Tụng PowerBI",
       provider: "Microsoft PowerBI Enterprise",
-      url: "https://app.powerbi.com/view?r=eyJrIjoiSAMPLE_ANH_DUONG_LAW_EMBED_DASHBOARD\"",
+      url: "",
       category: "Báo cáo BI",
-      badge: "PowerBI Live",
+      badge: "Chưa cấu hình",
       type: "chart_sim"
     },
     {
@@ -286,7 +288,7 @@ export default function ExecutiveDashboard({
     let active = true;
     const fetchCallStats = async () => {
       try {
-        const res = await fetch("/api/calls/stats");
+        const res = await fetchApi("/api/calls/stats");
         if (res.ok) {
           const data = await res.json();
           if (active && data) setCallStats(data);
@@ -326,12 +328,12 @@ export default function ExecutiveDashboard({
     let active = true;
     const fetchFinanceData = async () => {
       try {
-        const res1 = await fetch("/api/finance/performance");
+        const res1 = await fetchApi("/api/finance/performance");
         const d1 = await res1.json();
         if (active && d1.success && d1.data) {
           setFinPerf(d1.data);
         }
-        const res2 = await fetch("/api/finance/assets-debts");
+        const res2 = await fetchApi("/api/finance/assets-debts");
         const d2 = await res2.json();
         if (active && d2.success && d2.data?.debts && Array.isArray(d2.data.debts)) {
           const totalReceivable = d2.data.debts
@@ -349,7 +351,7 @@ export default function ExecutiveDashboard({
     };
   }, []);
 
-  // Get active domains from system (combination of API, records, and fallback)
+  // Get active domains from configured record types and actual records only.
   const systemDomains = useMemo(() => {
     const domainsSet = new Set<string>();
     
@@ -378,23 +380,6 @@ export default function ExecutiveDashboard({
         domainsSet.add(dataObj.category);
       }
     });
-
-    // 3. Fallback to standard seeded ones if everything is empty
-    if (domainsSet.size === 0) {
-      const standards = [
-        "Dân sự",
-        "Hình sự",
-        "Hành chính",
-        "Hôn nhân & Gia đình",
-        "Kinh doanh & Thương mại",
-        "Lao động",
-        "Đất đai & Bất động sản",
-        "Doanh nghiệp & Đầu tư",
-        "Tư vấn pháp luật",
-        "Khác"
-      ];
-      standards.forEach(std => domainsSet.add(std));
-    }
 
     return Array.from(domainsSet).sort();
   }, [recordTypes, allSystemRecords]);
@@ -467,8 +452,9 @@ export default function ExecutiveDashboard({
   }, [api]);
 
   const canApproveAttendance = useMemo(() => {
-    return ["admin", "director", "deputy_director", "deputydirector", "controller", "kiểm soát viên"].includes((user?.role || "").toLowerCase());
-  }, [user]);
+    const roleKey = mapRoleToDb(user?.role);
+    return ["admin", "director", "deputyDirector", "controller", "prosecutor"].includes(roleKey);
+  }, [user?.role]);
 
   const handleApproveAttendance = async (id: number) => {
     try {
@@ -1131,7 +1117,7 @@ export default function ExecutiveDashboard({
     setIsAiLoading(true);
 
     try {
-      const response = await fetch("/api/ai/ask", {
+      const response = await fetchApi("/api/ai/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: promptToSend })
@@ -1162,7 +1148,7 @@ export default function ExecutiveDashboard({
       const formData = new FormData();
       formData.append("file", file);
 
-      const response = await fetch("/api/legal_documents/parse-file", {
+      const response = await fetchApi("/api/legal_documents/parse-file", {
         method: "POST",
         body: formData,
       });
@@ -1200,7 +1186,7 @@ export default function ExecutiveDashboard({
     try {
       const formData = new FormData();
       formData.append("file", file);
-      const response = await fetch("/api/legal_documents/parse-file", {
+      const response = await fetchApi("/api/legal_documents/parse-file", {
         method: "POST",
         body: formData
       });
@@ -1225,7 +1211,7 @@ export default function ExecutiveDashboard({
     try {
       const formData = new FormData();
       formData.append("file", file);
-      const response = await fetch("/api/legal_documents/parse-file", {
+      const response = await fetchApi("/api/legal_documents/parse-file", {
         method: "POST",
         body: formData
       });
@@ -1249,7 +1235,7 @@ export default function ExecutiveDashboard({
     try {
       const formData = new FormData();
       formData.append("file", file);
-      const response = await fetch("/api/legal_documents/parse-file", {
+      const response = await fetchApi("/api/legal_documents/parse-file", {
         method: "POST",
         body: formData
       });
@@ -1271,7 +1257,7 @@ export default function ExecutiveDashboard({
     if (!summaryInput.trim()) return;
     setIsSummarizing(true);
     try {
-      const response = await fetch("/api/ai/ask", {
+      const response = await fetchApi("/api/ai/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1296,7 +1282,7 @@ export default function ExecutiveDashboard({
     if (!compareA.trim() || !compareB.trim()) return;
     setIsComparing(true);
     try {
-      const response = await fetch("/api/ai/ask", {
+      const response = await fetchApi("/api/ai/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

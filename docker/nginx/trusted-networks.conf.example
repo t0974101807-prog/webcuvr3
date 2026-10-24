@@ -1,0 +1,4 @@
+127.0.0.1/32 1;
+::1/128 1;
+# Replace this documentation-only range with exact HQ LAN and VPN client CIDRs.
+192.0.2.0/24 1;

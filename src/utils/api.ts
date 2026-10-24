@@ -1,4 +1,42 @@
-import { auth } from "../firebase";
+const isExpectedAuthProbe = (targetUrl: string): boolean => {
+  const normalized = targetUrl.toLowerCase();
+  return (
+    normalized.includes('/api/auth/me') ||
+    normalized.includes('/api/me') ||
+    normalized.includes('/api/permissions/me') ||
+    normalized.includes('/api/permissions')
+  );
+};
+
+export const AUTH_SESSION_EXPIRED_EVENT = "legalos:auth-session-expired";
+
+export const clearStoredAuthentication = (): void => {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem("token");
+      localStorage.removeItem("current_user");
+    }
+  } catch (error) {
+    console.warn("Failed to clear expired authentication from localStorage:", error);
+  }
+
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(AUTH_SESSION_EXPIRED_EVENT));
+  }
+};
+
+export function resolveApiUrl(url: string, apiBaseUrl?: string): string {
+  if (!url.startsWith("/api/") && !url.startsWith("/public-ai/")) return url;
+
+  const normalizedApiBaseUrl = apiBaseUrl?.trim();
+  if (!normalizedApiBaseUrl) return url;
+
+  const parsedBaseUrl = new URL(normalizedApiBaseUrl);
+  if (parsedBaseUrl.protocol !== "http:" && parsedBaseUrl.protocol !== "https:") {
+    throw new TypeError("VITE_API_BASE_URL must use HTTP or HTTPS.");
+  }
+  return new URL(url, parsedBaseUrl).toString();
+}
 
 const getSafeFallback = (targetUrl: string): any => {
   if (targetUrl.includes("/permissions")) {
@@ -15,6 +53,15 @@ const getSafeFallback = (targetUrl: string): any => {
       viewReports: false,
       viewPersonalRecords: true,
       editPersonalRecords: true,
+      readDocumentRegistry: false,
+      createDocumentRegistryDraft: false,
+      registerDocument: false,
+      exportDocumentRegistry: false,
+      manageDocumentTypes: false,
+      requestDocumentEdit: false,
+      approveDocumentEdit: false,
+      editAuthorizedDocument: false,
+      cancelRegisteredDocument: false,
     };
   }
   if (targetUrl.includes("/me")) {
@@ -50,6 +97,11 @@ const getSafeFallback = (targetUrl: string): any => {
 };
 
 export const fetchApi = async (url: string, options: RequestInit = {}) => {
+  const viteEnvironment = (import.meta as ImportMeta & {
+    env?: { VITE_API_BASE_URL?: string };
+  }).env;
+  const requestUrl = resolveApiUrl(url, viteEnvironment?.VITE_API_BASE_URL);
+
   let token: string | null = null;
   try {
     token = localStorage.getItem('token');
@@ -57,21 +109,22 @@ export const fetchApi = async (url: string, options: RequestInit = {}) => {
     console.warn('Local storage disabled or failed:', e);
   }
 
-  // Proactive: Auto-retrieve/refresh token in background via Firebase SDK if authenticated
-  if (auth && auth.currentUser) {
-    try {
-      const freshToken = await auth.currentUser.getIdToken();
-      if (freshToken) {
-        token = freshToken;
-        try {
-          localStorage.setItem('token', freshToken);
-        } catch (e) {}
-      }
-    } catch (e) {
-      console.warn('[API] Proactive Firebase ID token auto-retrieval failed:', e);
-    }
+  const normalizedUrl = url.toLowerCase();
+  const isAuthStatusEndpoint =
+    normalizedUrl.includes('/api/auth/me') ||
+    normalizedUrl.includes('/api/me') ||
+    normalizedUrl.includes('/api/permissions/me') ||
+    normalizedUrl.includes('/api/permissions');
+
+  if (!token && isAuthStatusEndpoint) {
+    const fallback = getSafeFallback(url);
+    return new Response(JSON.stringify(fallback), {
+      status: 401,
+      statusText: 'Unauthorized',
+      headers: { 'Content-Type': 'application/json' },
+    });
   }
-  
+
   const headers = new Headers();
   
   // Safely import provided options.headers
@@ -120,17 +173,21 @@ export const fetchApi = async (url: string, options: RequestInit = {}) => {
   } catch (e) {}
 
   // Prevent Service Worker / Browser bugs by appending a cache buster
-  const separator = url.includes('?') ? '&' : '?';
-  const cacheBustedUrl = `${url}${separator}_cb=${Date.now()}`;
+  const separator = requestUrl.includes('?') ? '&' : '?';
+  const cacheBustedUrl = `${requestUrl}${separator}_cb=${Date.now()}`;
 
   let response: Response;
   try {
     response = await fetch(cacheBustedUrl, {
       ...options,
       headers,
+      credentials: options.credentials ?? 'include',
+      cache: 'no-store',
     });
   } catch (err) {
-    console.warn(`[API] Native fetch failed for ${url}:`, err);
+    if (!options.signal?.aborted && !(err instanceof Error && err.name === "AbortError")) {
+      console.warn(`[API] Native fetch failed for ${requestUrl}:`, err);
+    }
     const fallbackData = getSafeFallback(url);
     return {
       ok: false,
@@ -143,59 +200,32 @@ export const fetchApi = async (url: string, options: RequestInit = {}) => {
     } as unknown as Response;
   }
 
-  if (response.status === 401) {
-    // Reactive: If 401 occurs and Firebase user is present, force-refresh the ID token and retry once
-    if (auth && auth.currentUser) {
-      console.log('[API] 401 Unauthorized detected. Attempting to force-refresh Firebase ID token...');
-      try {
-        const forcedToken = await auth.currentUser.getIdToken(true);
-        if (forcedToken) {
-          try {
-            localStorage.setItem('token', forcedToken);
-          } catch (e) {}
-          
-          headers.set('Authorization', `Bearer ${forcedToken}`);
-          console.log('[API] Retrying original request with forced Firebase ID token...');
-          try {
-            const retryResponse = await fetch(cacheBustedUrl, {
-              ...options,
-              headers,
-            });
-            if (retryResponse.ok || retryResponse.status !== 401) {
-              response = retryResponse;
-            } else {
-              // Retry returned 401 again, proceed to reset/logout
-              localStorage.removeItem('token');
-            }
-          } catch (retryErr) {
-            console.error('[API] Retry request failed after token refresh:', retryErr);
-            localStorage.removeItem('token');
-          }
-        } else {
-          localStorage.removeItem('token');
-        }
-      } catch (refreshErr) {
-        console.error('[API] Force-refresh of Firebase ID token failed:', refreshErr);
-        try {
-          localStorage.removeItem('token');
-        } catch (e) {}
-      }
-    } else {
-      // No Firebase user, immediately handle unauthorized
-      try {
-        localStorage.removeItem('token');
-      } catch (e) {
-        console.warn('Local storage disabled or failed:', e);
-      }
-    }
-  }
-
   // Intercept and patch response body reading to be extremely robust against HTML / rate limits
   let bodyText = "";
   try {
     bodyText = await response.text();
   } catch (e) {
     console.warn("Failed to read response body:", e);
+  }
+
+  if (response.status === 401) {
+    let errorMessage = "";
+    try {
+      const errorBody = JSON.parse(bodyText);
+      errorMessage = String(errorBody?.error || errorBody?.message || "").trim();
+    } catch {
+      // Non-JSON 401 responses are not enough to prove the app session expired.
+    }
+
+    const isSessionFailure =
+      isExpectedAuthProbe(url) ||
+      [
+        "Phiên đăng nhập đã hết hạn hoặc bị thu hồi",
+        "Xác thực không hợp lệ hoặc chưa đăng nhập",
+        "Yêu cầu đăng nhập",
+        "login required",
+      ].includes(errorMessage);
+    if (isSessionFailure) clearStoredAuthentication();
   }
 
   Object.defineProperty(response, "text", {
@@ -217,7 +247,9 @@ export const fetchApi = async (url: string, options: RequestInit = {}) => {
         trimmed.startsWith("<html") ||
         trimmed.includes("Starting Server...")
       ) {
-        console.warn(`[API] Intercepted HTML response from ${url}. Returning safe fallback.`);
+        if (!isExpectedAuthProbe(url)) {
+          console.warn(`[API] Intercepted HTML response from ${url}. Returning safe fallback.`);
+        }
         return getSafeFallback(url);
       }
       try {
@@ -239,4 +271,3 @@ export const navigateTo = (path: string) => {
   window.dispatchEvent(new Event('popstate'));
   window.scrollTo({ top: 0, behavior: 'smooth' });
 };
-

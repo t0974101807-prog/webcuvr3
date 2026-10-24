@@ -1,5 +1,6 @@
-import * as XLSX from "xlsx";
+import * as XLSX from "@e965/xlsx";
 import { RecordItem } from "../repository/SpecializedRecordsRepository";
+import { formatLocalDateISO, normalizeDateOnly } from "../../../utils/dateFormat";
 
 export class SpecializedRecordsService {
   /**
@@ -66,6 +67,11 @@ export class SpecializedRecordsService {
           const parsedRecords: RecordItem[] = data.map((row: any) => {
             const newId = Date.now().toString() + Math.floor(Math.random() * 1000);
             const rawFee = row["Phí dịch vụ"] || row["Fee"] || row["Doanh thu"] || row["Số tiền thanh lý (VND)"] || row["Số tiền thanh lý"] || "0";
+            const rawDate = row["Ngày tiếp nhận"] || row["Ngày lập HS"] || row["Ngày tiếp nhận / Lập HS"];
+            const normalizedDate = rawDate === undefined || rawDate === null || rawDate === ""
+              ? formatLocalDateISO()
+              : normalizeDateOnly(rawDate);
+            if (!normalizedDate) throw new Error("invalid_date");
             return {
               id: newId,
               title: row["Tên hồ sơ"] || row["Tên vụ việc"] || row["Subject"] || row["Tiêu đề"] || row["Mô tả"] || "Hồ sơ tư vấn",
@@ -81,7 +87,7 @@ export class SpecializedRecordsService {
               status: row["Trạng thái"] || row["Status"] || "Mới tiếp nhận",
               mainAssignee: row["Người phụ trách"] || row["Chuyên viên"] || row["Assignee"] || currentUser?.name || "",
               description: row["Mô tả"] || row["Nội dung"] || row["Description"] || row["Mô tả / Nội dung tóm tắt"] || "",
-              date: row["Ngày tiếp nhận"] || row["Ngày lập HS"] || row["Ngày tiếp nhận / Lập HS"] || new Date().toISOString().split("T")[0],
+              date: normalizedDate,
               practice_area: activeModule,
               category: moduleCategory,
               contractId: row["Số HĐ"] || row["Số HĐ / Mã hồ sơ"] || row["Mã hồ sơ"] || row["Contract ID"] || `930${Math.floor(Math.random() * 900000000000000 + 100000000000000)}`

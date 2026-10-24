@@ -8,92 +8,89 @@ export function normalizeClientMatchValue(value: any): string {
     .toLowerCase();
 }
 
-export function matchesClientRecord(record: any, user: any): boolean {
+export function matchesLinkedCaseId(record: any, user: any): boolean {
   if (!record || !user) return false;
 
-  const candidateFields = [
-    record.client,
-    record.clientName,
-    record.client_name,
-    record.contractDetails?.requesterName,
-    record.contractDetails?.customerName,
-    record.contractDetails?.obligorName,
-    record.clientIdCard,
+  const caseId = normalizeClientMatchValue(user.case_id);
+  if (!caseId) return false;
+
+  const recordIds = [record.id, record.systemId, record.contractId, record.authContractId]
+    .map(normalizeClientMatchValue)
+    .filter(Boolean);
+  return recordIds.includes(caseId);
+}
+
+export function matchesClientRecord(
+  record: any,
+  user: any,
+  options: { allowNameFallback?: boolean } = {},
+): boolean {
+  if (!record || !user) return false;
+
+  const normalized = (values: any[]) => values.map(normalizeClientMatchValue).filter(Boolean);
+  if (matchesLinkedCaseId(record, user)) return true;
+
+  const recordPhones = normalized([
+    record.clientPhone,
+    record.contractDetails?.requesterPhone,
+    record.contractDetails?.customerPhone,
+    record.contractDetails?.obligorPhone,
+  ]);
+  const userPhone = normalizeClientMatchValue(user.phone || user.mobile);
+  if (userPhone && recordPhones.includes(userPhone)) return true;
+
+  const recordTaxIds = normalized([
     record.taxCode,
     record.taxId,
     record.contractDetails?.customerTaxCode,
     record.contractDetails?.obligorTaxCode,
     record.contractDetails?.customerBusinessId,
     record.contractDetails?.obligorBusinessId,
+  ]);
+  const userTaxId = normalizeClientMatchValue(
+    user.taxCode || user.tax_id || user.taxId || user.businessId || user.mst,
+  );
+  if (userTaxId && recordTaxIds.includes(userTaxId)) return true;
+
+  const recordIdCards = normalized([
+    record.clientIdCard,
     record.contractDetails?.requesterIdCard,
     record.contractDetails?.customerIdCard,
     record.contractDetails?.obligorIdCard,
-    record.clientPhone,
-    record.contractDetails?.requesterPhone,
-    record.contractDetails?.customerPhone,
-    record.contractDetails?.obligorPhone,
-    record.systemId,
-    record.id,
-    record.contractId,
-    record.authContractId,
-  ];
+  ]);
+  const userIdCards = normalized([
+    user.clientIdCard,
+    user.idCard,
+    user.id_card,
+    user.cccd,
+    user.username,
+  ]);
+  if (recordIdCards.some((idCard) => userIdCards.includes(idCard))) return true;
 
-  const normalizedUserName = normalizeClientMatchValue(user.name || user.username);
-  const normalizedUserUsername = normalizeClientMatchValue(user.username);
-  const normalizedUserPhone = normalizeClientMatchValue(user.phone || user.mobile);
-  const normalizedCaseId = normalizeClientMatchValue(user.case_id);
-  const normalizedUserTaxId = normalizeClientMatchValue(user.taxCode || user.tax_id || user.taxId || user.businessId || user.mst);
+  if (options.allowNameFallback === false) return false;
 
-  const exactMatches = candidateFields
-    .map((field) => normalizeClientMatchValue(field))
-    .filter(Boolean);
+  const userName = normalizeClientMatchValue(user.name || user.username);
+  const recordNames = normalized([
+    record.client,
+    record.clientName,
+    record.client_name,
+    record.contractDetails?.requesterName,
+    record.contractDetails?.customerName,
+    record.contractDetails?.obligorName,
+  ]);
+  const hasConflictingPhone = Boolean(userPhone && recordPhones.length && !recordPhones.includes(userPhone));
+  const hasConflictingTaxId = Boolean(userTaxId && recordTaxIds.length && !recordTaxIds.includes(userTaxId));
+  const hasConflictingIdCard = Boolean(
+    userIdCards.length
+    && recordIdCards.length
+    && !recordIdCards.some((idCard) => userIdCards.includes(idCard)),
+  );
 
-  const userMatches = [
-    normalizedUserName,
-    normalizedUserUsername,
-    normalizedUserPhone,
-    normalizedCaseId,
-    normalizedUserTaxId,
-  ].filter(Boolean);
-
-  if (userMatches.length === 0) return false;
-
-  const userCaseMatches = [
-    String(record.id || ''),
-    String(record.systemId || ''),
-    String(record.contractId || ''),
-    String(record.authContractId || ''),
-  ].map((value) => normalizeClientMatchValue(value));
-
-  if (userCaseMatches.includes(normalizedCaseId) && normalizedCaseId) return true;
-
-  for (const field of exactMatches) {
-    if (userMatches.includes(field)) return true;
-  }
-
-  const listMatches = [
-    normalizeClientMatchValue(record.client),
-    normalizeClientMatchValue(record.contractDetails?.requesterName),
-    normalizeClientMatchValue(record.contractDetails?.customerName),
-    normalizeClientMatchValue(record.contractDetails?.obligorName),
-  ].filter(Boolean);
-
-  if (normalizedUserName && listMatches.some((value) => value === normalizedUserName)) return true;
-  if (normalizedUserPhone && [
-    normalizeClientMatchValue(record.clientPhone),
-    normalizeClientMatchValue(record.contractDetails?.requesterPhone),
-    normalizeClientMatchValue(record.contractDetails?.customerPhone),
-    normalizeClientMatchValue(record.contractDetails?.obligorPhone),
-  ].includes(normalizedUserPhone)) return true;
-
-  if (normalizedUserTaxId && [
-    normalizeClientMatchValue(record.taxCode),
-    normalizeClientMatchValue(record.taxId),
-    normalizeClientMatchValue(record.contractDetails?.customerTaxCode),
-    normalizeClientMatchValue(record.contractDetails?.obligorTaxCode),
-    normalizeClientMatchValue(record.contractDetails?.customerBusinessId),
-    normalizeClientMatchValue(record.contractDetails?.obligorBusinessId),
-  ].includes(normalizedUserTaxId)) return true;
-
-  return false;
+  return Boolean(
+    userName
+    && recordNames.includes(userName)
+    && !hasConflictingPhone
+    && !hasConflictingTaxId
+    && !hasConflictingIdCard,
+  );
 }

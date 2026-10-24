@@ -3,15 +3,44 @@ import db from "../../db/database";
 
 export type AiRuntimeState = "READY" | "NOT_CONFIGURED" | "DISABLED" | "DEGRADED";
 
+export type AiRuntimeStatusResponse = {
+  state: AiRuntimeState;
+  enabled: boolean;
+  consecutiveFailures: number;
+  retryAt?: string;
+  tokenConfigured: boolean;
+  configuredProviderCount: number;
+  quotaState: "available" | "exhausted" | "unknown";
+  lastRunAt?: string | null;
+  lastRunStatus?: "success" | "error" | "idle";
+  lastError?: string | null;
+};
+
 let consecutiveFailures = 0;
 let circuitOpenedUntil = 0;
 
 const CIRCUIT_FAILURE_LIMIT = 3;
 const CIRCUIT_COOLDOWN_MS = 60_000;
 
-export function getAiRuntimeStatus(): { state: AiRuntimeState; enabled: boolean; consecutiveFailures: number; retryAt?: string } {
+export function getAiRuntimeStatus(): AiRuntimeStatusResponse {
   const enabled = config.AI_ENABLED;
-  if (!enabled) return { state: "DISABLED", enabled, consecutiveFailures };
+  const configuredProviderCount = getConfiguredDatabaseProviderCount();
+  const tokenConfigured = Boolean(config.GEMINI_API_KEY) || configuredProviderCount > 0;
+  const latestAiLog = getLatestAiLog();
+
+  if (!enabled) {
+    return {
+      state: "DISABLED",
+      enabled,
+      consecutiveFailures,
+      tokenConfigured,
+      configuredProviderCount,
+      quotaState: "unknown",
+      lastRunAt: latestAiLog?.created_at || null,
+      lastRunStatus: latestAiLog ? (latestAiLog.status === "success" ? "success" : "error") : "idle",
+      lastError: latestAiLog?.error_message || null,
+    };
+  }
 
   if (circuitOpenedUntil > Date.now()) {
     return {
@@ -19,11 +48,27 @@ export function getAiRuntimeStatus(): { state: AiRuntimeState; enabled: boolean;
       enabled,
       consecutiveFailures,
       retryAt: new Date(circuitOpenedUntil).toISOString(),
+      tokenConfigured,
+      configuredProviderCount,
+      quotaState: "exhausted",
+      lastRunAt: latestAiLog?.created_at || null,
+      lastRunStatus: latestAiLog ? (latestAiLog.status === "success" ? "success" : "error") : "idle",
+      lastError: latestAiLog?.error_message || null,
     };
   }
 
-  const configured = Boolean(config.GEMINI_API_KEY) || hasConfiguredDatabaseProvider();
-  return { state: configured ? "READY" : "NOT_CONFIGURED", enabled, consecutiveFailures };
+  const configured = tokenConfigured;
+  return {
+    state: configured ? "READY" : "NOT_CONFIGURED",
+    enabled,
+    consecutiveFailures,
+    tokenConfigured,
+    configuredProviderCount,
+    quotaState: consecutiveFailures >= CIRCUIT_FAILURE_LIMIT ? "exhausted" : tokenConfigured ? "available" : "unknown",
+    lastRunAt: latestAiLog?.created_at || null,
+    lastRunStatus: latestAiLog ? (latestAiLog.status === "success" ? "success" : "error") : "idle",
+    lastError: latestAiLog?.error_message || null,
+  };
 }
 
 export function assertAiAvailable() {
@@ -53,10 +98,28 @@ export function recordAiFailure() {
 }
 
 function hasConfiguredDatabaseProvider() {
+  return getConfiguredDatabaseProviderCount() > 0;
+}
+
+function getConfiguredDatabaseProviderCount() {
   try {
-    const row = db.prepare("SELECT 1 FROM ai_providers WHERE is_active = 1 AND api_key != '' LIMIT 1").get();
-    return Boolean(row);
+    const providers = db.prepare("SELECT COUNT(*) as count FROM ai_providers WHERE is_active = 1 AND TRIM(COALESCE(api_key, '')) != ''").get() as { count: number } | undefined;
+    const globalKey = db.prepare("SELECT 1 FROM settings WHERE key = 'ai_api_key' AND TRIM(value) <> '' LIMIT 1").get();
+    const environmentKey = Boolean(config.GEMINI_API_KEY && !["MY_GEMINI_API_KEY", "dummy", "your_api_key_here"].includes(config.GEMINI_API_KEY));
+    return Number(providers?.count || 0) + (globalKey || environmentKey ? 1 : 0);
   } catch {
-    return false;
+    return 0;
+  }
+}
+
+function getLatestAiLog() {
+  try {
+    return db.prepare("SELECT created_at, status, error_message FROM ai_logs ORDER BY id DESC LIMIT 1").get() as {
+      created_at?: string;
+      status?: string;
+      error_message?: string;
+    } | null;
+  } catch {
+    return null;
   }
 }

@@ -29,6 +29,7 @@ import {
 import { io as socketIo } from "socket.io-client";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { fetchApi } from "../utils/api";
 
 interface ActivityLogItem {
   id: string;
@@ -107,13 +108,13 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
         params.append("from", d30.toISOString());
       }
 
-      const res = await fetch(`/api/system/activity-logs?${params.toString()}`, {
+      const res = await fetchApi(`/api/system/activity-logs?${params.toString()}`, {
         headers: { "Content-Type": "application/json" }
       });
 
       if (!res.ok) {
         // Fallback to legacy /api/audit-logs
-        const fallbackRes = await fetch("/api/audit-logs");
+        const fallbackRes = await fetchApi("/api/audit-logs");
         if (fallbackRes.ok) {
           const raw = await fallbackRes.json();
           const normalized: ActivityLogItem[] = raw.map((r: any) => {
@@ -203,40 +204,26 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
       });
 
       // Handler for incoming activity log
-      const handleNewActivity = (newLog: ActivityLogItem) => {
-        if (!newLog || !newLog.id) return;
-        setLogs((prev) => {
-          // Avoid duplicate entries
-          if (prev.some((item) => item.id === newLog.id)) {
-            return prev;
-          }
-          const updated = [newLog, ...prev];
-          calculateMetrics(updated);
-          return updated;
-        });
-
-        // Add highlight
+      const handleNewActivity = (notification: { id?: string }) => {
+        const logId = notification?.id;
+        if (!logId) return;
+        fetchLogs(false);
         setNewLogIds((prev) => {
           const next = new Set(prev);
-          next.add(newLog.id);
+          next.add(logId);
           return next;
         });
 
-        // Fade out highlight after 4 seconds
         setTimeout(() => {
           setNewLogIds((prev) => {
             const next = new Set(prev);
-            next.delete(newLog.id);
+            next.delete(logId);
             return next;
           });
         }, 4000);
       };
 
       s.on("activity_log_created", handleNewActivity);
-      s.on("audit_log_created", (payload: any) => {
-        if (payload && payload.id) handleNewActivity(payload);
-        else fetchLogs(false);
-      });
 
       s.on("erp_record_updated", (payload: any) => {
         // If no direct audit log payload arrived, re-fetch to get newest backend logs

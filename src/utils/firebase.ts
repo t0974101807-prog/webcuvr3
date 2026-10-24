@@ -1,5 +1,5 @@
-import { db, auth } from '../firebase';
-export { db, auth };
+import { auth } from '../firebase';
+export { auth };
 
 export enum OperationType {
   CREATE = 'create',

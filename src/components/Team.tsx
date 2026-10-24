@@ -22,8 +22,8 @@ export default function Team() {
   const [selectedMember, setSelectedMember] = useState<TeamMember | null>(null);
   const [headerSettings, setHeaderSettings] = useState({
     team_subtitle: 'Hội Đồng Luật Sư',
-    team_title: 'Đội Ngũ **Luật Sư Cộng Sự** Cấp Cao',
-    team_description: 'Hội tụ những chuyên gia luật học hàng đầu tốt nghiệp tại các trường đại học danh tiếng tại Pháp, Singapore, tận tâm và dạn dày kinh nghiệm lâm trận thực tế.'
+    team_title: 'Đội Ngũ **Luật Sư** Cấp Cao',
+    team_description: 'Hội tụ những chuyên gia luật học hàng đầu tốt nghiệp từ các trường đại học danh tiếng tại Pháp, Singapore và Việt Nam, mang tư duy chiến lược, sự tinh tế nghề nghiệp và năng lực lâm trận thực tiễn.'
   });
 
   const fetchHeaderSettings = () => {
@@ -32,8 +32,8 @@ export default function Team() {
       .then(data => {
         setHeaderSettings({
           team_subtitle: data.team_subtitle || 'Hội Đồng Luật Sư',
-          team_title: data.team_title || 'Đội Ngũ **Luật Sư Cộng Sự** Cấp Cao',
-          team_description: data.team_description || 'Hội tụ những chuyên gia luật học hàng đầu tốt nghiệp tại các trường đại học danh tiếng tại Pháp, Singapore, tận tâm và dạn dày kinh nghiệm lâm trận thực tế.'
+          team_title: data.team_title || 'Đội Ngũ **Luật Sư** Cấp Cao',
+          team_description: data.team_description || 'Hội tụ những chuyên gia luật học hàng đầu tốt nghiệp từ các trường đại học danh tiếng tại Pháp, Singapore và Việt Nam, mang tư duy chiến lược, sự tinh tế nghề nghiệp và năng lực lâm trận thực tiễn.'
         });
       })
       .catch(err => console.error('Failed to fetch team header settings', err));
@@ -127,7 +127,7 @@ export default function Team() {
   };
 
   return (
-    <section id="team" className="py-20 md:py-28 bg-[#FAF9F6] text-slate-800 overflow-hidden relative">
+    <section id="team" className="py-16 md:py-24 bg-[#FAF9F6] text-slate-800 overflow-hidden relative">
       {/* Background patterns */}
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(194,162,120,0.12),transparent_45%)] pointer-events-none"></div>
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_bottom_left,rgba(243,225,204,0.3),transparent_60%)] pointer-events-none"></div>
@@ -135,26 +135,26 @@ export default function Team() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
         
         {/* Section Header */}
-        <div className="text-center max-w-3xl mx-auto mb-20">
-          <div className="flex items-center justify-center gap-3 mb-4">
-            <span className="w-8 h-[1px] bg-[#c2a278]/50"></span>
-            <span className="text-[#c2a278] font-bold uppercase tracking-[0.25em] text-xs sm:text-sm">
+        <div className="text-center max-w-4xl mx-auto mb-12 md:mb-16">
+          <div className="flex items-center justify-center gap-3 mb-4 md:mb-5">
+            <span className="w-10 h-px bg-[#c2a278]/70"></span>
+            <span className="text-[#c2a278] font-bold uppercase tracking-[0.28em] text-[10px] sm:text-xs">
               {headerSettings.team_subtitle}
             </span>
-            <span className="w-8 h-[1px] bg-[#c2a278]/50"></span>
+            <span className="w-10 h-px bg-[#c2a278]/70"></span>
           </div>
           
-          <h2 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold tracking-tight mb-6 leading-tight whitespace-pre-line text-slate-900">
+          <h2 className="text-[2.5rem] sm:text-5xl md:text-[4.5rem] font-serif font-bold tracking-[-0.05em] mb-4 md:mb-6 leading-[0.96] text-slate-900">
             {renderHighlightedText(headerSettings.team_title)}
           </h2>
           
-          <p className="text-base sm:text-lg text-slate-600 font-light leading-relaxed max-w-2xl mx-auto whitespace-pre-line">
+          <p className="text-base sm:text-lg text-slate-600 font-light leading-relaxed max-w-3xl mx-auto whitespace-pre-line">
             {headerSettings.team_description}
           </p>
         </div>
 
         {/* Members Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-10">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
           {team.map((rawMember, index) => {
             const member = getEnrichedMember(rawMember);
             const specialtyList = member.specialties.split(',').map(s => s.trim()).filter(Boolean);
@@ -167,11 +167,11 @@ export default function Team() {
                 transition={{ duration: 0.7, delay: index * 0.15, ease: "easeOut" }}
                 viewport={{ once: true }}
                 onClick={() => setSelectedMember(member)}
-                className="group bg-white rounded-2xl overflow-hidden border border-slate-200 hover:border-[#c2a278]/50 transition-all duration-500 flex flex-col h-full shadow-md hover:shadow-xl cursor-pointer"
+                className="group bg-white/95 rounded-[28px] overflow-hidden border border-[#e9e1d4] hover:border-[#c2a278]/50 transition-all duration-500 flex flex-col h-full shadow-[0_20px_60px_-32px_rgba(15,47,61,0.25)] hover:shadow-[0_28px_70px_-32px_rgba(15,47,61,0.32)] cursor-pointer"
                 id={`team-card-${member.id}`}
               >
                 {/* Image Section */}
-                <div className="relative aspect-[4/5] overflow-hidden bg-slate-900 shrink-0">
+                <div className="relative aspect-[4/5] overflow-hidden bg-slate-900 shrink-0 rounded-t-[28px]">
                   <img
                     src={member.image}
                     alt={member.name}
@@ -181,17 +181,17 @@ export default function Team() {
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-black/30"></div>
                   
                   {/* Floating Box with Name & Title */}
-                  <div className="absolute bottom-6 left-6 right-6 bg-slate-900/90 backdrop-blur-md border border-[#c2a278]/30 px-5 py-4 rounded-md shadow-2xl transition-all duration-500 group-hover:border-[#c2a278]/60 group-hover:opacity-0 group-hover:pointer-events-none">
-                    <h3 className="font-serif text-lg md:text-xl font-bold text-amber-100/95 tracking-wide leading-snug">
+                  <div className="absolute bottom-5 left-5 right-5 bg-slate-900/75 backdrop-blur-md border border-white/15 px-4 py-3.5 rounded-xl shadow-[0_18px_30px_rgba(0,0,0,0.18)] transition-all duration-500 group-hover:border-[#c2a278]/60 group-hover:opacity-0 group-hover:pointer-events-none">
+                    <h3 className="font-serif text-lg md:text-xl font-bold text-amber-50 tracking-wide leading-snug">
                       {member.name}
                     </h3>
-                    <p className="text-[10px] sm:text-xs text-slate-300 font-sans tracking-widest uppercase font-medium mt-1 leading-snug">
+                    <p className="text-[10px] sm:text-xs text-slate-200 font-sans tracking-[0.2em] uppercase font-medium mt-1.5 leading-snug">
                       {member.title}
                     </p>
                   </div>
 
                   {/* Elegant Biography Hover Overlay */}
-                  <div className="absolute inset-0 bg-slate-950/95 backdrop-blur-md p-6 sm:p-7 flex flex-col justify-between opacity-0 group-hover:opacity-100 translate-y-6 group-hover:translate-y-0 transition-all duration-500 ease-out z-10">
+                  <div className="absolute inset-0 bg-slate-950/92 backdrop-blur-md p-6 sm:p-7 flex flex-col justify-between opacity-0 group-hover:opacity-100 translate-y-6 group-hover:translate-y-0 transition-all duration-500 ease-out z-10">
                     <div className="space-y-4">
                       <div className="border-b border-[#c2a278]/30 pb-3">
                         <h4 className="font-serif text-lg sm:text-xl font-bold text-amber-100/95 tracking-wide">
@@ -228,7 +228,7 @@ export default function Team() {
                 </div>
 
                 {/* Info Section below image */}
-                <div className="p-6 pt-2 flex-1 flex flex-col justify-between">
+                <div className="p-5 pt-4 flex-1 flex flex-col justify-between">
                   <div>
                     {/* Description Quote */}
                     {member.description && (
@@ -238,11 +238,11 @@ export default function Team() {
                     )}
 
                     {/* Specialty tags */}
-                    <div className="flex flex-wrap gap-2 mb-6">
+                    <div className="flex flex-wrap gap-2 mb-5">
                       {specialtyList.map((tag, idx) => (
                         <span 
                           key={idx}
-                          className="bg-slate-50 border border-slate-150 text-slate-700 text-[11px] font-medium px-2.5 py-1 rounded transition-colors hover:bg-amber-50 hover:text-[#8c6239] hover:border-[#c2a278]/30"
+                          className="bg-[#f8f3eb] border border-[#eadfce] text-[#6f563b] text-[10px] font-semibold px-2.5 py-1.5 rounded-full transition-colors hover:bg-[#f4e9d8] hover:text-[#8a6239] hover:border-[#c2a278]/30"
                         >
                           {tag}
                         </span>
@@ -251,8 +251,8 @@ export default function Team() {
                   </div>
 
                   {/* Bottom link */}
-                  <div className="border-t border-slate-100 pt-4 mt-auto flex items-center justify-between text-xs font-semibold tracking-wider uppercase text-[#8c6239] group-hover:text-[#c2a278] transition-colors">
-                    <span>Xem lý lịch trích ngang</span>
+                  <div className="border-t border-slate-100 pt-4 mt-auto flex items-center justify-between text-[10px] font-semibold tracking-[0.18em] uppercase text-[#8c6239] group-hover:text-[#c2a278] transition-colors">
+                    <span>Xem lý lịch</span>
                     <div className="bg-slate-50 p-1.5 rounded-full border border-slate-200 group-hover:border-[#c2a278]/40 group-hover:bg-amber-50 transition-all duration-300">
                       <ArrowUpRight size={14} />
                     </div>

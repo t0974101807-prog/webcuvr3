@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { api } from "../lib/api";
 import { io } from "socket.io-client";
 import axios from "axios";
-import { formatCaseCode } from "../utils/formatCaseCode";
+import { formatCaseCode, getCanonicalCaseCode } from "../utils/formatCaseCode";
 import { 
   Trash2, 
   RotateCcw, 
@@ -1281,7 +1281,7 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
                       <span className={`font-mono text-xs font-bold hover:underline cursor-pointer ${
                         isDarkMode ? 'text-slate-200' : 'text-slate-700'
                       }`}>
-                        {formatCaseCode(item.data.case_code || item.id)}
+                        {formatCaseCode(getCanonicalCaseCode(item.data as Record<string, unknown>))}
                       </span>
                       
                       {/* Classification Badge */}

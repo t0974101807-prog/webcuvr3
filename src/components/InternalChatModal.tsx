@@ -4,6 +4,7 @@ import { io, Socket } from "socket.io-client";
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { fetchApi } from "../utils/api";
+import { mergeInternalMessages } from "../utils/internalChat";
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -20,21 +21,31 @@ export default function InternalChatModal({ record, user, onClose, language = "v
   const [messages, setMessages] = useState<any[]>([]);
   const [newMessage, setNewMessage] = useState("");
   const [socket, setSocket] = useState<Socket | null>(null);
+  const [messagesError, setMessagesError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const recordId = record?.systemId || record?.id;
 
   useEffect(() => {
+    let active = true;
+    setMessages([]);
+    setMessagesError(null);
     if (recordId) {
       // Fetch existing messages
-      fetch(`/api/internal-messages/${recordId}`, {
+      fetchApi(`/api/internal-messages/${recordId}`, {
         headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
       })
-        .then(res => res.json())
-        .then(data => {
-          if (Array.isArray(data)) setMessages(data);
+        .then(async (response) => {
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Không thể tải tin nhắn nội bộ.");
+          if (!Array.isArray(data)) throw new Error("Phản hồi tin nhắn không hợp lệ.");
+          if (!active) return;
+          setMessages((current) => mergeInternalMessages(current, data));
+          setMessagesError(null);
         })
-        .catch(console.error);
+        .catch((error: unknown) => {
+          if (active) setMessagesError(error instanceof Error ? error.message : "Không thể tải tin nhắn nội bộ.");
+        });
 
       // Connect socket
       const s = io();
@@ -46,21 +57,21 @@ export default function InternalChatModal({ record, user, onClose, language = "v
       });
 
       s.on("receive_internal_message", (msg: any) => {
-        if (msg.record_id === recordId) {
-          setMessages(prev => {
-            const exists = prev.find(p => p.id === msg.id && msg.id);
-            if (exists) return prev;
-            return [...prev, msg];
-          });
+        if (active && String(msg.record_id) === String(recordId)) {
+          setMessages((current) => mergeInternalMessages(current, [msg]));
           // Also mark as read immediately if chat is open
           s.emit("mark_internal_messages_read", { recordId });
         }
       });
 
       return () => {
+        active = false;
         s.disconnect();
       };
     }
+    return () => {
+      active = false;
+    };
   }, [recordId]);
 
   useEffect(() => {
@@ -135,8 +146,8 @@ export default function InternalChatModal({ record, user, onClose, language = "v
               {language === "vi" ? "Không tìm thấy thông tin hồ sơ." : "Record info not found."}
             </div>
           ) : messages.length === 0 ? (
-            <div className="text-center text-slate-500 mt-10">
-              {language === "vi" ? "Chưa có tin nhắn." : "No messages yet."}
+            <div className={cn("text-center mt-10", messagesError ? "text-red-600" : "text-slate-500")} role={messagesError ? "alert" : undefined}>
+              {messagesError || (language === "vi" ? "Chưa có tin nhắn." : "No messages yet.")}
             </div>
           ) : (
             messages.map((msg, idx) => {

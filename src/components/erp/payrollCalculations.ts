@@ -1,3 +1,31 @@
+export const getPayrollTaxBrackets = (language: "vi" | "en") => [
+  {
+    label: language === "vi" ? "Đến 10 triệu" : "Up to 10M",
+    rate: 5,
+    max: 10_000_000,
+  },
+  {
+    label: language === "vi" ? "Trên 10 triệu đến 30 triệu" : "Over 10M to 30M",
+    rate: 10,
+    max: 20_000_000,
+  },
+  {
+    label: language === "vi" ? "Trên 30 triệu đến 50 triệu" : "Over 30M to 50M",
+    rate: 20,
+    max: 20_000_000,
+  },
+  {
+    label: language === "vi" ? "Trên 50 triệu đến 100 triệu" : "Over 50M to 100M",
+    rate: 30,
+    max: 50_000_000,
+  },
+  {
+    label: language === "vi" ? "Trên 100 triệu" : "Over 100M",
+    rate: 35,
+    max: Infinity,
+  },
+];
+
 export const calculatePayrollTaxes = (gross: number, dependents: number) => {
   const baseSalary = 2340000;
   const regionMinWage = 4960000;
@@ -14,19 +42,11 @@ export const calculatePayrollTaxes = (gross: number, dependents: number) => {
   const dependentDeduction = 6200000 * dependents;
   const taxableIncome = gross - insurance - personalDeduction - dependentDeduction;
   let tax = 0;
-
-  if (taxableIncome > 0) {
-    if (taxableIncome <= 10000000) {
-      tax = taxableIncome * 0.05;
-    } else if (taxableIncome <= 30000000) {
-      tax = taxableIncome * 0.1 - 500000;
-    } else if (taxableIncome <= 50000000) {
-      tax = taxableIncome * 0.2 - 3500000;
-    } else if (taxableIncome <= 80000000) {
-      tax = taxableIncome * 0.28 - 7500000;
-    } else {
-      tax = taxableIncome * 0.35 - 13100000;
-    }
+  let remainingTaxableIncome = Math.max(0, taxableIncome);
+  for (const bracket of getPayrollTaxBrackets("en")) {
+    const amount = Math.min(remainingTaxableIncome, bracket.max);
+    tax += amount * (bracket.rate / 100);
+    remainingTaxableIncome = Math.max(0, remainingTaxableIncome - bracket.max);
   }
 
   return { insurance, tax: Math.round(tax) };

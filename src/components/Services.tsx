@@ -315,7 +315,7 @@ export default function Services({ isLoggedIn = false, user, onLoginClick }: Ser
   };
 
   return (
-    <section id="services" className="py-16 md:py-24 bg-[#FAF9F6] text-slate-800 relative overflow-hidden border-y border-slate-100">
+    <section id="services" className="py-16 md:py-20 bg-[radial-gradient(circle_at_top,#fffdfa_0%,#f6f0e6_34%,#efe8df_100%)] text-slate-800 relative overflow-hidden border-y border-[#e8dfd1]">
       {/* Hidden File Input */}
       <input 
         type="file" 
@@ -325,17 +325,17 @@ export default function Services({ isLoggedIn = false, user, onLoginClick }: Ser
         accept=".pdf,.doc,.docx"
       />
 
-      {/* Background Texture */}
-      <div className="absolute inset-0 opacity-15" style={{ backgroundImage: 'radial-gradient(rgba(140,98,57,0.15) 1px, transparent 1px)', backgroundSize: '30px 30px' }}></div>
+      <div className="absolute inset-0 opacity-[0.12]" style={{ backgroundImage: 'radial-gradient(rgba(15,47,61,0.18) 1px, transparent 1px)', backgroundSize: '22px 22px' }}></div>
+      <div className="absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-white/30 to-transparent"></div>
       
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-        <div className="flex flex-col md:flex-row justify-between items-end mb-12 md:mb-20 gap-8">
+        <div className="flex flex-col md:flex-row justify-between items-end mb-10 md:mb-16 gap-6 md:gap-8">
           <div className="max-w-2xl">
             <motion.h2 
               initial={{ opacity: 0, x: -20 }}
               whileInView={{ opacity: 1, x: 0 }}
               viewport={{ once: true }}
-              className="text-[var(--color-primary)] font-semibold uppercase tracking-[0.2em] mb-4 text-xs sm:text-sm"
+              className="premium-kicker mb-3 md:mb-4"
             >
               Lĩnh Vực Hoạt Động
             </motion.h2>
@@ -344,7 +344,7 @@ export default function Services({ isLoggedIn = false, user, onLoginClick }: Ser
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
               transition={{ delay: 0.1 }}
-              className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-serif font-bold text-slate-800 leading-tight"
+              className="premium-heading text-[2.5rem] sm:text-4xl md:text-5xl lg:text-[4.25rem] font-bold text-slate-800"
             >
               <span className="text-slate-800">Đa Ngành & Chuyên Môn</span>
             </motion.h3>
@@ -354,13 +354,13 @@ export default function Services({ isLoggedIn = false, user, onLoginClick }: Ser
             whileInView={{ opacity: 1 }}
             viewport={{ once: true }}
             transition={{ delay: 0.2 }}
-            className="text-slate-600 text-base sm:text-lg max-w-md leading-relaxed"
+            className="text-slate-600 text-sm sm:text-base lg:text-lg max-w-md leading-relaxed"
           >
             Với kinh nghiệm phong phú, chúng tôi đồng hành cùng doanh nghiệp và cá nhân trong nhiều lĩnh vực khác nhau.
           </motion.p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 md:gap-6">
           {(showAll ? services : services.slice(0, 6)).map((service, index) => {
             const IconComponent = iconMap[service.icon] || Leaf;
             return (
@@ -371,7 +371,7 @@ export default function Services({ isLoggedIn = false, user, onLoginClick }: Ser
                 transition={{ duration: 0.5, delay: (index % 6) * 0.1 }}
                 viewport={{ once: true }}
                 onClick={() => navigateTo(`/linh-vuc-hoat-dong?item=${encodeURIComponent(service.title)}`)}
-                className="group relative bg-white border border-slate-200/80 p-8 rounded-2xl hover:bg-slate-50/20 hover:border-[var(--color-primary)]/20 transition-all duration-500 flex flex-col cursor-pointer hover:-translate-y-2 hover:shadow-[0_20px_40px_-15px_rgba(140,98,57,0.08)] active:scale-95"
+                className="group relative border border-[#e7e0d6] bg-[linear-gradient(180deg,rgba(255,255,255,0.96),rgba(247,241,234,0.96))] p-6 sm:p-7 rounded-[30px] flex flex-col cursor-pointer active:scale-[0.99] overflow-hidden shadow-[0_18px_48px_-34px_rgba(15,47,61,0.26)] hover:shadow-[0_24px_56px_-30px_rgba(15,47,61,0.34)] transition-all duration-300"
               >
                 {/* Upload Button for Logged In Users */}
                 {isLoggedIn && (
@@ -394,19 +394,21 @@ export default function Services({ isLoggedIn = false, user, onLoginClick }: Ser
                   </div>
                 )}
 
-                <div className="absolute top-8 right-8 opacity-0 group-hover:opacity-100 transition-opacity duration-300 transform translate-x-2 group-hover:translate-x-0">
-                  <ArrowUpRight className="text-[var(--color-accent)]" size={24} />
+                <div className="absolute top-8 right-8 opacity-0 group-hover:opacity-100 transition-all duration-300 transform translate-x-3 group-hover:translate-x-0">
+                  <div className="w-10 h-10 rounded-full bg-[rgba(200,155,47,0.12)] border border-[rgba(200,155,47,0.2)] flex items-center justify-center shadow-[0_12px_28px_rgba(15,47,61,0.08)]">
+                    <ArrowUpRight className="text-[var(--color-accent)]" size={18} />
+                  </div>
                 </div>
                 
-                <div className="w-12 h-12 rounded-full bg-[var(--color-accent)]/10 flex items-center justify-center text-[var(--color-accent)] mb-8 group-hover:scale-110 transition-transform duration-500">
+                <div className="w-12 h-12 rounded-2xl bg-[linear-gradient(135deg,rgba(200,155,47,0.18),rgba(15,47,61,0.08))] flex items-center justify-center text-[var(--color-accent)] mb-8 group-hover:scale-110 transition-transform duration-500 shadow-inner shadow-[rgba(15,47,61,0.04)]">
                   <IconComponent size={28} />
                 </div>
                 
-                <h4 className="text-2xl font-serif font-bold text-slate-800 mb-4 group-hover:text-[var(--color-primary)] transition-colors">
+                <h4 className="text-[1.6rem] font-serif font-bold text-slate-800 mb-3 group-hover:text-[var(--color-primary)] transition-colors tracking-[-0.03em]">
                   {service.title}
                 </h4>
                 
-                <p className="text-slate-500 leading-relaxed group-hover:text-slate-600 transition-colors mb-6 flex-grow">
+                <p className="text-slate-500 leading-relaxed group-hover:text-slate-600 transition-colors mb-5 flex-grow text-sm sm:text-[0.95rem]">
                   {service.description}
                 </p>
 

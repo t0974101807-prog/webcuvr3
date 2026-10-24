@@ -6,32 +6,31 @@ import Services from './components/Services';
 import LegalServices from './components/LegalServices';
 import Team from './components/Team';
 import ClientTestimonials from './components/ClientTestimonials';
-import Recruitment from './components/Recruitment';
 import News from './components/News';
-import Contact from './components/Contact';
 import Footer from './components/Footer';
 import LoginModal from './components/LoginModal';
 import ChangePasswordModal from './components/ChangePasswordModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import LegalDocumentsManager from './components/LegalDocumentsManager';
-import CourtFeeCalculator from './components/CourtFeeCalculator';
 import { fetchApi } from './utils/api';
-import AboutPage from './components/AboutPage';
-import ToolsPage from './components/ToolsPage';
 import RecruitmentTeaser from './components/RecruitmentTeaser';
 import ContactTeaser from './components/ContactTeaser';
-import PracticeAreasPage from './components/PracticeAreasPage';
-import ServicesPage from './components/ServicesPage';
-
-import QRProfileViewer from './components/QRProfileViewer';
-import GlobalAIAssistant from './components/GlobalAIAssistant';
 import BottomLeftContacts from './components/BottomLeftContacts';
 import { useApp } from './context/AppContext';
+import { isExternalAccount, isInternalManagementAccount } from './utils/accountType';
 
 // Load authenticated workspaces only when their route is opened.
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
 const ERP = lazy(() => import('./components/ERP'));
 const ClientPortal = lazy(() => import('./components/ClientPortal'));
+const AboutPage = lazy(() => import('./components/AboutPage'));
+const PracticeAreasPage = lazy(() => import('./components/PracticeAreasPage'));
+const ServicesPage = lazy(() => import('./components/ServicesPage'));
+const ToolsPage = lazy(() => import('./components/ToolsPage'));
+const Recruitment = lazy(() => import('./components/Recruitment'));
+const Contact = lazy(() => import('./components/Contact'));
+const QRProfileViewer = lazy(() => import('./components/QRProfileViewer'));
+const GlobalAIAssistant = lazy(() => import('./components/GlobalAIAssistant'));
+const VideoMeetingModal = lazy(() => import('./components/VideoMeetingModal').then(module => ({ default: module.VideoMeetingModal })));
 
 const LoadingSpinner = () => (
   <div className="flex items-center justify-center min-h-screen bg-slate-50">
@@ -48,6 +47,35 @@ function App() {
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [view, setView] = useState('landing');
   const [qrId, setQrId] = useState('');
+  const [meetingInvite, setMeetingInvite] = useState<{ roomName: string; inviteToken: string } | null>(null);
+
+  const navigate = (nextView: string, path: string) => {
+    setView(nextView);
+    window.history.pushState({}, '', path);
+  };
+
+  const safeReadStoredUser = () => {
+    try {
+      const raw = localStorage.getItem('current_user');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const hasPersistedSession = (() => {
+    try {
+      return !!localStorage.getItem('current_user');
+    } catch {
+      return false;
+    }
+  })();
+  const effectiveUser = currentUser || (hasPersistedSession ? safeReadStoredUser() : null);
+  const passwordResetRequired = Boolean(effectiveUser?.password_reset_required);
+  const isExternalUser = isExternalAccount(effectiveUser);
+  const isAdminRole = isInternalManagementAccount(effectiveUser);
 
   useEffect(() => {
     try {
@@ -64,6 +92,12 @@ function App() {
       if (path.startsWith('/qr/') || path.startsWith('/case-qr/')) {
         setView('qr');
         setQrId(path.split('/')[2]);
+      } else if (path === '/meeting') {
+        const params = new URLSearchParams(window.location.search);
+        const roomName = params.get('room') || '';
+        const inviteToken = params.get('invite') || '';
+        setMeetingInvite(roomName && inviteToken ? { roomName, inviteToken } : null);
+        setView('meeting');
       } else if (path.startsWith('/cms') || path.startsWith('/quan-tri-noi-dung') || path.startsWith('/admin')) {
         if (path.startsWith('/admin')) {
           window.history.replaceState({}, '', '/cms');
@@ -98,28 +132,48 @@ function App() {
   const handleLoginSuccess = (u: any) => {
     setCurrentUser(u);
     setShowLogin(false);
-    const role = String(u?.role || '').toLowerCase();
-    const isAdminRole = ['admin', 'director', 'deputydirector', 'deputy_director', 'controller', 'manager', 'head_of_department'].includes(role) || String(u?.username || '').toLowerCase() === 'admin';
-
-    const accountType = String(u?.account_type || u?.accountType || '').toUpperCase();
-    const isExternalUser = accountType === 'CUSTOMER' || accountType === 'PARTNER' || ['client', 'customer', 'partner'].includes(role);
+    setShowChangePassword(false);
+    const isAdminRole = isInternalManagementAccount(u);
+    const isExternalUser = isExternalAccount(u);
     if (isExternalUser) {
-      setView('client_portal');
-      window.history.pushState({}, '', '/client-portal');
+      navigate('client_portal', '/client-portal');
     } else if (isAdminRole) {
-      setView('admin');
-      window.history.pushState({}, '', '/cms');
+      navigate('admin', '/cms');
     } else {
-      setView('erp');
-      window.history.pushState({}, '', '/erp');
+      navigate('erp', '/erp');
     }
   };
 
   const handleLogout = async () => {
+    setShowChangePassword(false);
     await logout();
-    setView('landing');
-    window.history.pushState({}, '', '/');
+    navigate('landing', '/');
   };
+
+  useEffect(() => {
+    if (passwordResetRequired) setShowChangePassword(true);
+  }, [passwordResetRequired]);
+
+  const passwordChangeDialog = effectiveUser && (showChangePassword || passwordResetRequired)
+    ? (
+      <ChangePasswordModal
+        isOpen={true}
+        forced={passwordResetRequired}
+        user={effectiveUser}
+        onClose={() => setShowChangePassword(false)}
+        onPasswordChanged={() => setCurrentUser({ ...effectiveUser, password_reset_required: 0 })}
+      />
+    )
+    : null;
+
+  useEffect(() => {
+    if (isLoading || !effectiveUser) return;
+    if (view === 'erp' && isExternalUser) {
+      navigate('client_portal', '/client-portal');
+    } else if (view === 'admin' && !isAdminRole) {
+      navigate(isExternalUser ? 'client_portal' : 'erp', isExternalUser ? '/client-portal' : '/erp');
+    }
+  }, [effectiveUser, isAdminRole, isExternalUser, isLoading, view]);
 
   if (isLoading) {
     return <LoadingSpinner />;
@@ -128,13 +182,34 @@ function App() {
   if (view === 'qr') {
     return (
       <ErrorBoundary>
-        <QRProfileViewer profileId={qrId} />
+        <Suspense fallback={<LoadingSpinner />}>
+          <QRProfileViewer profileId={qrId} />
+        </Suspense>
+        {passwordChangeDialog}
+      </ErrorBoundary>
+    );
+  }
+
+  if (view === 'meeting') {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={<LoadingSpinner />}>
+          <VideoMeetingModal
+            isOpen={true}
+            onClose={() => navigate('landing', '/')}
+            initialRoomTitle="Cuộc họp trực tuyến"
+            initialRoomName={meetingInvite?.roomName}
+            meetingInviteToken={meetingInvite?.inviteToken}
+            currentUser={effectiveUser ? { name: effectiveUser.name, role: effectiveUser.role, avatar: effectiveUser.avatar } : undefined}
+          />
+        </Suspense>
+        {passwordChangeDialog}
       </ErrorBoundary>
     );
   }
 
   if (view === 'admin') {
-    if (!currentUser) {
+    if (!effectiveUser) {
       return (
         <div className="flex items-center justify-center h-screen bg-slate-50 flex-col gap-4">
           <p className="text-gray-600 font-medium tracking-wide">Bạn cần đăng nhập để truy cập quản trị.</p>
@@ -145,22 +220,26 @@ function App() {
         </div>
       );
     }
+    if (!isAdminRole) return <LoadingSpinner />;
     return (
       <ErrorBoundary>
         <Suspense fallback={<LoadingSpinner />}>
-          <AdminDashboard 
-            user={currentUser} 
-            onUpdateUser={setCurrentUser} 
-            onBack={() => { setView('landing'); window.history.pushState({}, '', '/'); }} 
+          <AdminDashboard
+            user={effectiveUser}
+            onUpdateUser={setCurrentUser}
+            onBack={() => navigate('landing', '/')}
           />
         </Suspense>
-        <GlobalAIAssistant currentUser={currentUser} />
+        <Suspense fallback={null}>
+          <GlobalAIAssistant currentUser={effectiveUser} />
+        </Suspense>
+        {passwordChangeDialog}
       </ErrorBoundary>
     );
   }
 
   if (view === 'erp') {
-    if (!currentUser) {
+    if (!effectiveUser) {
        return (
         <div className="flex items-center justify-center h-screen bg-slate-50 flex-col gap-4">
           <p className="text-gray-600 font-medium tracking-wide">Vui lòng đăng nhập vào không gian làm việc.</p>
@@ -171,26 +250,27 @@ function App() {
         </div>
       );
     }
+    if (isExternalUser) return <LoadingSpinner />;
     return (
       <ErrorBoundary>
         <Suspense fallback={<LoadingSpinner />}>
-          <ERP 
-            user={currentUser}
+          <ERP
+            user={effectiveUser}
             onUpdateUser={setCurrentUser}
-            onBack={() => { setView('landing'); window.history.pushState({}, '', '/'); }}
+            onBack={() => navigate('landing', '/')}
             onChangePasswordClick={() => setShowChangePassword(true)}
           />
         </Suspense>
-        <GlobalAIAssistant currentUser={currentUser} />
-        {showChangePassword && (
-          <ChangePasswordModal isOpen={true} user={currentUser} onClose={() => setShowChangePassword(false)} />
-        )}
+        <Suspense fallback={null}>
+          <GlobalAIAssistant currentUser={effectiveUser} />
+        </Suspense>
+        {passwordChangeDialog}
       </ErrorBoundary>
     );
   }
 
   if (view === 'client_portal') {
-    if (!currentUser) {
+    if (!effectiveUser) {
        return (
         <div className="flex items-center justify-center h-screen bg-slate-50 flex-col gap-4 text-center px-4">
           <p className="text-gray-600 font-medium tracking-wide">Vui lòng đăng nhập để truy cập Cổng Khách Hàng.</p>
@@ -205,15 +285,20 @@ function App() {
       <ErrorBoundary>
         <Suspense fallback={<LoadingSpinner />}>
           <ClientPortal
-            user={currentUser}
-            onBack={() => { setView('landing'); window.history.pushState({}, '', '/'); }}
+            user={effectiveUser}
+            onBack={() => navigate('landing', '/')}
           />
         </Suspense>
-        <GlobalAIAssistant currentUser={currentUser} />
+        <Suspense fallback={null}>
+          <GlobalAIAssistant currentUser={effectiveUser} />
+        </Suspense>
         <BottomLeftContacts />
+        {passwordChangeDialog}
       </ErrorBoundary>
     );
   }
+
+  const shouldShowGlobalAi = ['admin', 'erp', 'client_portal'].includes(view) && !!currentUser;
 
   return (
     <ErrorBoundary>
@@ -223,9 +308,9 @@ function App() {
           user={currentUser}
           onLoginClick={() => setShowLogin(true)}
           onLogout={handleLogout}
-          onDashboardClick={() => { setView('admin'); window.history.pushState({}, '', '/cms'); }}
-          onWorkClick={() => { setView('erp'); window.history.pushState({}, '', '/erp'); }}
-          onClientPortalClick={() => { setView('client_portal'); window.history.pushState({}, '', '/client-portal'); }}
+          onDashboardClick={() => navigate('admin', '/cms')}
+          onWorkClick={() => navigate('erp', '/erp')}
+          onClientPortalClick={() => navigate('client_portal', '/client-portal')}
           onChangePasswordClick={() => setShowChangePassword(true)}
           isLanding={view === 'landing'}
         />
@@ -243,15 +328,19 @@ function App() {
               <div id="contact"><ContactTeaser /></div>
             </>
           )}
-          {view === 'gioi_thieu' && <AboutPage />}
-          {view === 'linh_vuc_hoat_dong' && <PracticeAreasPage />}
-          {view === 'dich_vu' && <ServicesPage />}
-          {view === 'cong_cu' && <ToolsPage user={currentUser} />}
-          {view === 'tuyen_dung' && <Recruitment />}
-          {view === 'lien_he' && <Contact />}
+          {view === 'gioi_thieu' && <Suspense fallback={<LoadingSpinner />}><AboutPage /></Suspense>}
+          {view === 'linh_vuc_hoat_dong' && <Suspense fallback={<LoadingSpinner />}><PracticeAreasPage /></Suspense>}
+          {view === 'dich_vu' && <Suspense fallback={<LoadingSpinner />}><ServicesPage /></Suspense>}
+          {view === 'cong_cu' && <Suspense fallback={<LoadingSpinner />}><ToolsPage user={currentUser} /></Suspense>}
+          {view === 'tuyen_dung' && <Suspense fallback={<LoadingSpinner />}><Recruitment /></Suspense>}
+          {view === 'lien_he' && <Suspense fallback={<LoadingSpinner />}><Contact /></Suspense>}
         </main>
         <Footer />
-        <GlobalAIAssistant currentUser={currentUser} />
+        {shouldShowGlobalAi && (
+          <Suspense fallback={null}>
+            <GlobalAIAssistant currentUser={currentUser} />
+          </Suspense>
+        )}
         <BottomLeftContacts />
         {showLogin && (
           <LoginModal 
@@ -260,9 +349,7 @@ function App() {
             onLoginSuccess={handleLoginSuccess} 
           />
         )}
-        {showChangePassword && (
-          <ChangePasswordModal isOpen={true} user={currentUser} onClose={() => setShowChangePassword(false)} />
-        )}
+        {passwordChangeDialog}
       </div>
     </ErrorBoundary>
   );

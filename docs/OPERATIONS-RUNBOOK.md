@@ -1,11 +1,16 @@
 # LEGAL OS – MASTER OPERATIONS RUNBOOK
 
+> **Applicability:** This is a general target-state runbook. The current deployment
+> is a single SQLite-backed API pod; it has no PostgreSQL, Redis, or dedicated
+> worker deployment. Do not follow scaling or service-restart steps for components
+> that are not installed. See [SQLite deployment](./SQLITE-DEPLOYMENT.md).
+
 ## 1. Incident Classification & Severity Levels
 | Level | Criteria | Response Time | Action |
 |---|---|---|---|
 | **P1** | Core API down, DB unreachable, active data loss, security breach | < 15 minutes | Halt all non-essential deployments, notify Incident Commander, initiate immediate mitigation. |
-| **P2** | Major feature degraded, elevated p99 latency (> 3s), multiple backend pods restarting | < 30 minutes | Review telemetry, trigger HPA scale-up, or rollback release. |
-| **P3** | Third-party AI provider outage, async worker backlog, non-critical background task failure | < 2 hours | Circuit breaker automatically switches to fallback mode; notify AI team. |
+| **P2** | Major feature degraded, elevated p99 latency (> 3s), API pod restarting | < 30 minutes | Review telemetry and coordinate with the cluster owner; SQLite deployment cannot be scaled horizontally. |
+| **P3** | Third-party AI provider outage or non-critical background task failure | < 2 hours | Check the specific integration; a dedicated queue worker is not deployed. |
 | **P4** | Informational metric alert, minor UI cosmetic issue | Next business day | Log ticket in sprint backlog. |
 
 ---

@@ -192,6 +192,7 @@ export class SystemDataAccess {
     includeTrashed?: boolean;
     canViewAll?: boolean;
     userName?: string;
+    recordAccessFilter?: (record: RecordItem) => boolean;
     sortBy?: string;
     limit?: number;
     cursorPayload?: any;
@@ -222,7 +223,7 @@ export class SystemDataAccess {
       if (options.canViewAll === false && options.userName) {
         const name = options.userName;
         const matchesAssignee = r.mainAssignee === name || r.client === name || (r as any).relatedStaff?.includes(name);
-        if (!matchesAssignee) return false;
+        if (!matchesAssignee && !options.recordAccessFilter?.(r)) return false;
       }
 
       if (options.search && options.search.trim()) {

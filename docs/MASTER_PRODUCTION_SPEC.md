@@ -1,6 +1,11 @@
 # LEGAL OS – MASTER PRODUCTION PLATFORM SPECIFICATION
 ## TOÀN DIỆN CẤU TRÚC HẠ TẦNG: DOCKER + KUBERNETES + CI/CD + SECURITY + AI RESILIENCY + DATABASE HA + OBSERVABILITY + DR RUNBOOK
 
+> **Trạng thái triển khai:** Tài liệu này mô tả kiến trúc mục tiêu, không phải
+> cấu hình đang chạy. Ứng dụng hiện dùng SQLite với một API replica; PostgreSQL,
+> Redis và worker riêng không thuộc deployment hiện tại. Xem
+> [SQLite deployment](./SQLITE-DEPLOYMENT.md) và các manifest đang được kiểm soát.
+
 ---
 
 ## MỤC LỤC
@@ -114,7 +119,6 @@ RUN npm ci --only=production
 
 # Chỉ sao chép bundle code đã compile từ Stage 1
 COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/server.ts ./server.ts
 
 # Chỉ định quyền sở hữu cho non-root user
 RUN chown -R nodejs:nodejs /app
@@ -125,7 +129,7 @@ EXPOSE 3000
 
 # Khai báo Healthcheck tĩnh nội bộ cho Container
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-  CMD node -e "fetch('http://localhost:3000/api/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"
+  CMD node -e "fetch('http://localhost:3000/health/ready').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"
 
 # Lệnh khởi chạy Graceful
 CMD ["node", "dist/server.cjs"]
@@ -185,7 +189,7 @@ services:
     environment:
       - NODE_ENV=production
       - DATABASE_URL=postgresql://legal_user:${DB_PASSWORD}@postgres:5432/legal_db?sslmode=disable
-      - REDIS_URL=redis://:password@redis:6379/0
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
     networks:
       - legal_os_frontend
       - legal_os_backend

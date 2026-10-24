@@ -31,7 +31,7 @@ export default function LiveChatModal({ record, users, onClose, language = "vi" 
     if (vid) {
       setVisitorId(vid);
       // Fetch existing messages
-      fetch(`/api/live-messages/${vid}`, {
+      fetchApi(`/api/live-messages/${vid}`, {
         headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
       })
         .then(res => res.json())

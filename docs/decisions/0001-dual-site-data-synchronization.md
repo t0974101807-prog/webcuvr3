@@ -45,6 +45,9 @@ operational evidence below are not yet implemented or verified.
   sites acknowledge the delete sequence and all older queued or in-flight
   batches are resolved. A site that has fallen behind that acknowledgement
   watermark must reconcile from the hub before it can submit changes.
+- Tombstone acknowledgements must identify the current site-membership epoch.
+  A retired, restored, or reimaged site must reconcile from a current hub
+  checkpoint before it can serve synchronized data or submit queued writes.
 - Attachment bytes are immutable blobs addressed by their SHA-256 digest.
   Records reference those blobs, with reference changes ordered by hub
   sequence. A blob may be collected only when no current or retained record
@@ -74,7 +77,9 @@ operational evidence below are not yet implemented or verified.
    rejoin/reconciliation steps, and who is authorized to promote a site.
 6. Approve peer authentication, encryption in transit and at rest, key custody,
    audit retention, and measurable RPO/RTO for legal data.
-7. Rehearse backup/restore, initial bootstrap, offline queues, deletion,
+7. Define a maximum offline-queue age. A site that exceeds it must complete a
+   full hub reconciliation before its old queue is eligible for submission.
+8. Rehearse backup/restore, initial bootstrap, offline queues, deletion,
    attachment conflicts, hub failover, and failback using sanitized data on an
    approved staging environment.
 

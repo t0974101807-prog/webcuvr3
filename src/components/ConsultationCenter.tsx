@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { fetchApi } from '../utils/api';
 import { io } from 'socket.io-client';
+import YeastarSoftphone from './YeastarSoftphone';
 import { 
   Phone, PhoneOff, PhoneCall, PhoneIncoming, Search, Clock, Play, Pause,
   Volume2, VolumeX, Mic, MicOff, Settings, Check, RefreshCw, Trash2, X, Plus, Star,
@@ -77,6 +78,7 @@ export default function ConsultationCenter({
   // State hooks
   const [callLogs, setCallLogs] = useState<CallLog[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [showRealSoftphone, setShowRealSoftphone] = useState(false);
   
   // New Appointment Form state
   const [showAddAppointment, setShowAddAppointment] = useState(false);
@@ -219,106 +221,12 @@ export default function ConsultationCenter({
     setAppointments(prev => prev.filter(appointment => appointment.id !== id));
   };
 
-  // Click to Call simulation
+  // Open the server-backed softphone; do not create a synthetic call record here.
   const handleInitiateCall = (phone: string, name: string) => {
-    if (!phone) return;
+    if (!phone.trim()) return;
     setTargetPhone(phone);
-    setTargetName(name || "Khách hàng chưa rõ danh tính");
-    setIsDialing(true);
-    setIsCallActive(false);
-    setActiveCallTime(0);
-    setLiveTranscript([]);
-    setActiveConsultationNote('');
-    setCallStatusText(language === 'vi' ? 'Đang kết nối tổng đài...' : 'Connecting gateway...');
-
-    // Clear previous timers
-    if (callTimer.current) clearInterval(callTimer.current);
-
-    // Simulate dialing connection in 2 seconds
-    setTimeout(() => {
-      setIsDialing(false);
-      setIsCallActive(true);
-      setCallStatusText(language === 'vi' ? 'Đã kết nối - Đang đàm thoại & Ghi âm' : 'Connected - Recording active');
-      
-      const transcripts = [
-        "Nhân viên: Kính chào quý khách, tôi có thể hỗ trợ gì cho anh/chị hôm nay ạ?",
-        `Khách hàng: Chào bạn, tôi đang có thắc mắc liên quan đến vấn đề ${activeCategory.toLowerCase()}.`,
-        "Nhân viên: Dạ vâng, quý khách vui lòng mô tả chi tiết sự việc, thời gian xảy ra và các giấy tờ hiện có để tôi ghi nhận.",
-        "Khách hàng: Sự việc xảy ra từ đầu năm nay, tôi đã có biên bản hòa giải cấp cơ sở nhưng không thành, đối phương vẫn tiếp tục lấn chiếm đất.",
-        "Nhân viên: Dạ tôi hiểu rồi, trường hợp này biên bản hòa giải cơ sở không thành là điều kiện bắt buộc để khởi kiện tranh chấp quyền sử dụng đất ra Tòa án nhân dân cấp huyện nơi có đất."
-      ];
-
-      let step = 0;
-      setLiveTranscript([transcripts[0]]);
-
-      callTimer.current = setInterval(() => {
-        setActiveCallTime(prev => {
-          const nextSec = prev + 1;
-          // Stagger transcript lines based on call duration
-          if (nextSec % 8 === 0 && step < transcripts.length - 1) {
-            step++;
-            setLiveTranscript(t => [...t, transcripts[step]]);
-          }
-          return nextSec;
-        });
-      }, 1000);
-    }, 2000);
-  };
-
-  // End active call
-  const handleEndCall = () => {
-    if (callTimer.current) {
-      clearInterval(callTimer.current);
-      callTimer.current = null;
-    }
-    setIsCallActive(false);
-    setIsDialing(false);
-
-    // Generate call log record
-    if (targetPhone) {
-      const now = new Date();
-      const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')} - ${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}/${now.getFullYear()}`;
-      
-      const newLog: CallLog = {
-        id: `call-custom-${Date.now()}`,
-        name: targetName || "Khách hàng mới",
-        phone: targetPhone,
-        type: "outgoing",
-        duration: activeCallTime || 12,
-        timestamp: timeStr,
-        hasRecording: true,
-        staffName: user?.name || "Luật sư Chuyên viên",
-        staffRole: user?.role || "Chuyên viên",
-        branch: user?.branch || "Trụ sở chính",
-        status: "connected",
-        category: activeCategory,
-        consultationNote: activeConsultationNote || "Khách hàng gọi điện trao đổi thông tin tư vấn sơ bộ về vụ việc đất đai/hợp đồng.",
-        transcript: liveTranscript.join("\n")
-      };
-
-      const updatedLogs = [newLog, ...callLogs];
-      saveCallLogs(updatedLogs);
-
-      // Save call to central SQLite DB & emit real-time socket event
-      try {
-        fetchApi('/api/calls', {
-          method: 'POST',
-          body: JSON.stringify(newLog)
-        }).then(() => loadCallsFromApi()).catch(e => console.error("Save call API err:", e));
-
-        fetchApi('/api/calls/active', {
-          method: 'POST',
-          body: JSON.stringify({ ...newLog, status: 'ended' })
-        }).catch(e => {});
-      } catch (e) {}
-
-      // Auto add to customers list if they don't exist
-      addPhoneToCRM(targetPhone, targetName);
-    }
-
-    setTargetPhone('');
-    setTargetName('');
-    setActiveCallTime(0);
+    setTargetName(name || "");
+    setShowRealSoftphone(true);
   };
 
   // QC Rating Evaluation Save Handler for Leadership & Controllers
@@ -351,18 +259,17 @@ export default function ConsultationCenter({
   const addPhoneToCRM = async (phone: string, name: string) => {
     try {
       // Simulate adding to CRM database if backend route exists
-      const res = await fetch("/api/clients");
+      const res = await fetchApi("/api/clients");
       if (res.ok) {
         const data = await res.json();
         const exists = data.some((c: any) => c.phone === phone);
         if (!exists) {
-          await fetch("/api/users", {
+          await fetchApi("/api/users", {
             method: "POST",
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               username: phone,
               name: name || "Khách hàng mới từ cuộc gọi",
-              password: `Pass_${phone}`,
               role: "client",
               phone: phone
             })
@@ -836,28 +743,17 @@ export default function ConsultationCenter({
               </div>
 
               {/* Action dial trigger */}
-              {!isCallActive && !isDialing ? (
-                <button
-                  type="button"
-                  onClick={() => handleInitiateCall(targetPhone, targetName)}
-                  disabled={!targetPhone}
-                  className={`w-full py-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 text-white shadow-md transition-all cursor-pointer ${
-                    targetPhone ? 'bg-indigo-600 hover:bg-indigo-700 hover:scale-[1.01]' : 'bg-slate-300 cursor-not-allowed'
-                  }`}
-                >
-                  <PhoneCall size={15} />
-                  {language === 'vi' ? 'KÍCH HOẠT CLICK TO CALL' : 'TRIGGER CLICK TO CALL'}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleEndCall}
-                  className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 hover:scale-[1.01] transition-all cursor-pointer"
-                >
-                  <PhoneOff size={15} />
-                  {language === 'vi' ? 'GÁC MÁY / KẾT THÚC' : 'HANG UP / END CALL'}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => handleInitiateCall(targetPhone, targetName)}
+                disabled={!targetPhone.trim()}
+                className={`w-full py-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 text-white shadow-md transition-all ${
+                  targetPhone.trim() ? 'bg-indigo-600 hover:bg-indigo-700 hover:scale-[1.01]' : 'bg-slate-300 cursor-not-allowed'
+                }`}
+              >
+                <PhoneCall size={15} />
+                {language === 'vi' ? 'MỞ SOFTPHONE ĐỂ GỌI' : 'OPEN SOFTPHONE'}
+              </button>
             </div>
           </div>
 
@@ -883,19 +779,18 @@ export default function ConsultationCenter({
                 </div>
                 <div>
                   <h4 className={`font-serif font-bold text-sm ${isCallActive || isDialing ? 'text-white' : 'text-slate-900'}`}>
-                    {isCallActive ? (language === 'vi' ? 'Đàm thoại Trực tiếp' : 'Live Call Active') : isDialing ? (language === 'vi' ? 'Đang gọi...' : 'Dialing...') : (language === 'vi' ? 'Sẵn sàng tiếp nhận cuộc gọi' : 'Softphone Ready')}
+                    {isCallActive ? (language === 'vi' ? 'Đàm thoại Trực tiếp' : 'Live Call Active') : isDialing ? (language === 'vi' ? 'Đang gọi...' : 'Dialing...') : (language === 'vi' ? 'Softphone tổng đài' : 'Telephony softphone')}
                   </h4>
                   <p className={`text-[11px] font-mono font-medium ${isCallActive || isDialing ? 'text-slate-400' : 'text-slate-500'}`}>
-                    IP:{user?.extension || "101"} @ PBX.HOST.LAW • Gateway: <span className="uppercase font-bold text-indigo-600">{selectedGateway}</span>
+                    {language === 'vi' ? 'Trạng thái cấu hình được kiểm tra trong softphone.' : 'Gateway status is checked by the softphone.'}
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
                 {!isCallActive && !isDialing && (
-                  <span className="px-2.5 py-1 rounded-full text-[10px] font-bold font-mono bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                    Sẵn sàng (Rảnh)
+                  <span className="px-2.5 py-1 rounded-full text-[10px] font-bold font-mono bg-slate-100 text-slate-700 border border-slate-200 flex items-center gap-1.5">
+                    {language === 'vi' ? 'Chưa bắt đầu cuộc gọi' : 'No call started'}
                   </span>
                 )}
                 {isCallActive && (
@@ -925,7 +820,7 @@ export default function ConsultationCenter({
                         <Phone size={14} className="text-indigo-600" />
                         {language === 'vi' ? 'Bàn Phím Quay Số Nhanh (Numpad)' : 'Quick Dial Numpad'}
                       </span>
-                      <span className="text-[10px] font-mono text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded font-bold">SIP READY</span>
+                      <span className="text-[10px] font-mono text-slate-600 bg-slate-100 px-2 py-0.5 rounded font-bold">SOFTPHONE</span>
                     </div>
 
                     {/* Phone Display Input */}
@@ -966,8 +861,9 @@ export default function ConsultationCenter({
                     {/* Quick Call Action Button */}
                     <button
                       type="button"
-                      onClick={() => handleInitiateCall(targetPhone || "0903123456", targetName || "Khách hàng Hotline")}
-                      className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 cursor-pointer"
+                      onClick={() => handleInitiateCall(targetPhone, targetName)}
+                      disabled={!targetPhone.trim()}
+                      className="w-full py-2.5 bg-emerald-600 enabled:hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 text-white rounded-lg font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95"
                     >
                       <PhoneCall size={14} />
                       {language === 'vi' ? 'Gọi Ngay qua Yeastar Trunk' : 'Call via Yeastar Trunk'}

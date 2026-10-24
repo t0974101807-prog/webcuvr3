@@ -59,6 +59,14 @@ export function mapRoleToDb(role: string | undefined): string {
     case 'accountant':
     case 'kế toán':
       return 'accountant';
+    case 'hr_admin':
+    case 'hr admin':
+    case 'hành chính nhân sự':
+    case 'hành chính - nhân sự':
+    case 'hành chính & nhân sự':
+    case 'hanh chinh nhan su':
+    case 'hanh chinh - nhan su':
+      return 'hr_admin';
     case 'editor':
     case 'biên tập viên':
       return 'editor';

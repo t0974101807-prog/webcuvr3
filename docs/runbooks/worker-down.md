@@ -1,15 +1,7 @@
-# Runbook: Async Worker Down (P2)
+# Dedicated Worker Status
 
-## Symptoms
-- Background tasks (PDF generation, OCR scanning, export archiving) remain in `QUEUED` state without progressing.
-
-## Investigation & Commands
-1. Check worker deployment:
-   ```bash
-   kubectl get pods -n legal-os -l app=legal-os-worker
-   kubectl logs -n legal-os -l app=legal-os-worker --tail=100
-   ```
-
-## Mitigation
-- Restart worker pods: `kubectl rollout restart deployment/legal-os-worker -n legal-os`.
-- Scale workers if queue depth is growing: `kubectl scale deployment/legal-os-worker -n legal-os --replicas=5`.
+A dedicated asynchronous worker entrypoint and Kubernetes Deployment are not
+implemented in the current configuration. Do not use worker restart or scaling
+commands from older runbooks. If a UI reports work queued for a worker, capture
+the affected operation IDs and escalate; restarting the API will not create a
+queue consumer. See [SQLite deployment](../SQLITE-DEPLOYMENT.md).

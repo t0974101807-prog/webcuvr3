@@ -246,7 +246,7 @@ export default function Contact() {
   });
 
   return (
-    <section id="contact" className="py-20 md:py-28 bg-[#FAF9F6] relative overflow-hidden">
+    <section id="contact" className="py-20 md:py-28 bg-[radial-gradient(circle_at_top_left,#ffffff_0%,#f7f2eb_48%,#efe7dc_100%)] relative overflow-hidden">
       {/* Visual background aesthetics */}
       <div className="absolute top-0 right-0 w-[450px] h-[450px] bg-[var(--color-primary)]/5 rounded-full blur-3xl -translate-y-1/3 translate-x-1/3 -z-10" />
       <div className="absolute bottom-0 left-0 w-[400px] h-[400px] bg-[var(--color-accent)]/5 rounded-full blur-3xl translate-y-1/3 -translate-x-1/3 -z-10" />

@@ -5,12 +5,15 @@ import fs from "fs";
 import { systemLogs } from "../../server";
 import db from "../../db/database";
 import { getAdminFirestore } from "../../firebaseAdmin";
-import { auth, checkResourceAccess, requirePermission, requireRoles } from "../../middleware/auth";
+import { auth, checkResourceAccess, requireAdmin, requirePermission, requireRoles } from "../../middleware/auth";
 import { mapRoleToDb } from "../../utils/role";
 import { MemoryMonitor } from "../../services/MemoryMonitor";
+import { getLanTopologySnapshot, testLanDeviceConnection } from "../../services/LanTopologyMonitor";
+import { lanTopologySettings } from "../../services/LanTopologySettings";
+import { isSecretEncryptionReady } from "../../services/secretEncryption";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
 import { SystemDataAccess } from "../../system/data-access/SystemDataAccess";
-import { deduplicateDashboardStatsRecords, filterDashboardStatsRecords } from "./dashboardStats";
+import { getDashboardStatsRecords, summarizeDashboardRecords } from "./dashboardStats";
 import { hostResourceSampler, resolveSqliteDatabasePath } from "../../services/HostResourceSampler";
 import { DEFAULT_BRAND_IDENTITY, normalizeBrandIdentity } from "../../utils/brandIdentity";
 import qaEvaluationRoutes from "./qa.routes";
@@ -23,6 +26,94 @@ import { isValidPrometheusBearerToken, renderPrometheusProcessMetrics } from "./
 const router = Router();
 const firestoreDb = getAdminFirestore();
 router.use(qaEvaluationRoutes);
+
+router.get("/lan-topology", requireSystemMonitorAccess, async (_req, res) => {
+  try {
+    const snapshot = await getLanTopologySnapshot(lanTopologySettings.getRuntimeConfig());
+    return res.json({ success: true, data: snapshot });
+  } catch (error) {
+    console.error("GET /system/lan-topology error:", error);
+    return res.status(500).json({ success: false, error: "Unable to load LAN topology monitoring." });
+  }
+});
+
+router.get("/lan-topology/devices", requireAdmin, (_req, res) => {
+  try {
+    return res.json({
+      success: true,
+      data: {
+        ...lanTopologySettings.listDevices(),
+        encryptionReady: isSecretEncryptionReady(),
+      },
+    });
+  } catch (error) {
+    console.error("GET /system/lan-topology/devices error:", error);
+    return res.status(500).json({ success: false, error: "Unable to load LAN device settings." });
+  }
+});
+
+router.post("/lan-topology/devices", requireAdmin, async (req, res) => {
+  if (!isSecretEncryptionReady()) {
+    return res.status(503).json({
+      success: false,
+      code: "LAN_SECRET_ENCRYPTION_UNAVAILABLE",
+      error: "Server-side secret encryption is not configured.",
+    });
+  }
+
+  let connectionDraft;
+  let requestTimeoutMs: number;
+  try {
+    const currentConfig = lanTopologySettings.getRuntimeConfig();
+    requestTimeoutMs = currentConfig.requestTimeoutMs;
+    connectionDraft = lanTopologySettings.validateDevice(req.body);
+  } catch (error) {
+    return res.status(422).json({
+      success: false,
+      code: "INVALID_LAN_DEVICE",
+      error: error instanceof Error ? error.message : "Invalid LAN device configuration.",
+    });
+  }
+
+  try {
+    await testLanDeviceConnection(connectionDraft.device, connectionDraft.community, requestTimeoutMs);
+  } catch {
+    console.warn("[LanTopology] An administrator's SNMP connection check failed.", {
+      host: connectionDraft.device.host,
+      port: connectionDraft.device.port,
+    });
+    return res.status(422).json({
+      success: false,
+      code: "SNMP_DEVICE_UNREACHABLE",
+      error: "Không thể kết nối SNMP. Kiểm tra IP, cổng 161/UDP, community chỉ-đọc và quyền SNMP trên thiết bị.",
+    });
+  }
+
+  try {
+    const device = lanTopologySettings.addDevice(req.body);
+    return res.status(201).json({ success: true, data: device });
+  } catch (error) {
+    console.error("POST /system/lan-topology/devices error:", error);
+    return res.status(500).json({ success: false, error: "Unable to save LAN device settings." });
+  }
+});
+
+router.delete("/lan-topology/devices/:deviceId", requireAdmin, (req, res) => {
+  try {
+    lanTopologySettings.removeDevice(req.params.deviceId);
+    return res.json({ success: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message === "Device was not found.") {
+      return res.status(404).json({ success: false, code: "LAN_DEVICE_NOT_FOUND", error: message });
+    }
+    if (message === "Device identifier is invalid.") {
+      return res.status(400).json({ success: false, code: "INVALID_LAN_DEVICE_ID", error: message });
+    }
+    console.error("DELETE /system/lan-topology/devices error:", error);
+    return res.status(500).json({ success: false, error: "Unable to remove LAN device settings." });
+  }
+});
 
 // Store memory alerts realistically based on actual events if any
 let activeAlerts: any[] = [];
@@ -50,16 +141,13 @@ function getEffectiveSystemUser(req: any) {
 router.get("/dashboard/overview", requireSystemMonitorAccess, (req: any, res: any) => {
   try {
     const currentUser = getEffectiveSystemUser(req);
-    const visibleRecords = filterDashboardStatsRecords(SystemDataAccess.getAllRecords()).filter((record: any) => {
-      const status = String(record.status || "").trim().toLowerCase();
-      return record.deleted !== true && record.is_deleted !== true && status !== "trashed" && status !== "đã xóa";
-    });
+    const dashboardStatsRecords = getDashboardStatsRecords(SystemDataAccess.getAllRecords());
     const role = mapRoleToDb(currentUser?.role);
-    const records = deduplicateDashboardStatsRecords(visibleRecords.filter((record: any) => {
+    const records = dashboardStatsRecords.filter((record: any) => {
       const recordId = String(record.id || record.systemId || "").trim();
       if (!recordId) return false;
       return checkResourceAccess(currentUser, "record", recordId);
-    }));
+    });
     const clients = SharedDirectoryService.listClients();
     const personnel = SharedDirectoryService.listPersonnel({ includeAdmins: true, includePartners: true });
 
@@ -69,7 +157,8 @@ router.get("/dashboard/overview", requireSystemMonitorAccess, (req: any, res: an
       viewer: { id: currentUser?.id ?? null, role },
       records,
       counts: {
-        records: records.length,
+        records: dashboardStatsRecords.length,
+        recordStats: summarizeDashboardRecords(dashboardStatsRecords),
         clients: clients.length,
         personnel: personnel.length,
         auditLogs: (db.prepare("SELECT COUNT(*) as count FROM audit_logs").get() as { count: number }).count
@@ -636,6 +725,9 @@ router.post("/sync-override", requireInternalRoleAccess("admin", "director", "co
       }
 
       const remoteData = docSnap.data();
+      if (!remoteData) {
+        return res.status(404).json({ success: false, error: "Remote document data is unavailable" });
+      }
 
       if (tableName === "cases") {
         db.prepare("INSERT OR REPLACE INTO cases (id, name, client, fee) VALUES (?, ?, ?, ?)")
@@ -1085,7 +1177,8 @@ router.get("/memory", requireSystemMonitorAccess, (req: any, res: any) => {
       container: {
         memoryCurrent: current.memoryCurrent,
         memoryLimit: current.memoryLimit,
-        memoryPercent: current.memoryPercent
+        memoryPercent: current.memoryPercent,
+        memorySource: current.memorySource
       },
       system: {
         total: os.totalmem(),

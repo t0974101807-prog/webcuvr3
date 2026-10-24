@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { io } from 'socket.io-client';
 import { filterNonAdminPersonnel } from '../utils/personnelFilters';
 import { fetchApi } from '../utils/api';
 
@@ -37,6 +38,7 @@ export function usePersonnel() {
           return nameA.localeCompare(nameB, 'vi');
         });
         if (isMounted) setPersonnel(filtered);
+        if (isMounted) setError(null);
       } catch (err) {
         console.error('Error fetching personnel:', err);
         if (isMounted) setError(err instanceof Error ? err : new Error(String(err)));
@@ -45,8 +47,13 @@ export function usePersonnel() {
       }
     };
 
+    const socket = io();
+    socket.on('users_updated', loadPersonnel);
     void loadPersonnel();
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+      socket.disconnect();
+    };
   }, []);
 
   return { personnel, loading, error };

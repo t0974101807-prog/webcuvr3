@@ -1,5 +1,11 @@
 # Legal OS – Production Architecture & System Topography
 
+> **Deployment status:** This topology is a proposal, not the deployed configuration.
+> The application currently uses SQLite with one API pod; a worker, PostgreSQL,
+> and Redis are not part of the active deployment. See
+> [SQLite deployment](./SQLITE-DEPLOYMENT.md) and the checked-in Compose/Kubernetes
+> manifests for the current configuration.
+
 ## 1. High-Level Architecture Topology
 
 ```

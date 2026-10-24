@@ -6,7 +6,7 @@ metadata:
   labels:
     app: legal-os
 spec:
-  minAvailable: 2
+  maxUnavailable: 1
   selector:
     matchLabels:
       app: legal-os

@@ -51,3 +51,15 @@ test("startup imports reject collections outside the supported allowlist", () =>
     /Unsupported Firestore startup sync table\(s\): unknown/,
   );
 });
+
+test("requires explicit direction and realtime flags before enabling listeners", () => {
+  assert.equal(isFirestoreRealtimeSyncEnabled({ FIRESTORE_REALTIME_SYNC: "true" }), false);
+  assert.equal(isFirestoreRealtimeSyncEnabled({
+    FIRESTORE_STARTUP_SYNC_DIRECTION: "sqlite_to_firestore",
+    FIRESTORE_REALTIME_SYNC: "true",
+  }), false);
+  assert.equal(isFirestoreRealtimeSyncEnabled({
+    FIRESTORE_STARTUP_SYNC_DIRECTION: "firestore_to_sqlite",
+    FIRESTORE_REALTIME_SYNC: "1",
+  }), false);
+});

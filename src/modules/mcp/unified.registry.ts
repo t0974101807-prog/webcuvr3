@@ -1,6 +1,9 @@
 import db from "../../db/database";
 import { mcpToolsRegistry as iotToolsRegistry, executeMcpTool as executeIotTool, checkMcpPermission, logMcpAudit } from "../iot/mcp.server";
 import { AgentMemoryService } from "../ai/memory.service";
+import { consumeMcpConfirmation, issueMcpConfirmation } from "./confirmation";
+import { checkResourceAccess } from "../../middleware/auth";
+import { mapRoleToDb } from "../../utils/role";
 
 export type McpRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 export type McpDomain = 'CASE' | 'CLIENT' | 'DOCUMENT' | 'LEGAL' | 'CONSULTATION' | 'CALL' | 'TASK' | 'FINANCE' | 'HR' | 'MEMORY' | 'IOT' | 'SYSTEM' | 'AUDIT';
@@ -19,11 +22,63 @@ export interface UnifiedMcpTool {
     properties: Record<string, any>;
     required?: string[];
   };
-  handler: (args: any, context: { userEmail: string; userRole: string }) => Promise<any>;
+  handler: (args: any, context: { userEmail: string; userRole: string; actor?: any }) => Promise<any>;
+}
+
+function canAccessCase(context: { actor?: any }, caseId: string) {
+  return Boolean(context.actor && checkResourceAccess(context.actor, "record", String(caseId)));
+}
+
+function canAccessMemoryEntity(context: { actor?: any }, entityType: string | null, entityId: string) {
+  if (entityType === "CASE") {
+    const caseExists = db.prepare("SELECT id FROM cases WHERE id = ?").get(entityId);
+    return Boolean(caseExists && canAccessCase(context, entityId));
+  }
+
+  if (entityType === "CLIENT") {
+    const client = db.prepare("SELECT id, name FROM clients WHERE id = ?").get(entityId) as { id: string; name: string } | undefined;
+    if (!client) return false;
+    const cases = db.prepare("SELECT id FROM cases WHERE client = ? OR client LIKE ? LIMIT 50")
+      .all(client.name, `%${client.id}%`) as { id: string }[];
+    return cases.some(caseItem => canAccessCase(context, String(caseItem.id)));
+  }
+
+  return false;
+}
+
+function canAccessFinance(actor: any): boolean {
+  const role = mapRoleToDb(actor?.role);
+  if (!role) return false;
+
+  try {
+    const permission = db.prepare("SELECT manageFinance FROM role_permissions WHERE role = ?")
+      .get(role) as { manageFinance?: number } | undefined;
+    return Boolean(permission?.manageFinance) || role === "admin" || role === "director";
+  } catch (error) {
+    console.error("[MCP Authorization] Failed to load finance permission:", error);
+    return false;
+  }
 }
 
 // Global Unified MCP Tool Registry
 export const unifiedMcpRegistry: Record<string, UnifiedMcpTool> = {};
+
+export function requestUnifiedMcpConfirmation(
+  toolName: string,
+  args: Record<string, any>,
+  context: { userEmail: string; userRole: string; actor?: any }
+) {
+  const tool = unifiedMcpRegistry[toolName];
+  if (!tool) return { success: false, error: { code: "NOT_FOUND", message: "MCP tool not found." } };
+  if (!checkMcpPermission(context.userRole, tool.requiredPermission)) {
+    return { success: false, error: { code: "FORBIDDEN", message: "Insufficient MCP permission." } };
+  }
+  if (!(tool.confirmationRequired || tool.riskLevel === "HIGH" || tool.riskLevel === "CRITICAL")) {
+    return { success: false, error: { code: "NOT_REQUIRED", message: "This tool does not require confirmation." } };
+  }
+  const confirmation = issueMcpConfirmation({ actor: context.userEmail, tool: toolName, args });
+  return { success: true, tool: toolName, ...confirmation };
+}
 
 // Register all existing IoT tools into the unified registry with IOT domain
 for (const [toolName, iotTool] of Object.entries(iotToolsRegistry)) {
@@ -61,12 +116,29 @@ unifiedMcpRegistry["search_memories"] = {
     required: ["query"]
   },
   handler: async (args, context) => {
+    const requestedEntityId = String(args.entity_id || "").trim();
+    if (requestedEntityId) {
+      const matchingCase = db.prepare("SELECT id FROM cases WHERE id = ?").get(requestedEntityId);
+      const matchingClient = matchingCase ? undefined : db.prepare("SELECT id FROM clients WHERE id = ?").get(requestedEntityId);
+      if (!matchingCase && !matchingClient || !canAccessMemoryEntity(context, matchingCase ? "CASE" : "CLIENT", requestedEntityId)) {
+        return { success: false, error: { code: "FORBIDDEN", message: "Bạn không có quyền truy cập ký ức của thực thể này." } };
+      }
+    }
+
     const results = AgentMemoryService.recallMemories({
       query: args.query || "",
       user_email: context.userEmail,
       memory_types: args.memory_type ? [args.memory_type] : undefined,
       category: args.category,
-      entity_id: args.entity_id,
+      entity_id: requestedEntityId || undefined,
+      memory_filter: memory => {
+        if (memory.user_email !== context.userEmail && memory.user_email !== "system") return false;
+        if (!memory.entity_id) {
+          return memory.user_email === context.userEmail || ["SYSTEM", "LAW"].includes(memory.entity_type || "");
+        }
+        if (requestedEntityId && memory.entity_id !== requestedEntityId) return false;
+        return canAccessMemoryEntity(context, memory.entity_type || null, memory.entity_id);
+      },
       limit: args.limit || 5
     });
 
@@ -141,12 +213,15 @@ unifiedMcpRegistry["get_case_memory"] = {
     required: ["case_id"]
   },
   handler: async (args, context) => {
+    if (!canAccessCase(context, String(args.case_id))) {
+      return { success: false, error: { code: "FORBIDDEN", message: "Bạn không có quyền truy cập ký ức hồ sơ này." } };
+    }
     const memories = db.prepare(`
       SELECT id, title, content, summary, memory_type, importance_score, created_at, tags
       FROM ai_agent_memories
-      WHERE (entity_id = ? OR content LIKE ?) AND status = 'active'
+      WHERE entity_id = ? AND status = 'active'
       ORDER BY importance_score DESC, id DESC
-    `).all(args.case_id, `%${args.case_id}%`) as any[];
+    `).all(args.case_id) as any[];
 
     return {
       success: true,
@@ -203,11 +278,15 @@ unifiedMcpRegistry["search_cases"] = {
     const term = `%${args.query}%`;
     const cases = db.prepare("SELECT id, name, client, fee FROM cases WHERE name LIKE ? OR client LIKE ? OR id LIKE ? LIMIT ?")
       .all(term, term, term, args.limit || 10) as any[];
+    const accessibleCases = cases.filter((caseItem) => canAccessCase(context, String(caseItem.id)));
+    const financeCases = canAccessFinance(context.actor)
+      ? accessibleCases
+      : accessibleCases.map(({ fee: _fee, ...caseItem }) => caseItem);
 
     return {
       success: true,
-      count: cases.length,
-      cases
+      count: financeCases.length,
+      cases: financeCases
     };
   }
 };
@@ -231,16 +310,29 @@ unifiedMcpRegistry["get_case"] = {
     if (!c) {
       return { success: false, error: `Không tìm thấy hồ sơ có mã ${args.case_id}` };
     }
+    if (!canAccessCase(context, String(c.id))) {
+      return { success: false, error: { code: "FORBIDDEN", message: "Bạn không có quyền truy cập hồ sơ này." } };
+    }
+    const caseData = { ...c };
+    if (!canAccessFinance(context.actor)) delete caseData.fee;
 
-    const tasks = db.prepare("SELECT id, title, deadline, status FROM tasks WHERE employee_id = ? OR title LIKE ? LIMIT 5")
-      .all(c.id, `%${c.id}%`) as any[];
+    const taskAssignees = [context.actor?.id, context.actor?.username, context.actor?.name]
+      .filter((value): value is string | number => value !== undefined && value !== null && String(value).trim() !== "")
+      .map(String);
+    const tasks = taskAssignees.length > 0
+      ? db.prepare(`
+          SELECT id, title, deadline, status FROM tasks
+          WHERE title LIKE ? AND employee_id IN (${taskAssignees.map(() => "?").join(", ")})
+          LIMIT 5
+        `).all(`%${c.id}%`, ...taskAssignees) as any[]
+      : [];
 
     const schedules = db.prepare("SELECT id, date, location, note FROM court_schedule WHERE case_id = ?")
       .all(c.id) as any[];
 
     return {
       success: true,
-      case: c,
+      case: caseData,
       related_tasks: tasks,
       court_schedules: schedules
     };
@@ -265,8 +357,12 @@ unifiedMcpRegistry["search_clients"] = {
   },
   handler: async (args, context) => {
     const term = `%${args.query}%`;
-    const clients = db.prepare("SELECT id, name, phone FROM clients WHERE name LIKE ? OR phone LIKE ? LIMIT ?")
+    const candidates = db.prepare("SELECT id, name, phone FROM clients WHERE name LIKE ? OR phone LIKE ? LIMIT ?")
       .all(term, term, args.limit || 10) as any[];
+    const clients = candidates.filter((client) => {
+      const linkedCases = db.prepare("SELECT id FROM cases WHERE client = ? OR client LIKE ? LIMIT 50").all(client.name, `%${client.id}%`) as { id: string }[];
+      return linkedCases.some((caseItem) => canAccessCase(context, String(caseItem.id)));
+    });
 
     return {
       success: true,
@@ -296,17 +392,28 @@ unifiedMcpRegistry["get_client"] = {
       return { success: false, error: `Không tìm thấy khách hàng ID ${args.client_id}` };
     }
 
-    const clientCases = db.prepare("SELECT id, name, fee FROM cases WHERE client = ? OR client LIKE ?")
+    const candidateCases = db.prepare("SELECT id, name, fee FROM cases WHERE client = ? OR client LIKE ?")
       .all(client.name, `%${client.id}%`) as any[];
+    const clientCases = candidateCases.filter((caseItem) => canAccessCase(context, String(caseItem.id)));
+    if (clientCases.length === 0) {
+      return { success: false, error: { code: "FORBIDDEN", message: "Bạn không có quyền truy cập hồ sơ của khách hàng này." } };
+    }
 
-    const clientInvoices = db.prepare("SELECT id, case_id, amount, status, created FROM invoices WHERE client_id = ?")
-      .all(client.id) as any[];
+    const accessibleCaseIds = new Set(clientCases.map((caseItem) => String(caseItem.id)));
+    const financeAccess = canAccessFinance(context.actor);
+    const visibleCases = financeAccess
+      ? clientCases
+      : clientCases.map(({ fee: _fee, ...caseItem }) => caseItem);
+    const clientInvoices = financeAccess
+      ? (db.prepare("SELECT id, case_id, amount, status, created FROM invoices WHERE client_id = ?").all(client.id) as any[])
+        .filter((invoice) => accessibleCaseIds.has(String(invoice.case_id)))
+      : undefined;
 
     return {
       success: true,
       client,
-      cases: clientCases,
-      invoices: clientInvoices
+      cases: visibleCases,
+      ...(clientInvoices ? { invoices: clientInvoices } : {})
     };
   }
 };
@@ -332,7 +439,9 @@ unifiedMcpRegistry["search_laws"] = {
     const docs = db.prepare(`
       SELECT id, title, document_number, issue_date, effective_date, agency, category, summary, content
       FROM legal_documents
-      WHERE title LIKE ? OR document_number LIKE ? OR content LIKE ? OR summary LIKE ?
+      WHERE (title LIKE ? OR document_number LIKE ? OR content LIKE ? OR summary LIKE ?)
+        AND LOWER(TRIM(COALESCE(status, ''))) NOT IN ('nháp', 'draft')
+        AND UPPER(COALESCE(document_number, '')) NOT LIKE 'AI-%'
       LIMIT ?
     `).all(term, term, term, term, args.limit || 8) as any[];
 
@@ -489,8 +598,12 @@ unifiedMcpRegistry["get_mcp_tools"] = {
 export async function executeUnifiedMcpTool(
   toolName: string,
   args: any,
-  context: { userEmail: string; userRole: string }
+  context: { userEmail: string; userRole: string; actor?: any }
 ): Promise<any> {
+  if (!context?.userEmail || !context?.userRole) {
+    return { success: false, error: { code: "UNAUTHENTICATED", message: "Authenticated MCP actor is required." } };
+  }
+  args = args && typeof args === "object" && !Array.isArray(args) ? args : {};
   const tool = unifiedMcpRegistry[toolName];
   if (!tool) {
     return {
@@ -515,21 +628,29 @@ export async function executeUnifiedMcpTool(
   }
 
   // 2. Check High-Risk confirmation
-  if (tool.confirmationRequired && !args.confirmed) {
-    return {
-      success: false,
-      requireConfirmation: true,
-      riskLevel: tool.riskLevel,
-      message: `Hành động này có mức rủi ro '${tool.riskLevel}' và yêu cầu người dùng xác nhận rõ ràng trước khi thực thi.`
-    };
+  if (tool.confirmationRequired || tool.riskLevel === "HIGH" || tool.riskLevel === "CRITICAL") {
+    const confirmationToken = typeof args.confirmationToken === "string" ? args.confirmationToken : "";
+    if (!confirmationToken || !consumeMcpConfirmation({ token: confirmationToken, actor: context.userEmail, tool: toolName, args })) {
+      if (tool.auditEnabled) {
+        logMcpAudit(context.userEmail, "Unified-LegalOS-Agent", toolName, null, JSON.stringify(redactMcpData(args || {})), "Confirmation required", false);
+      }
+      return {
+        success: false,
+        requireConfirmation: true,
+        riskLevel: tool.riskLevel,
+        message: `Hành động này có mức rủi ro '${tool.riskLevel}' và yêu cầu người dùng xác nhận rõ ràng trước khi thực thi.`
+      };
+    }
+    args.confirmed = true;
   }
 
   const startTime = Date.now();
   let result: any;
-  let isSuccess = true;
+  let isSuccess = false;
 
   try {
     result = await tool.handler(args, context);
+    isSuccess = result?.success !== false && !result?.requireConfirmation;
   } catch (err: any) {
     isSuccess = false;
     result = {
@@ -550,8 +671,8 @@ export async function executeUnifiedMcpTool(
       "Unified-LegalOS-Agent",
       toolName,
       args.device_id || args.case_id || args.client_id || null,
-      JSON.stringify(args || {}),
-      JSON.stringify(result || {}),
+      JSON.stringify({ keys: Object.keys(args || {}), entityId: args.device_id || args.case_id || args.client_id || null }),
+      JSON.stringify({ success: isSuccess, errorCode: result?.error?.code || null }),
       isSuccess
     );
   }
@@ -565,4 +686,13 @@ export async function executeUnifiedMcpTool(
       timestamp: new Date().toISOString()
     }
   };
+}
+
+function redactMcpData(value: any): any {
+  if (Array.isArray(value)) return value.map(redactMcpData);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+    if (/api.?key|password|secret|token|credential/i.test(key)) return [key, "[redacted]"];
+    return [key, redactMcpData(item)];
+  }));
 }

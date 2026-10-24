@@ -36,7 +36,6 @@ export function useWebSocketCallListener({
       socket = io();
 
       socket.on("connect", () => {
-        console.log("[useWebSocketCallListener] Telephony socket connected");
       });
 
       if (onDialing) {

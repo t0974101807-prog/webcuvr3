@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { jsPDF } from "jspdf";
 import html2canvas from "html2canvas";
+import DOMPurify from "dompurify";
 
 export interface DocumentExporterProps {
   title: string;
@@ -86,7 +87,7 @@ export default function DocumentExporter({
   const renderContent = () => {
     // Check if content looks like HTML
     if (content.trim().startsWith("<") && content.trim().endsWith(">")) {
-      return <div dangerouslySetInnerHTML={{ __html: content }} />;
+      return <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(content) }} />;
     }
     
     // Otherwise, render text with paragraph breaks
@@ -358,7 +359,7 @@ export default function DocumentExporter({
       let cleanText = "";
       if (content.trim().startsWith("<")) {
         const tempDiv = document.createElement("div");
-        tempDiv.innerHTML = content;
+        tempDiv.innerHTML = DOMPurify.sanitize(content);
         cleanText = tempDiv.innerText || tempDiv.textContent || "";
       } else {
         cleanText = content;
@@ -393,7 +394,7 @@ ${signer}
         let cleanText = "";
         if (content.trim().startsWith("<")) {
           const tempDiv = document.createElement("div");
-          tempDiv.innerHTML = content;
+          tempDiv.innerHTML = DOMPurify.sanitize(content);
           cleanText = tempDiv.innerText || "";
         } else {
           cleanText = content;

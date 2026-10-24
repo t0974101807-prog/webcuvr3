@@ -1,0 +1,11 @@
+export { ModuleShell, type ModuleShellProps } from "./ModuleShell";
+export { DashboardModule } from "./DashboardModule";
+export { CRMModule } from "./CRMModule";
+export { ConsultationModule } from "./ConsultationModule";
+export { LegalCaseModule } from "./LegalCaseModule";
+export { DocumentCenterModule } from "./DocumentCenterModule";
+export { WorkflowModule } from "./WorkflowModule";
+export { AIPlatformModule } from "./AIPlatformModule";
+export { FinanceModule } from "./FinanceModule";
+export { HRModule } from "./HRModule";
+export { AdminModule } from "./AdminModule";

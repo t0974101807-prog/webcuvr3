@@ -1,5 +1,9 @@
+import { randomBytes } from "node:crypto";
 import db from "../../db/database";
 import { mapRoleToDb } from "../../utils/role";
+import { hashDeviceApiKey } from "./deviceApiKey";
+import { mqttTransport, MqttTransportError } from "./mqttTransport";
+import { consumeMcpConfirmation } from "../mcp/confirmation";
 
 // Initialize additional tables for MCP ESP Device Management if they don't exist
 try {
@@ -12,8 +16,8 @@ try {
       ip_address TEXT,
       location TEXT,
       device_type TEXT NOT NULL, -- 'esp32_cam', 'weather_station', 'rfid_reader', 'led_display'
-      status TEXT DEFAULT 'online', -- 'online', 'offline', 'warning'
-      last_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
+      status TEXT DEFAULT 'offline', -- 'online', 'offline', 'warning'
+      last_seen DATETIME,
       api_key TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
@@ -33,22 +37,22 @@ try {
     db.exec("ALTER TABLE iot_devices ADD COLUMN protocol TEXT DEFAULT 'MQTT'");
   }
   if (!columnNames.includes("wifi_status")) {
-    db.exec("ALTER TABLE iot_devices ADD COLUMN wifi_status TEXT DEFAULT 'connected'");
+    db.exec("ALTER TABLE iot_devices ADD COLUMN wifi_status TEXT DEFAULT 'unknown'");
   }
   if (!columnNames.includes("mqtt_status")) {
-    db.exec("ALTER TABLE iot_devices ADD COLUMN mqtt_status TEXT DEFAULT 'connected'");
+    db.exec("ALTER TABLE iot_devices ADD COLUMN mqtt_status TEXT DEFAULT 'unknown'");
   }
   if (!columnNames.includes("rssi")) {
-    db.exec("ALTER TABLE iot_devices ADD COLUMN rssi INTEGER DEFAULT -65");
+    db.exec("ALTER TABLE iot_devices ADD COLUMN rssi INTEGER");
   }
   if (!columnNames.includes("cpu_usage")) {
-    db.exec("ALTER TABLE iot_devices ADD COLUMN cpu_usage REAL DEFAULT 15.2");
+    db.exec("ALTER TABLE iot_devices ADD COLUMN cpu_usage REAL");
   }
   if (!columnNames.includes("memory_usage")) {
-    db.exec("ALTER TABLE iot_devices ADD COLUMN memory_usage REAL DEFAULT 42.1");
+    db.exec("ALTER TABLE iot_devices ADD COLUMN memory_usage REAL");
   }
   if (!columnNames.includes("uptime")) {
-    db.exec("ALTER TABLE iot_devices ADD COLUMN uptime INTEGER DEFAULT 3600");
+    db.exec("ALTER TABLE iot_devices ADD COLUMN uptime INTEGER");
   }
   if (!columnNames.includes("gpio_schema")) {
     db.exec("ALTER TABLE iot_devices ADD COLUMN gpio_schema TEXT");
@@ -108,7 +112,7 @@ try {
 
   // Seed default GPIOs for default devices if empty
   const gpioCount = db.prepare("SELECT COUNT(*) as cnt FROM device_gpio").get() as { cnt: number };
-  if (gpioCount.cnt === 0) {
+  if (gpioCount.cnt === 0 && process.env.IOT_DEMO_DATA === "true") {
     const insertGpio = db.prepare(`
       INSERT OR IGNORE INTO device_gpio (device_id, pin, type, name, mode, readable, writable, unit, current_value)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -130,7 +134,7 @@ try {
 
   // Seed default firmwares if empty
   const fwCount = db.prepare("SELECT COUNT(*) as cnt FROM device_firmware").get() as { cnt: number };
-  if (fwCount.cnt === 0) {
+  if (fwCount.cnt === 0 && process.env.IOT_DEMO_DATA === "true") {
     db.prepare(`
       INSERT OR IGNORE INTO device_firmware (version, model, description, url)
       VALUES 
@@ -252,6 +256,74 @@ export interface McpTool {
   handler: (args: any, context: { userEmail: string; userRole: string }) => Promise<any>;
 }
 
+async function executeRelayCommand(deviceId: unknown, pin: unknown, state: unknown) {
+  if (typeof deviceId !== "string" || typeof pin !== "number" || !Number.isInteger(pin) || pin < 0) {
+    return { success: false, status: "INVALID_RELAY_COMMAND", message: "Thiết bị và chân GPIO không hợp lệ." };
+  }
+  const requestedState = typeof state === "string" ? state.toUpperCase() : "";
+  if (requestedState !== "ON" && requestedState !== "OFF") {
+    return { success: false, status: "INVALID_RELAY_STATE", message: "Trạng thái relay chỉ nhận ON hoặc OFF." };
+  }
+
+  const pinConfig = db.prepare("SELECT type, name, writable FROM device_gpio WHERE device_id = ? AND pin = ?")
+    .get(deviceId, pin) as { type: string; name: string; writable: number } | undefined;
+  if (!pinConfig) {
+    return { success: false, status: "GPIO_NOT_CONFIGURED", message: `Chân GPIO ${pin} chưa được cấu hình.` };
+  }
+  if (pinConfig.writable !== 1 || pinConfig.type.toLowerCase() !== "relay") {
+    return { success: false, status: "GPIO_NOT_WRITABLE_RELAY", message: `Chân GPIO ${pin} không phải relay có thể ghi.` };
+  }
+
+  try {
+    const acknowledgement = await mqttTransport.sendDeviceCommand({
+      deviceId,
+      action: "RELAY_SET",
+      payload: { pin, state: requestedState }
+    });
+    if (acknowledgement.status === "failed") {
+      return {
+        success: false,
+        status: "DEVICE_COMMAND_FAILED",
+        commandId: acknowledgement.commandId,
+        message: acknowledgement.message || "Thiết bị từ chối lệnh relay."
+      };
+    }
+
+    const acknowledgedState = acknowledgement.result?.state;
+    if (typeof acknowledgedState !== "string" || acknowledgedState.toUpperCase() !== requestedState) {
+      return {
+        success: false,
+        status: "COMMAND_ACK_STATE_MISMATCH",
+        commandId: acknowledgement.commandId,
+        message: "ACK hoàn tất không chứa trạng thái relay khớp; trạng thái lưu chưa được cập nhật."
+      };
+    }
+
+    db.prepare("UPDATE device_gpio SET current_value = ? WHERE device_id = ? AND pin = ?")
+      .run(acknowledgedState.toUpperCase(), deviceId, pin);
+    return {
+      success: true,
+      status: "COMMAND_ACKNOWLEDGED",
+      commandId: acknowledgement.commandId,
+      device_id: deviceId,
+      pin,
+      name: pinConfig.name,
+      state: acknowledgedState.toUpperCase(),
+      completedAt: acknowledgement.completedAt
+    };
+  } catch (error) {
+    if (!(error instanceof MqttTransportError)) throw error;
+    return {
+      success: false,
+      status: error.code === "MQTT_NOT_CONFIGURED" ? "COMMAND_TRANSPORT_NOT_CONFIGURED"
+        : error.code === "MQTT_COMMAND_TIMEOUT" || error.code === "MQTT_COMMAND_OUTCOME_UNKNOWN"
+          ? "COMMAND_OUTCOME_UNKNOWN"
+          : error.code,
+      message: error.message
+    };
+  }
+}
+
 export const mcpToolsRegistry: Record<string, McpTool> = {
   // ================= DEVICE TOOLS =================
   discover_devices: {
@@ -266,41 +338,13 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
       }
     },
     handler: async (args, context) => {
-      // Simulate discovering devices
-      const discovered = [
-        {
-          id: "DEV-ESP32-LIVING-01",
-          name: "ESP32 Cảm Biến Phòng Khách",
-          mac_address: "A4:CF:12:89:66:99",
-          ip_address: "192.168.1.130",
-          model: "ESP32",
-          firmware: "1.0.5",
-          location: "Phòng khách Tầng 1"
-        },
-        {
-          id: "DEV-ESP8266-KITCHEN-01",
-          name: "ESP8266 Điều Khiển Thiết Bị Bếp",
-          mac_address: "A4:CF:12:89:66:A1",
-          ip_address: "192.168.1.131",
-          model: "ESP8266",
-          firmware: "1.0.0",
-          location: "Khu vực Pantry"
-        }
-      ];
-
-      // Filter out already registered devices
-      const existing = db.prepare("SELECT id FROM iot_devices").all() as { id: string }[];
-      const existingIds = new Set(existing.map(d => d.id));
-      const newDevices = discovered.filter(d => !existingIds.has(d.id));
-
       return {
-        success: true,
-        scanned: true,
-        count: newDevices.length,
-        devices: newDevices,
-        message: newDevices.length > 0 
-          ? `Đã tìm thấy ${newDevices.length} thiết bị ESP mới trong mạng.` 
-          : "Không tìm thấy thiết bị ESP mới nào chưa đăng ký."
+        success: false,
+        scanned: false,
+        count: 0,
+        devices: [],
+        status: "DISCOVERY_NOT_CONFIGURED",
+        message: "Chưa cấu hình giao thức dò tìm mạng cho thiết bị. Đăng ký thiết bị theo ID hoặc cấu hình bộ điều khiển discovery trước khi quét."
       };
     }
   },
@@ -391,9 +435,23 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
         };
       }
 
+      const existingDevice = db.prepare("SELECT api_key FROM iot_devices WHERE id = ?").get(args.device_id) as { api_key: string | null } | undefined;
+      const suppliedApiKey = typeof args.api_key === "string" ? args.api_key.trim() : "";
+      if (suppliedApiKey && suppliedApiKey.length < 32) {
+        return { success: false, message: "API key thiết bị phải có ít nhất 32 ký tự." };
+      }
+      const generatedApiKey = suppliedApiKey || (existingDevice ? "" : randomBytes(32).toString("base64url"));
+      const storedApiKey = generatedApiKey
+        ? hashDeviceApiKey(generatedApiKey)
+        : existingDevice?.api_key?.startsWith("sha256:")
+          ? existingDevice.api_key
+          : existingDevice?.api_key
+            ? hashDeviceApiKey(existingDevice.api_key)
+            : hashDeviceApiKey(randomBytes(32).toString("base64url"));
+
       db.prepare(`
         INSERT INTO iot_devices (id, name, model, mac_address, ip_address, location, device_type, api_key, status, last_seen)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'online', CURRENT_TIMESTAMP)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'offline', NULL)
         ON CONFLICT(id) DO UPDATE SET
           name=excluded.name,
           model=excluded.model,
@@ -402,8 +460,8 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
           location=excluded.location,
           device_type=excluded.device_type,
           api_key=excluded.api_key,
-          status='online',
-          last_seen=CURRENT_TIMESTAMP
+          status='offline',
+          last_seen=NULL
       `).run(
         args.device_id,
         args.name,
@@ -412,7 +470,7 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
         args.ip_address || '',
         args.location || 'Chưa định vị',
         args.device_type || 'generic',
-        args.api_key || 'mcp_secret_' + Math.floor(Math.random() * 1000)
+        storedApiKey
       );
 
       logDeviceActivity(args.device_id, 'INFO', `Đăng ký thiết bị thành công qua MCP bởi ${context.userEmail}`);
@@ -420,7 +478,8 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
       return {
         success: true,
         device_id: args.device_id,
-        message: `Đăng ký thiết bị IoT '${args.name}' thành công.`
+        ...(generatedApiKey ? { api_key: generatedApiKey } : {}),
+        message: `Đăng ký thiết bị IoT '${args.name}' thành công. Thiết bị ở trạng thái offline cho tới khi gửi heartbeat đầu tiên.`
       };
     }
   },
@@ -514,19 +573,22 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
         return { success: false, message: `Không tìm thấy thiết bị ${args.device_id}` };
       }
 
+      const lastSeen = device.last_seen ? new Date(device.last_seen).getTime() : 0;
+      const isRecent = lastSeen > 0 && Date.now() - lastSeen < 5 * 60 * 1000;
+
       return {
         success: true,
         device_id: args.device_id,
-        status: device.status,
+        status: isRecent && device.status === "online" ? "online" : "offline",
         last_seen: device.last_seen,
         metrics: {
-          wifi_status: device.wifi_status,
-          mqtt_status: device.mqtt_status,
-          rssi: device.rssi,
-          signal_strength: device.rssi > -50 ? "Xuất sắc" : device.rssi > -70 ? "Tốt" : device.rssi > -85 ? "Khá" : "Yếu",
-          cpu_usage: `${device.cpu_usage}%`,
-          memory_free: `${100 - device.memory_usage}%`,
-          uptime_formatted: `${Math.floor(device.uptime / 3600)} giờ ${Math.floor((device.uptime % 3600) / 60)} phút`
+          wifi_status: device.wifi_status || "unknown",
+          mqtt_status: device.mqtt_status || "unknown",
+          rssi: device.rssi ?? null,
+          signal_strength: device.rssi == null ? null : device.rssi > -50 ? "Xuất sắc" : device.rssi > -70 ? "Tốt" : device.rssi > -85 ? "Khá" : "Yếu",
+          cpu_usage: device.cpu_usage == null ? null : `${device.cpu_usage}%`,
+          memory_free: device.memory_usage == null ? null : `${100 - device.memory_usage}%`,
+          uptime_formatted: device.uptime == null ? null : `${Math.floor(device.uptime / 3600)} giờ ${Math.floor((device.uptime % 3600) / 60)} phút`
         }
       };
     }
@@ -545,28 +607,24 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
       required: ["device_id"]
     },
     handler: async (args, context) => {
-      const device = db.prepare("SELECT ip_address, status FROM iot_devices WHERE id = ?").get(args.device_id) as any;
+      const device = db.prepare("SELECT ip_address, status, last_seen FROM iot_devices WHERE id = ?").get(args.device_id) as any;
       if (!device) {
         return { success: false, message: `Không tìm thấy thiết bị ${args.device_id}` };
       }
 
-      const isOnline = device.status === 'online';
-      const latency = isOnline ? Math.floor(15 + Math.random() * 45) : null;
-
-      // Update last seen if online
-      if (isOnline) {
-        db.prepare("UPDATE iot_devices SET last_seen = CURRENT_TIMESTAMP WHERE id = ?").run(args.device_id);
-      }
+      const lastSeen = device.last_seen ? new Date(device.last_seen).getTime() : 0;
+      const isHeartbeatRecent = device.status === "online" && lastSeen > 0 && Date.now() - lastSeen < 5 * 60 * 1000;
 
       return {
-        success: isOnline,
+        success: isHeartbeatRecent,
         device_id: args.device_id,
         ip_address: device.ip_address,
-        ping_status: isOnline ? "SUCCESS" : "TIMEOUT",
-        latency_ms: latency,
-        message: isOnline 
-          ? `Thiết bị trực tuyến tại IP ${device.ip_address}. Phản hồi trong ${latency}ms.` 
-          : `Không có phản hồi từ thiết bị tại IP ${device.ip_address || "không xác định"}.`
+        ping_status: isHeartbeatRecent ? "HEARTBEAT_RECENT" : "NO_RECENT_HEARTBEAT",
+        latency_ms: null,
+        last_seen: device.last_seen,
+        message: isHeartbeatRecent
+          ? `Heartbeat gần nhất từ thiết bị tại IP ${device.ip_address || "chưa báo cáo"}. Đây không phải phép đo ICMP.`
+          : `Không có heartbeat trong 5 phút gần nhất từ thiết bị ${args.device_id}.`
       };
     }
   },
@@ -585,23 +643,28 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
       required: ["device_id"]
     },
     handler: async (args, context) => {
-      const device = db.prepare("SELECT id, name, mac_address, ip_address, protocol, api_key FROM iot_devices WHERE id = ?").get(args.device_id) as any;
+      const device = db.prepare("SELECT id, name, mac_address, ip_address, protocol, status, last_seen, wifi_status, mqtt_status FROM iot_devices WHERE id = ?").get(args.device_id) as any;
       if (!device) return { success: false, message: `Không tìm thấy thiết bị ${args.device_id}` };
 
       return {
         success: true,
         device_id: args.device_id,
         config: {
-          wifi_ssid: "AnhDuongLaw_Staff_5G",
-          mqtt_broker: "mqtt.anhduonglaw.vn",
-          mqtt_port: 1883,
-          telemetry_interval_ms: 10000,
-          dns_server: "8.8.8.8",
+          wifi_ssid: null,
+          mqtt_broker: null,
+          mqtt_port: null,
+          telemetry_interval_ms: null,
+          dns_server: null,
           mac_address: device.mac_address,
           ip_address: device.ip_address,
           protocol: device.protocol,
-          auth_api_key_hidden: "••••••••" + (device.api_key || "").slice(-4)
-        }
+          status: device.status,
+          last_seen: device.last_seen,
+          wifi_status: device.wifi_status || "unknown",
+          mqtt_status: device.mqtt_status || "unknown",
+          api_key_configured: Boolean(device.api_key)
+        },
+        message: "Gateway chỉ lưu IP/MAC đã đăng ký; cấu hình Wi-Fi/MQTT trên firmware chưa được đọc từ thiết bị."
       };
     }
   },
@@ -633,24 +696,10 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
         };
       }
 
-      logDeviceActivity(args.device_id, 'WARN', `Cấu hình thông số hệ thống thay đổi qua MCP bởi ${context.userEmail}`);
-
-      // Save a command alert
-      const timeStr = new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
-      const alertId = `CONF-${args.device_id}-${Date.now().toString().slice(-4)}`;
-      db.prepare(`
-        INSERT INTO iot_alerts (id, time, title, location, severity, status, details)
-        VALUES (?, ?, 'Thay đổi cấu hình mạng ESP', ?, 'info', 'resolved', ?)
-      `).run(
-        alertId,
-        timeStr,
-        args.device_id,
-        `Người dùng ${context.userEmail} đã cập nhật cấu hình mạng của thiết bị ${args.device_id}. Lệnh cập nhật OTA-Config đã gửi.`
-      );
-
       return {
-        success: true,
-        message: `Đã gửi gói tin cấu hình mạng mới xuống thiết bị ${args.device_id}. Thiết bị đang áp dụng cấu hình và kiểm tra kết nối.`
+        success: false,
+        status: "COMMAND_TRANSPORT_NOT_CONFIGURED",
+        message: `Không áp dụng thay đổi cho ${args.device_id}: chưa cấu hình kênh gửi và xác nhận cấu hình từ firmware.`
       };
     }
   },
@@ -674,8 +723,17 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
     },
     handler: async (args, context) => {
       // Check if pin is already configured or conflicts with other essential functions
+      const device = db.prepare("SELECT id FROM iot_devices WHERE id = ?").get(args.device_id);
+      if (!device) return { success: false, message: `Không tìm thấy thiết bị ${args.device_id}` };
+      const validTypes = ['relay', 'temperature', 'humidity', 'motion', 'light', 'pwm', 'digital_input', 'digital_output'];
+      if (!Number.isInteger(args.pin) || args.pin < 0 || !validTypes.includes(args.type)) {
+        return { success: false, message: "GPIO pin hoặc loại chân không hợp lệ." };
+      }
       const isInput = ['temperature', 'humidity', 'motion', 'light', 'digital_input'].includes(args.type);
       const computedMode = args.mode || (isInput ? 'INPUT' : 'OUTPUT');
+      if (computedMode !== (isInput ? 'INPUT' : 'OUTPUT')) {
+        return { success: false, message: `Loại ${args.type} phải dùng mode ${isInput ? 'INPUT' : 'OUTPUT'}.` };
+      }
       const readable = 1;
       const writable = isInput ? 0 : 1;
 
@@ -705,7 +763,9 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
 
       return {
         success: true,
-        message: `Đã cấu hình thành công chân GPIO ${args.pin} trên thiết bị ${args.device_id} là "${args.name}".`
+        saved_locally: true,
+        device_updated: false,
+        message: `Đã lưu mapping GPIO ${args.pin} trên gateway cho ${args.device_id}. Firmware chưa được cấu hình; hãy áp dụng cùng mapping trên thiết bị.`
       };
     }
   },
@@ -792,42 +852,7 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
       required: ["device_id", "pin", "state"]
     },
     handler: async (args, context) => {
-      const pinConfig = db.prepare("SELECT type, name, writable FROM device_gpio WHERE device_id = ? AND pin = ?")
-        .get(args.device_id, args.pin) as any;
-      
-      if (!pinConfig) {
-        return { success: false, message: `Chân GPIO ${args.pin} chưa được cấu hình` };
-      }
-
-      if (pinConfig.writable !== 1) {
-        return { success: false, message: `Chân GPIO ${args.pin} là chân chỉ đọc, không thể điều khiển đóng cắt.` };
-      }
-
-      const nextState = args.state.toUpperCase() === 'ON' ? 'ON' : 'OFF';
-
-      db.prepare("UPDATE device_gpio SET current_value = ? WHERE device_id = ? AND pin = ?")
-        .run(nextState, args.device_id, args.pin);
-
-      // Trigger action log
-      logDeviceActivity(args.device_id, 'INFO', `Thay đổi trạng thái Relay pin ${args.pin} (${pinConfig.name}) thành ${nextState}`);
-
-      // Evaluate any rule that is triggered by this relay changing state
-      const evaluateRules = db.prepare("SELECT * FROM iot_rules WHERE triggerDevice = ? AND triggerParam = ? AND active = 1").all(args.device_id, `pin_${args.pin}`) as any[];
-      for (const rule of evaluateRules) {
-        if (rule.triggerValue === nextState) {
-          // Trigger rule's action
-          logDeviceActivity(rule.actionDevice, 'INFO', `Bị kích hoạt tự động theo kịch bản '${rule.name}': Thực hiện ${rule.actionCommand}`);
-        }
-      }
-
-      return {
-        success: true,
-        device_id: args.device_id,
-        pin: args.pin,
-        name: pinConfig.name,
-        state: nextState,
-        message: `Đã kích hoạt thành công trạng thái ${nextState} cho cổng ${pinConfig.name} (GPIO ${args.pin}).`
-      };
+      return executeRelayCommand(args.device_id, args.pin, args.state);
     }
   },
 
@@ -845,32 +870,21 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
       required: ["device_id", "pin"]
     },
     handler: async (args, context) => {
-      const pinConfig = db.prepare("SELECT type, name, writable, current_value FROM device_gpio WHERE device_id = ? AND pin = ?")
-        .get(args.device_id, args.pin) as any;
-      
+      const pinConfig = db.prepare("SELECT current_value FROM device_gpio WHERE device_id = ? AND pin = ?")
+        .get(args.device_id, args.pin) as { current_value: string | null } | undefined;
       if (!pinConfig) {
         return { success: false, message: `Chân GPIO ${args.pin} chưa được cấu hình` };
       }
 
-      if (pinConfig.writable !== 1) {
-        return { success: false, message: `Chân GPIO ${args.pin} chỉ đọc` };
+      const currentState = pinConfig.current_value?.toUpperCase();
+      if (currentState !== "ON" && currentState !== "OFF") {
+        return {
+          success: false,
+          status: "RELAY_STATE_UNKNOWN",
+          message: "Không thể đảo relay vì chưa có trạng thái ON/OFF xác nhận gần nhất."
+        };
       }
-
-      const nextState = pinConfig.current_value === 'ON' ? 'OFF' : 'ON';
-
-      db.prepare("UPDATE device_gpio SET current_value = ? WHERE device_id = ? AND pin = ?")
-        .run(nextState, args.device_id, args.pin);
-
-      logDeviceActivity(args.device_id, 'INFO', `Đảo trạng thái Relay pin ${args.pin} (${pinConfig.name}) thành ${nextState}`);
-
-      return {
-        success: true,
-        device_id: args.device_id,
-        pin: args.pin,
-        name: pinConfig.name,
-        state: nextState,
-        message: `Đã đảo trạng thái hoạt động thành công của ${pinConfig.name} sang ${nextState}.`
-      };
+      return executeRelayCommand(args.device_id, args.pin, currentState === "ON" ? "OFF" : "ON");
     }
   },
 
@@ -889,13 +903,15 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
       required: ["device_id"]
     },
     handler: async (args, context) => {
+      const device = db.prepare("SELECT status, last_seen FROM iot_devices WHERE id = ?").get(args.device_id) as { status: string; last_seen: string | null } | undefined;
+      if (!device) return { success: false, message: `Không tìm thấy thiết bị ${args.device_id}` };
       let gpios: any[] = [];
-      if (args.pin) {
-        const pin = db.prepare("SELECT pin, type, name, unit, current_value FROM device_gpio WHERE device_id = ? AND pin = ?")
+      if (args.pin !== undefined) {
+        const pin = db.prepare("SELECT pin, type, name, unit, current_value FROM device_gpio WHERE device_id = ? AND pin = ? AND readable = 1")
           .get(args.device_id, args.pin) as any;
         if (pin) gpios.push(pin);
       } else {
-        gpios = db.prepare("SELECT pin, type, name, unit, current_value FROM device_gpio WHERE device_id = ? AND type NOT IN ('relay')")
+        gpios = db.prepare("SELECT pin, type, name, unit, current_value FROM device_gpio WHERE device_id = ? AND readable = 1 AND type NOT IN ('relay')")
           .all(args.device_id) as any[];
       }
 
@@ -903,31 +919,20 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
         return { success: false, message: `Không tìm thấy chân cảm biến nào trên thiết bị ${args.device_id}` };
       }
 
-      const readings = gpios.map(g => {
-        // Mock a slight variation to mimic real-time telemetry updates!
-        let valueStr = g.current_value || "0";
-        let valNum = parseFloat(valueStr);
-        if (!isNaN(valNum)) {
-          const delta = (Math.random() - 0.5) * (g.type === 'temperature' ? 0.4 : 1.5);
-          valNum = parseFloat((valNum + delta).toFixed(1));
-          valueStr = valNum.toString();
-          // Update DB with the slightly varied real-time data
-          db.prepare("UPDATE device_gpio SET current_value = ? WHERE device_id = ? AND pin = ?")
-            .run(valueStr, args.device_id, g.pin);
-        }
-
-        return {
+      const readings = gpios.map(g => ({
           pin: g.pin,
           sensor_name: g.name,
           type: g.type,
-          value: valueStr,
+          value: g.current_value,
           unit: g.unit || ""
-        };
-      });
+        }));
 
       return {
         success: true,
         device_id: args.device_id,
+        device_status: device.status,
+        last_seen: device.last_seen,
+        source: "last_device_telemetry",
         readings
       };
     }
@@ -947,23 +952,25 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
       required: ["device_id", "pin"]
     },
     handler: async (args, context) => {
-      const pin = db.prepare("SELECT type, name, current_value FROM device_gpio WHERE device_id = ? AND pin = ?")
+      const pin = db.prepare("SELECT type, name, current_value FROM device_gpio WHERE device_id = ? AND pin = ? AND readable = 1")
         .get(args.device_id, args.pin) as any;
       if (!pin) {
         return { success: false, message: `Không tìm thấy chân GPIO ${args.pin}` };
       }
 
-      // Check if current_value indicates anomaly (e.g. extremely high or 0)
-      const isOnline = true; // Simulated sensor hardware health check
+      const device = db.prepare("SELECT status, last_seen FROM iot_devices WHERE id = ?").get(args.device_id) as { status: string; last_seen: string | null } | undefined;
+      if (!device) return { success: false, message: `Không tìm thấy thiết bị ${args.device_id}` };
+      const lastSeen = device.last_seen ? new Date(device.last_seen).getTime() : 0;
+      const isFresh = lastSeen > 0 && Date.now() - lastSeen < 5 * 60 * 1000 && device.status === "online";
       return {
         success: true,
         device_id: args.device_id,
         pin: args.pin,
         name: pin.name,
-        health: "HEALTHY",
-        signal_line: "PULL_UP_OK",
-        voltage_level: "3.28V",
-        status: isOnline ? "Hoạt động bình thường" : "Mất kết nối vật lý (Lỗi dây dẫn)"
+        current_value: pin.current_value,
+        health: isFresh ? "DATA_RECENT" : "NO_RECENT_DEVICE_DATA",
+        last_seen: device.last_seen,
+        status: isFresh ? "Thiết bị vừa gửi dữ liệu" : "Chưa có dữ liệu thiết bị trong 5 phút gần nhất"
       };
     }
   },
@@ -1014,21 +1021,23 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
       properties: {}
     },
     handler: async (args, context) => {
+      const mqtt = mqttTransport.getStatus();
       return {
-        success: true,
+        success: mqtt.state === "connected",
+        configured: mqtt.configured,
+        status: mqtt.state,
         broker: {
-          host: "mqtt.anhduonglaw.vn",
-          port: 1883,
-          status: "connected",
-          active_connections: 18,
-          messages_sent_today: 4892,
-          topics: [
-            "anhduong/iot/+/telemetry",
-            "anhduong/iot/+/status",
-            "anhduong/iot/+/command",
-            "anhduong/iot/+/ota"
-          ]
-        }
+          status: mqtt.state,
+          topics: mqtt.configured && mqtt.topicPrefix ? [
+            `${mqtt.topicPrefix}/devices/+/commands`,
+            `${mqtt.topicPrefix}/devices/+/acks`,
+            `${mqtt.topicPrefix}/events/#`
+          ] : []
+        },
+        last_connected_at: mqtt.lastConnectedAt || null,
+        message: mqtt.configured
+          ? `Trạng thái MQTT broker: ${mqtt.state}.`
+          : "MQTT chưa được cấu hình bằng biến môi trường; thiết bị có thể gửi dữ liệu qua HTTP telemetry."
       };
     }
   },
@@ -1042,13 +1051,8 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
     parameters: {
       type: "object",
       properties: {
-        host: { type: "string", description: "Địa chỉ IP hoặc Tên miền MQTT Broker" },
-        port: { type: "integer", description: "Cổng kết nối", default: 1883 },
-        username: { type: "string", description: "Tài khoản bảo mật" },
-        password: { type: "string", description: "Mật khẩu" },
         confirmed: { type: "boolean", description: "Xác nhận đổi thông tin máy chủ", default: false }
-      },
-      required: ["host"]
+      }
     },
     handler: async (args, context) => {
       if (!args.confirmed) {
@@ -1059,9 +1063,13 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
         };
       }
 
+      const mqtt = mqttTransport.getStatus();
       return {
-        success: true,
-        message: `Đã thay đổi địa chỉ máy chủ MQTT sang ${args.host}:${args.port || 1883} thành công. Hệ thống đang đồng bộ kết nối lại.`
+        success: false,
+        status: "ENVIRONMENT_CONFIGURATION_REQUIRED",
+        configured: mqtt.configured,
+        connection_state: mqtt.state,
+        message: "Broker credentials không thể được đổi qua MCP. Hãy cấu hình MQTT_URL, MQTT_USERNAME/PASSWORD và TLS certificates trong secret environment rồi khởi động lại dịch vụ."
       };
     }
   },
@@ -1076,12 +1084,30 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
       properties: {}
     },
     handler: async (args, context) => {
-      return {
-        success: true,
-        latency_ms: 12,
-        auth_status: "AUTHORIZED",
-        broker_response: "MQTT_CONN_ACK_OK"
-      };
+      const startedAt = Date.now();
+      try {
+        const mqtt = await mqttTransport.start();
+        return {
+          success: mqtt.state === "connected",
+          status: mqtt.state,
+          latency_ms: mqtt.state === "connected" ? Date.now() - startedAt : null,
+          auth_status: mqtt.state === "connected" ? "broker_connection_accepted" : "unavailable",
+          broker_response: mqtt.state === "connected" ? "connected_and_ack_topic_subscribed" : null,
+          message: mqtt.state === "connected"
+            ? "Kết nối broker và đăng ký topic ACK thành công."
+            : "MQTT chưa được cấu hình."
+        };
+      } catch (error) {
+        if (!(error instanceof MqttTransportError)) throw error;
+        return {
+          success: false,
+          status: error.code,
+          latency_ms: Date.now() - startedAt,
+          auth_status: "unverified",
+          broker_response: null,
+          message: error.message
+        };
+      }
     }
   },
 
@@ -1340,31 +1366,16 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
         };
       }
 
-      // Check if version exists
-      const fw = db.prepare("SELECT url FROM device_firmware WHERE version = ?").get(args.target_version) as any;
-      if (!fw) return { success: false, message: `Không tìm thấy phiên bản v${args.target_version} trong kho lưu trữ.` };
+      const fw = db.prepare("SELECT version FROM device_firmware WHERE version = ?").get(args.target_version);
+      if (!fw) return { success: false, status: "FIRMWARE_VERSION_NOT_FOUND", message: `Không tìm thấy phiên bản v${args.target_version} trong kho lưu trữ.` };
 
-      // Update firmware version inside DB
-      db.prepare("UPDATE iot_devices SET firmware = ?, last_seen = CURRENT_TIMESTAMP WHERE id = ?")
-        .run(args.target_version, args.device_id);
-
-      logDeviceActivity(args.device_id, 'WARN', `Cập nhật OTA Firmware hoàn thành sang bản v${args.target_version} bởi ${context.userEmail}`);
-
-      // Add audit system log
-      const timeStr = new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
-      db.prepare(`
-        INSERT INTO iot_alerts (id, time, title, location, severity, status, details)
-        VALUES (?, ?, 'Cập nhật OTA Firmware Thành công', ?, 'info', 'resolved', ?)
-      `).run(
-        `OTA-${args.device_id}-${Date.now().toString().slice(-4)}`,
-        timeStr,
-        args.device_id,
-        `Thiết bị ${args.device_id} đã nạp thành công phân vùng chương trình mới v${args.target_version} qua giao thức HTTP-OTA.`
-      );
+      const device = db.prepare("SELECT id FROM iot_devices WHERE id = ?").get(args.device_id);
+      if (!device) return { success: false, status: "DEVICE_NOT_FOUND", message: `Không tìm thấy thiết bị ${args.device_id}.` };
 
       return {
-        success: true,
-        message: `Đã nạp thành công chương trình OTA v${args.target_version} xuống thiết bị ${args.device_id}. ESP đang tự động nạp lại vùng nhớ flash mới.`
+        success: false,
+        status: "FIRMWARE_TRANSPORT_NOT_IMPLEMENTED",
+        message: "Chưa có quy trình OTA an toàn với manifest có chữ ký, checksum, tải firmware và xác nhận phiên bản khởi động từ firmware. Không có lệnh OTA nào được gửi và dữ liệu firmware không bị thay đổi."
       };
     }
   },
@@ -1392,14 +1403,10 @@ export const mcpToolsRegistry: Record<string, McpTool> = {
         };
       }
 
-      db.prepare("UPDATE iot_devices SET firmware = '1.0.0', last_seen = CURRENT_TIMESTAMP WHERE id = ?")
-        .run(args.device_id);
-
-      logDeviceActivity(args.device_id, 'WARN', `Hoàn tác phần mềm (Rollback) khẩn cấp về v1.0.0 thành công.`);
-
       return {
-        success: true,
-        message: `Đã hoàn tác chương trình thành công về bản v1.0.0 ổn định cho thiết bị ${args.device_id}.`
+        success: false,
+        status: "FIRMWARE_ROLLBACK_NOT_IMPLEMENTED",
+        message: `Chưa có giao thức rollback được firmware xác nhận cho thiết bị ${args.device_id}. Không có lệnh nào được gửi và phiên bản firmware lưu trong hệ thống không bị thay đổi.`
       };
     }
   },
@@ -1546,6 +1553,9 @@ export async function executeMcpTool(
   args: any,
   user: { email: string; role: string }
 ): Promise<any> {
+  if (!user?.email || !user?.role) {
+    return { success: false, error: "Authenticated MCP actor is required." };
+  }
   const tool = mcpToolsRegistry[toolName];
   if (!tool) {
     return { success: false, error: `Mô hình MCP không chứa tool có tên '${toolName}'` };
@@ -1561,14 +1571,41 @@ export async function executeMcpTool(
     };
   }
 
+  if (tool.dangerous) {
+    if (!args?.confirmationToken || !consumeMcpConfirmation({
+      token: args.confirmationToken,
+      actor: user.email,
+      tool: toolName,
+      args
+    })) {
+      logMcpAudit(user.email, "Gemini-IoT-Agent", toolName, args?.device_id || null, JSON.stringify(redactMcpAuditData(args)), "Confirmation required", false);
+      return {
+        success: false,
+        requireConfirmation: true,
+        riskLevel: "HIGH",
+        error: "Request and confirm this operation through the authenticated MCP confirmation endpoint."
+      };
+    }
+    args.confirmed = true;
+  }
+
   try {
     const result = await tool.handler(args, { userEmail: user.email, userRole: user.role });
-    const success = result.success !== false;
-    logMcpAudit(user.email, "Gemini-IoT-Agent", toolName, args?.device_id || null, JSON.stringify(args), JSON.stringify(result).slice(0, 500), success);
+    const success = result.success !== false && !result.requireConfirmation;
+    logMcpAudit(user.email, "Gemini-IoT-Agent", toolName, args?.device_id || null, JSON.stringify(redactMcpAuditData(args)), JSON.stringify(redactMcpAuditData(result)).slice(0, 500), success);
     return result;
   } catch (err: any) {
     console.error(`MCP Tool [${toolName}] Execution error:`, err);
-    logMcpAudit(user.email, "Gemini-IoT-Agent", toolName, args?.device_id || null, JSON.stringify(args), `Thất bại: ${err.message}`, false);
+    logMcpAudit(user.email, "Gemini-IoT-Agent", toolName, args?.device_id || null, JSON.stringify(redactMcpAuditData(args)), `Thất bại: ${String(err.message || "Tool failed").slice(0, 400)}`, false);
     return { success: false, error: `Lỗi thực thi công cụ MCP: ${err.message}` };
   }
+}
+
+function redactMcpAuditData(value: any): any {
+  if (Array.isArray(value)) return value.map(redactMcpAuditData);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+    if (/api.?key|password|secret|token|credential/i.test(key)) return [key, "[redacted]"];
+    return [key, redactMcpAuditData(item)];
+  }));
 }

@@ -1,37 +1,69 @@
 import path from 'path';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { VitePWA } from 'vite-plugin-pwa';
 
 
 export default defineConfig(({ mode }) => {
+    const isNativeDev = mode === 'native-dev';
     return {
       server: {
-        port: 3000,
-        host: '0.0.0.0',
-        hmr: false,
+        port: isNativeDev ? 5173 : 3000,
+        host: isNativeDev ? 'localhost' : '0.0.0.0',
+        watch: {
+          usePolling: true,
+          ignored: [
+            '**/node_modules/**',
+            '**/.git/**',
+            '**/data/**',
+            '**/dist/**',
+            '**/*.db',
+            '**/*.db-*',
+            '**/*.sqlite',
+            '**/*.sqlite-*',
+            '**/*.sqlite3',
+            '**/*.sqlite3-*',
+            '**/android/app/src/main/assets/public/**',
+          ],
+        },
       },
       plugins: [
         react(),
-        tailwindcss()
+        tailwindcss(),
+        VitePWA({
+          registerType: 'autoUpdate',
+          injectRegister: 'auto',
+          devOptions: {
+            enabled: false,
+          },
+          includeAssets: ['brand/anh-duong-mark-official.png'],
+          manifest: {
+            name: 'Ánh Dương Law ERP',
+            short_name: 'Ánh Dương Law',
+            description: 'Hệ thống quản trị và vận hành Công ty Luật Ánh Dương',
+            start_url: '/erp',
+            display: 'standalone',
+            background_color: '#F8F6EF',
+            theme_color: '#01434E',
+            icons: [{ src: '/brand/anh-duong-mark-official.png', sizes: '768x768', type: 'image/png', purpose: 'any' }]
+          },
+          workbox: {
+            cleanupOutdatedCaches: true,
+            navigateFallbackDenylist: [/^\/api\//],
+            maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          }
+        })
       ],
       resolve: {
-        alias: {
-          '@': path.resolve(__dirname, '.'),
-        },
+        alias: [
+          { find: /^officeparser$/, replacement: 'officeparser/slim' },
+          { find: '@', replacement: path.resolve(__dirname, '.') },
+        ],
         dedupe: ['firebase', '@firebase/app', '@firebase/firestore', '@firebase/auth', '@firebase/component']
       },
       build: {
-        rollupOptions: {
-          output: {
-            manualChunks(id) {
-              if (!id.includes('node_modules')) return;
-              if (id.includes('recharts')) return 'vendor-charts';
-              if (id.includes('firebase') || id.includes('@firebase')) return 'vendor-firebase';
-              if (id.includes('xlsx') || id.includes('jspdf') || id.includes('pdf-lib') || id.includes('html2canvas')) return 'vendor-documents';
-            }
-          }
-        }
+        chunkSizeWarningLimit: 2500
       }
     };
 });

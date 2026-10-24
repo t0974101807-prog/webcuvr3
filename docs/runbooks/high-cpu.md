@@ -1,17 +1,6 @@
-# Runbook: High CPU Saturation (P2)
+# High CPU Saturation (P2)
 
-## Symptoms
-- Pod CPU usage exceeds 85% of request/limit.
-- Response latency increases.
-
-## Investigation
-```bash
-kubectl top pod -n legal-os
-```
-
-## Mitigation
-- Verify HPA (Horizontal Pod Autoscaler) has scaled up replicas.
-- Manually increase replicas if sudden traffic surge:
-  ```bash
-  kubectl scale deployment/legal-os-backend -n legal-os --replicas=6
-  ```
+The current HPA is intentionally capped at one API pod because the application
+uses SQLite. An authorized operator may inspect pod metrics and application
+logs, but must not scale the API horizontally. Coordinate capacity changes with
+the system owner; no safe multi-writer SQLite configuration is provided.

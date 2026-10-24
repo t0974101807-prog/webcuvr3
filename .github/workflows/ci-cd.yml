@@ -42,7 +42,7 @@ jobs:
             echo "No TypeScript tests found under src/" >&2
             exit 1
           fi
-          find src -type f -name '*.test.ts' -print0 | xargs -0 node --import tsx --test --test-concurrency=1
+          npm test
 
       - name: Validate deployment and backup scripts
         run: |

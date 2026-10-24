@@ -441,7 +441,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
       const formData = new FormData();
       formData.append('file', docBlob, `${selectedTemplate.id}_signed_${Date.now()}.png`);
 
-      const uploadRes = await fetch('/api/secure-upload', {
+      const uploadRes = await fetchApi('/api/secure-upload', {
         method: 'POST',
         body: formData
       });

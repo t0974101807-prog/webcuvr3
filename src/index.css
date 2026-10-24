@@ -6,15 +6,15 @@
 @source "../index.html";
 
 @theme {
-  --color-slate-50: #F4F6F9;
-  --color-slate-900: #080F1E;
-  
-  --color-primary: #0C3645; /* Elegant Deep Teal-Blue - professional & premium */
-  --color-primary-light: #16566D; /* Lighter Deep Teal-Blue */
-  --color-accent: #D4AF37; /* Elegant Classic Brass Gold */
-  --color-accent-hover: #BDA230; /* Deep Gold Honey */
-  --color-text-dark: #1E293B;
-  --color-text-light: #F8FAFC;
+  --color-slate-50: #F7F4EE;
+  --color-slate-900: #0F172A;
+
+  --color-primary: #01434E;
+  --color-primary-light: #0D5B66;
+  --color-accent: #C89F3C;
+  --color-accent-hover: #B5892F;
+  --color-text-dark: #1A1A1A;
+  --color-text-light: #F9F7F3;
 
   --font-sans: "Be Vietnam Pro", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-serif: "Playfair Display", "Times New Roman", Times, Georgia, serif;
@@ -22,12 +22,69 @@
 }
 
 :root {
-  --color-primary: #0C3645;
-  --color-primary-light: #16566D;
-  --color-accent: #D4AF37;
-  --color-accent-hover: #BDA230;
-  --color-text-dark: #1E293B;
-  --color-text-light: #F8FAFC;
+  --color-primary: #01434E;
+  --color-primary-light: #0D5B66;
+  --color-accent: #C89F3C;
+  --color-accent-hover: #B5892F;
+  --color-text-dark: #1A1A1A;
+  --color-text-light: #F9F7F3;
+  --erp-bg: #f6f3ee;
+  --erp-surface: #fffdfb;
+  --erp-surface-soft: #f3efe8;
+  --erp-border: #e4ddd1;
+  --erp-muted: #5d6878;
+  --erp-text: #142333;
+  --brand-ivory: #f8f4ee;
+  --brand-ivory-strong: #f2ece2;
+  --brand-panel: #fffdfb;
+  --brand-panel-strong: #f6f0e5;
+  --brand-line: rgba(15, 47, 61, 0.12);
+  --brand-shadow: rgba(15, 47, 61, 0.12);
+  --brand-shadow-strong: rgba(15, 47, 61, 0.2);
+}
+
+@layer utilities {
+  .luxury-panel {
+    background: linear-gradient(180deg, rgba(255,255,255,0.96), rgba(248,244,238,0.96));
+    border: 1px solid rgba(15, 47, 61, 0.08);
+    box-shadow: 0 18px 52px -30px rgba(15, 47, 61, 0.18);
+    backdrop-filter: blur(10px);
+  }
+
+  .luxury-card {
+    background: linear-gradient(180deg, rgba(255,255,255,0.98), rgba(246,240,229,0.94));
+    border: 1px solid rgba(15, 47, 61, 0.08);
+    box-shadow: 0 18px 45px -30px rgba(15, 47, 61, 0.18);
+    transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+  }
+
+  .luxury-card:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 24px 60px -30px rgba(15, 47, 61, 0.22);
+    border-color: rgba(200, 155, 47, 0.26);
+  }
+
+  .erp-shell {
+    background: linear-gradient(180deg, rgba(248, 244, 238, 0.94), rgba(243, 239, 232, 0.96));
+    border: 1px solid rgba(15, 47, 61, 0.08);
+    box-shadow: 0 16px 44px -26px rgba(15, 47, 61, 0.18);
+  }
+
+  .premium-kicker {
+    letter-spacing: 0;
+    text-transform: uppercase;
+    color: var(--color-primary);
+    font-weight: 700;
+    font-size: 11px;
+    opacity: 0.9;
+  }
+
+  .premium-heading {
+    letter-spacing: 0;
+    line-height: 0.96;
+    font-family: var(--font-serif);
+    font-weight: 700;
+  }
 }
 
 @layer base {
@@ -38,22 +95,66 @@
     text-rendering: optimizeLegibility;
     scroll-behavior: smooth;
   }
-  
+
   body {
-    background-color: var(--color-slate-50);
-    color: var(--color-slate-900);
+    background: linear-gradient(180deg, #f8f5ef 0%, #f3efe7 100%);
+    color: var(--erp-text);
     font-family: var(--font-sans);
     transition: background-color 0.2s ease, color 0.2s ease;
+    letter-spacing: 0;
+  }
+
+  .section-shell {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(248, 244, 238, 0.92));
+    border: 1px solid rgba(15, 47, 61, 0.08);
+    box-shadow: 0 24px 68px -42px rgba(15, 47, 61, 0.28);
+  }
+
+  .bg-white {
+    background-color: #fffdfb !important;
+  }
+
+  .bg-slate-50,
+  .bg-slate-100,
+  .bg-gray-50,
+  .bg-gray-100 {
+    background-color: #f5f1ea !important;
+  }
+
+  .text-slate-900,
+  .text-slate-800,
+  .text-slate-700,
+  .text-gray-900,
+  .text-gray-800,
+  .text-gray-700 {
+    color: var(--erp-text) !important;
+  }
+
+  .text-slate-600,
+  .text-slate-500,
+  .text-gray-600,
+  .text-gray-500,
+  .text-slate-400,
+  .text-gray-400 {
+    color: var(--erp-muted) !important;
+  }
+
+  .border-slate-200,
+  .border-slate-100,
+  .border-gray-200,
+  .border-gray-100 {
+    border-color: var(--erp-border) !important;
   }
 
   html.dark {
     color-scheme: dark;
     --color-slate-50: #0A0E17; /* Base page background - very deep premium slate-blue */
     --color-slate-900: #F1F5F9; /* Primary text in dark mode */
-    --color-primary: #0F2D3A; /* Refined dark teal-blue background for dark mode components */
-    --color-primary-light: #163D4E; /* Lighter refined dark teal-blue */
-    --color-accent: #E5C047; /* Elegant warm classic brass gold for dark mode */
-    --color-accent-hover: #F2D263; /* Lighter warm gold */
+    --color-primary: #01434E;
+    --color-primary-light: #0D5B66;
+    --color-primary-text: #71C6CE;
+    --color-accent: #E5C047;
+    --color-accent-hover: #F2D263;
     --color-text-dark: #F8FAFC !important;
     --color-text-light: #0A0E17 !important;
   }
@@ -303,7 +404,7 @@
   html.dark .text-\[var\(--color-primary\)\],
   html.dark .text-\[var\(--color-primary-light\)\],
   html.dark .text-primary-light {
-    color: #56B2CD !important; /* Polished and rich corporate Slate Teal-Blue */
+    color: var(--color-primary-text) !important;
   }
 
   html.dark .bg-\[\#0a2d37\],
@@ -336,7 +437,7 @@
   /* Accent gold elements translation */
   html.dark .text-\[var\(--color-accent\)\],
   html.dark .text-accent {
-    color: #E5C047 !important;
+    color: var(--color-accent) !important;
   }
 
   /* Light Alerts & Notices Background Color Translation in Dark Mode */
@@ -470,6 +571,12 @@
   html:not(.dark) .bg-gray-100 .text-slate-400,
   html:not(.dark) .bg-gray-100 .text-gray-400 {
     color: #475569 !important; /* Highly legible and clear slate grey */
+  }
+
+  html:not(.dark) .text-amber-500,
+  html:not(.dark) .text-amber-600,
+  html:not(.dark) .text-amber-700 {
+    color: var(--color-accent) !important;
   }
 
   /* 2. Light Mode: Force text inside solid dark-background containers to always be high contrast white */
@@ -1053,7 +1160,7 @@ html.dark .theme-light .border-slate-700 {
 }
 
 /* Keep dashboard surfaces readable when a component theme is nested in the shell. */
-.theme-light :is(p, span, label, td, th, li) {
+.theme-light :is(p, span, label, td, th, li):not([class*="text-"]) {
   color: #334155;
 }
 
@@ -1066,7 +1173,7 @@ html.dark .theme-light .border-slate-700 {
   background-color: #0F172A;
 }
 
-.theme-dark :is(p, span, label, td, th, li) {
+.theme-dark :is(p, span, label, td, th, li):not([class*="text-"]) {
   color: #CBD5E1;
 }
 
@@ -1080,4 +1187,111 @@ html.dark .theme-light .border-slate-700 {
   outline-offset: 2px;
 }
 
+:root {
+  --color-primary-text: #01434E;
+}
 
+.theme-light.video-meeting,
+.theme-light.video-meeting-workspace {
+  --meeting-primary: #01434E;
+  --meeting-primary-hover: #0D5B66;
+  --meeting-primary-text: #01434E;
+  --meeting-primary-soft: #E8F1F1;
+}
+
+.theme-dark.video-meeting,
+.theme-dark.video-meeting-workspace {
+  --meeting-primary: #0D5B66;
+  --meeting-primary-hover: #14798A;
+  --meeting-primary-text: #71C6CE;
+  --meeting-primary-soft: rgba(13, 91, 102, 0.28);
+}
+
+:is(.video-meeting, .video-meeting-workspace) [class~="bg-indigo-600"] {
+  background-color: var(--meeting-primary) !important;
+}
+
+:is(.video-meeting, .video-meeting-workspace) [class~="hover:bg-indigo-500"]:hover {
+  background-color: var(--meeting-primary-hover) !important;
+}
+
+:is(.video-meeting, .video-meeting-workspace) [class~="text-indigo-300"],
+:is(.video-meeting, .video-meeting-workspace) [class~="text-indigo-400"],
+:is(.video-meeting, .video-meeting-workspace) [class~="text-indigo-500"],
+:is(.video-meeting, .video-meeting-workspace) [class~="text-indigo-600"] {
+  color: var(--meeting-primary-text) !important;
+}
+
+:is(.video-meeting, .video-meeting-workspace) [class~="bg-indigo-50"] {
+  background-color: var(--meeting-primary-soft) !important;
+}
+
+:is(.video-meeting, .video-meeting-workspace) [class~="border-indigo-300"],
+:is(.video-meeting, .video-meeting-workspace) [class~="border-indigo-400"],
+:is(.video-meeting, .video-meeting-workspace) [class~="border-indigo-500"] {
+  border-color: var(--meeting-primary-hover) !important;
+}
+
+.video-meeting.theme-light .meeting-camera-copy {
+  color: #e2e8f0 !important;
+}
+
+.iot-smart-gateway [class*="text-indigo-"] {
+  color: #71c6ce !important;
+}
+
+.iot-smart-gateway [class*="border-indigo-"] {
+  border-color: rgba(113, 198, 206, 0.35) !important;
+}
+
+.iot-smart-gateway [class~="bg-indigo-600"],
+.iot-smart-gateway [class~="bg-indigo-500"] {
+  background-color: var(--color-primary-light) !important;
+}
+
+.iot-smart-gateway [class~="bg-indigo-500/10"] {
+  background-color: rgba(13, 91, 102, 0.18) !important;
+}
+
+.iot-smart-gateway [class~="bg-indigo-950/20"] {
+  background-color: rgba(13, 91, 102, 0.2) !important;
+}
+
+.iot-smart-gateway [class~="hover:bg-indigo-500"]:hover {
+  background-color: #14798a !important;
+}
+
+.iot-smart-gateway [class~="focus:border-indigo-500"]:focus {
+  border-color: #71c6ce !important;
+}
+
+@layer base {
+  html:not(.dark) .iot-smart-gateway :is(
+    .text-slate-500,
+    .text-slate-600,
+    .text-slate-700,
+    .text-gray-500,
+    .text-gray-600,
+    .text-gray-700
+  ) {
+    color: #cbd5e1 !important;
+  }
+
+  html:not(.dark) .iot-smart-gateway :is(.text-slate-400, .text-gray-400) {
+    color: #94a3b8 !important;
+  }
+
+  html:not(.dark) .iot-smart-gateway :is(.text-slate-300, .text-gray-300) {
+    color: #cbd5e1 !important;
+  }
+}
+
+@media (max-width: 639px) {
+  main:has(.iot-smart-gateway),
+  .erp-shell:has(.iot-smart-gateway),
+  section:has(.iot-smart-gateway),
+  section:has(.iot-smart-gateway) > div,
+  .iot-smart-gateway {
+    padding: 0.5rem !important;
+  }
+}

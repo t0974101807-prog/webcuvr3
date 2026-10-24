@@ -1,6 +1,14 @@
-import { db as firestoreDb } from "../firebase";
-import { collection, getDocs, doc, setDoc, deleteDoc, query, orderBy, limit, onSnapshot } from "firebase/firestore";
+import { getAdminFirestore } from "../firebaseAdmin";
 import db from "./database";
+import {
+  isFirestoreOutboundSyncEnabled,
+  isFirestoreRemoteResetEnabled,
+  isFirestoreRealtimeSyncEnabled,
+  isFirestoreStartupImportEnabled,
+  getFirestoreStartupSyncTables,
+} from "./firestoreSyncPolicy";
+import { applyFirestoreRecordChange } from "./recordFirestoreSync";
+import { debugLog } from "../utils/logger";
 import { 
   getLitigationDb, 
   getConsultationDb, 
@@ -8,13 +16,6 @@ import {
   getComplianceDb, 
   getArbitrationDb 
 } from "./DatabaseManager";
-import {
-  isFirestoreOutboundSyncEnabled,
-  isFirestoreRealtimeSyncEnabled,
-  isFirestoreRemoteResetEnabled,
-  isFirestoreStartupImportEnabled,
-  getFirestoreStartupSyncTables,
-} from "./firestoreSyncPolicy";
 
 // Define the tables we want to sync
 const TABLES_TO_SYNC = [
@@ -102,6 +103,7 @@ const TABLES_TO_SYNC = [
   "compliance_cases",
   "arbitration_cases"
 ];
+const firestoreDb = getAdminFirestore();
 
 function getDbForTable(tableName: string) {
   if (tableName === "litigation_cases") return getLitigationDb();
@@ -125,25 +127,28 @@ export async function syncFromFirestore() {
     console.warn("[Firestore] Startup import enabled but no collections are explicitly allowlisted.");
     return;
   }
-
-  console.log("=== STARTING FIRESTORE TO SQLITE SYNC ===");
+  if (!firestoreDb) {
+    console.warn("[Firestore] Cloud sync is disabled because Firestore is unavailable. Local SQLite remains active.");
+    return;
+  }
+  debugLog("=== STARTING FIRESTORE TO SQLITE SYNC ===");
   (db as any).isSyncingFromFirestore = true;
   try {
     for (const tableName of startupTables) {
       try {
         const targetDb = getDbForTable(tableName);
-        const colRef = collection(firestoreDb, tableName);
+        const colRef = firestoreDb.collection(tableName);
         
         let queryRef: any = colRef;
         if (tableName === "system_performance_metrics") {
-          queryRef = query(colRef, limit(50));
+          queryRef = colRef.limit(50);
         } else if (tableName === "ai_logs" || tableName === "audit_logs") {
-          queryRef = query(colRef, limit(50));
+          queryRef = colRef.limit(50);
         }
         
-        const snapshot = await getDocs(queryRef);
+        const snapshot = await queryRef.get();
         if (!snapshot.empty) {
-          console.log(`Syncing table "${tableName}" from Firestore: found ${snapshot.size} records.`);
+          debugLog(`Syncing table "${tableName}" from Firestore: found ${snapshot.size} records.`);
           
           // Clear local table first to ensure we exactly match the cloud state (except for critical transactional/case/trash tables to prevent data loss or reverse sync wipeout)
           const skipDeleteTables = [
@@ -156,18 +161,32 @@ export async function syncFromFirestore() {
             "compliance_cases",
             "arbitration_cases",
             "audit_logs",
-            "users"
+            "users",
+            "contact_settings"
           ];
           if (!skipDeleteTables.includes(tableName)) {
             targetDb.prepare(`DELETE FROM ${tableName}`).run();
           }
           
           if (tableName === "contact_settings") {
-            const insertStmt = targetDb.prepare("INSERT OR REPLACE INTO contact_settings (key, value) VALUES (?, ?)");
+            const insertStmt = targetDb.prepare("INSERT OR IGNORE INTO contact_settings (key, value) VALUES (?, ?)");
+            const cloudValues = new Map<string, any>();
             for (const fireDoc of snapshot.docs) {
               const key = fireDoc.id;
+              if (key === "ai_api_key") {
+                await firestoreDb.collection(tableName).doc(key).delete();
+                continue;
+              }
               const data = fireDoc.data() as any;
+              cloudValues.set(key, data.value);
               insertStmt.run(key, data.value);
+            }
+            const localRows = (targetDb.prepare("SELECT key, value FROM contact_settings").all() as any[])
+              .filter((row) => row.key !== "ai_api_key");
+            for (const row of localRows) {
+              if (cloudValues.get(row.key) !== row.value) {
+                await syncToFirestore("contact_settings", row.key, { value: row.value });
+              }
             }
           } else {
             let validColumns: string[] = [];
@@ -214,7 +233,7 @@ export async function syncFromFirestore() {
         }
       }
     }
-    console.log("=== FIRESTORE TO SQLITE SYNC COMPLETED SUCCESSFULLY ===");
+    debugLog("=== FIRESTORE TO SQLITE SYNC COMPLETED SUCCESSFULLY ===");
   } catch (err: any) {
     if (isQuotaError(err)) {
       firestoreQuotaBlocked = true;
@@ -233,9 +252,9 @@ export async function syncFromFirestore() {
 export async function syncToFirestore(tableName: string, id: string | number, data: any) {
   if (!isFirestoreOutboundSyncEnabled()) return;
   if (tableName.startsWith("chat_")) return;
-  if (tableName === "system_performance_metrics" || firestoreQuotaBlocked) return;
+  if (tableName === "system_performance_metrics" || firestoreQuotaBlocked || process.env.NODE_ENV === "test" || !firestoreDb || !isFirestoreOutboundSyncEnabled()) return;
   try {
-    const docRef = doc(firestoreDb, tableName, String(id));
+    const docRef = firestoreDb!.collection(tableName).doc(String(id));
     const cleanedData: any = {};
     for (const [k, v] of Object.entries(data)) {
       if (v !== undefined && typeof v !== "function" && v !== null) {
@@ -298,8 +317,8 @@ export async function syncToFirestore(tableName: string, id: string | number, da
       } catch (e) {}
     }
     
-    await setDoc(docRef, cleanedData);
-    console.log(`Successfully persisted ${tableName}/${id} to Firestore.`);
+    await docRef.set(cleanedData);
+    debugLog(`Successfully persisted ${tableName}/${id} to Firestore.`);
   } catch (err: any) {
     if (isQuotaError(err)) {
       firestoreQuotaBlocked = true;
@@ -333,11 +352,11 @@ export async function syncRowToFirestore(tableName: string, id: string | number)
 export async function deleteFromFirestore(tableName: string, id: string | number) {
   if (!isFirestoreOutboundSyncEnabled()) return;
   if (tableName.startsWith("chat_")) return;
-  if (firestoreQuotaBlocked) return;
+  if (firestoreQuotaBlocked || process.env.NODE_ENV === "test" || !firestoreDb || !isFirestoreOutboundSyncEnabled()) return;
   try {
-    const docRef = doc(firestoreDb, tableName, String(id));
-    await deleteDoc(docRef);
-    console.log(`Successfully deleted ${tableName}/${id} from Firestore.`);
+    const docRef = firestoreDb!.collection(tableName).doc(String(id));
+    await docRef.delete();
+    debugLog(`Successfully deleted ${tableName}/${id} from Firestore.`);
   } catch (err: any) {
     if (isQuotaError(err)) {
       firestoreQuotaBlocked = true;
@@ -357,19 +376,19 @@ export async function clearAllFirestoreCollections(): Promise<boolean> {
     console.warn("[Firestore] Remote reset disabled; set FIRESTORE_ALLOW_REMOTE_RESET=true to allow collection deletion.");
     return false;
   }
-  if ((firestoreDb as any).isMock) {
-    console.warn("[Firestore] Database is in mock fallback mode. Skipping Firestore collections clearing.");
+  if (!firestoreDb) {
+    console.warn("[Firestore] Firestore is unavailable; skipping collection clearing.");
     return false;
   }
-  console.log("=== CLEARING ALL FIRESTORE COLLECTIONS FOR RESET ===");
+  debugLog("=== CLEARING ALL FIRESTORE COLLECTIONS FOR RESET ===");
   let completed = true;
   for (const tableName of TABLES_TO_SYNC) {
     try {
-      const colRef = collection(firestoreDb, tableName);
-      const snapshot = await getDocs(colRef);
+      const colRef = firestoreDb.collection(tableName);
+      const snapshot = await colRef.get();
       if (!snapshot.empty) {
-        console.log(`Clearing ${snapshot.size} documents from Firestore collection: "${tableName}"`);
-        const promises = snapshot.docs.map(doc => deleteDoc(doc.ref));
+        debugLog(`Clearing ${snapshot.size} documents from Firestore collection: "${tableName}"`);
+        const promises = snapshot.docs.map(document => document.ref.delete());
         await Promise.all(promises);
       }
     } catch (err: any) {
@@ -382,12 +401,36 @@ export async function clearAllFirestoreCollections(): Promise<boolean> {
       }
     }
   }
-  console.log(`=== FIRESTORE COLLECTION RESET ${completed ? "COMPLETED" : "INCOMPLETE"} ===`);
+  debugLog(`=== FIRESTORE COLLECTION RESET ${completed ? "COMPLETED" : "INCOMPLETE"} ===`);
   return completed;
 }
 
-let activeListeners: (() => void)[] = [];
+let activeListeners = new Map<string, () => void>();
 let firestoreQuotaBlocked = false;
+let realtimeSyncInitialized = false;
+
+export function getFirestoreSyncStatus() {
+  return {
+    status: !firestoreDb ? "unavailable" : firestoreQuotaBlocked ? "degraded" : "available",
+    quotaBlocked: firestoreQuotaBlocked,
+    startupImportEnabled: isFirestoreStartupImportEnabled(),
+    realtimeSyncEnabled: isFirestoreRealtimeSyncEnabled(),
+    outboundSyncEnabled: isFirestoreOutboundSyncEnabled(),
+    syncing: realtimeSyncInitialized || Boolean((db as any).isSyncingFromFirestore)
+  } as const;
+}
+
+export function stopRealTimeSync() {
+  for (const unsub of activeListeners.values()) {
+    try {
+      unsub();
+    } catch (e) {
+      console.warn("[RealTimeSync] Failed to unsubscribe listener:", e);
+    }
+  }
+  activeListeners.clear();
+  realtimeSyncInitialized = false;
+}
 
 const isQuotaError = (err: any) => {
   const message = String(err?.message || err || "");
@@ -406,15 +449,14 @@ function queueFirestoreOperation(tableName: string, id: string | number, operati
 }
 
 export async function flushFirestoreSyncOutbox(): Promise<number> {
-  if (!isFirestoreOutboundSyncEnabled()) return 0;
-  if ((firestoreDb as any).isMock) return 0;
+  if (!firestoreDb || !isFirestoreOutboundSyncEnabled()) return 0;
   const pending = db.prepare("SELECT * FROM firestore_sync_outbox ORDER BY id ASC LIMIT 100").all() as any[];
   let flushed = 0;
   for (const item of pending) {
     try {
-      const ref = doc(firestoreDb, item.table_name, String(item.record_id));
-      if (item.operation === "delete") await deleteDoc(ref);
-      else await setDoc(ref, JSON.parse(item.payload || "{}"));
+      const ref = firestoreDb.collection(item.table_name).doc(String(item.record_id));
+      if (item.operation === "delete") await ref.delete();
+      else await ref.set(JSON.parse(item.payload || "{}"));
       db.prepare("DELETE FROM firestore_sync_outbox WHERE id = ?").run(item.id);
       flushed++;
     } catch (err: any) {
@@ -429,8 +471,7 @@ export async function flushFirestoreSyncOutbox(): Promise<number> {
 }
 
 export async function retryFirestoreSync(): Promise<void> {
-  if (!isFirestoreOutboundSyncEnabled() && !isFirestoreRealtimeSyncEnabled()) return;
-  if ((firestoreDb as any).isMock) return;
+  if (!firestoreDb || (!isFirestoreOutboundSyncEnabled() && !isFirestoreRealtimeSyncEnabled())) return;
   firestoreQuotaBlocked = false;
   if (isFirestoreOutboundSyncEnabled()) await flushFirestoreSyncOutbox();
   if (!firestoreQuotaBlocked && isFirestoreRealtimeSyncEnabled()) startRealTimeSync();
@@ -444,24 +485,24 @@ export function startRealTimeSync() {
     console.info("[RealTimeSync] Firestore listeners disabled by configuration.");
     return;
   }
-  if ((firestoreDb as any).isMock) {
-    console.log("[RealTimeSync] Firestore is in fallback mock mode. Real-time sync listener disabled.");
+  if (!firestoreDb) {
+    debugLog("[RealTimeSync] Firebase Admin credentials are unavailable. Real-time sync listener disabled.");
     return;
   }
+  if (process.env.FIRESTORE_REALTIME_SYNC !== "true") return;
   if (firestoreQuotaBlocked) {
     console.warn("[RealTimeSync] Firestore quota is exhausted. Cloud listeners remain disabled; local SQLite and Socket.IO stay active.");
     return;
   }
-  
-  console.log("=== STARTING SERVER-SIDE REAL-TIME SYNC WITH FIRESTORE ===");
+  if (realtimeSyncInitialized) {
+    debugLog("[RealTimeSync] Listener set is already active; skipping duplicate startup.");
+    return;
+  }
+
+  debugLog("=== STARTING SERVER-SIDE REAL-TIME SYNC WITH FIRESTORE ===");
   
   // Unsubscribe from any active listeners first
-  for (const unsub of activeListeners) {
-    try {
-      unsub();
-    } catch (e) {}
-  }
-  activeListeners = [];
+  stopRealTimeSync();
 
   const tablesToListen = [
     "cases",
@@ -477,18 +518,44 @@ export function startRealTimeSync() {
     "voip_calls"
   ];
 
+  realtimeSyncInitialized = true;
+
   for (const tableName of tablesToListen) {
     try {
       const targetDb = getDbForTable(tableName);
-      const colRef = collection(firestoreDb, tableName);
+      const colRef = firestoreDb.collection(tableName);
+      let isInitialSnapshot = true;
+
+      if (activeListeners.has(tableName)) {
+        try {
+          activeListeners.get(tableName)!();
+        } catch (e) {
+          console.warn(`[RealTimeSync] Existing listener cleanup failed for ${tableName}:`, e);
+        }
+        activeListeners.delete(tableName);
+      }
       
-      const unsubscribe = onSnapshot(colRef, (snapshot) => {
+      const unsubscribe = colRef.onSnapshot((snapshot) => {
         // Prevent processing if this was triggered during initial boot sync to avoid race conditions
         if ((db as any).isSyncingFromFirestore) return;
+
+        const initialSnapshot = isInitialSnapshot;
+        isInitialSnapshot = false;
 
         snapshot.docChanges().forEach((change) => {
           const docId = change.doc.id;
           const data = change.doc.data();
+
+          if (tableName === "erp_records") {
+            try {
+              const applied = applyFirestoreRecordChange(change.type, docId, data, initialSnapshot);
+              if (applied) {
+                debugLog(`[RealTimeSync] Applied ${change.type} for domain record ${docId}`);
+              }
+            } catch (err: any) {
+              console.error(`[RealTimeSync] Failed to apply domain record ${docId}:`, err.message);
+            }
+          }
 
           if (change.type === "added" || change.type === "modified") {
             // Write to local SQLite
@@ -513,7 +580,7 @@ export function startRealTimeSync() {
               const queryStr = `INSERT OR REPLACE INTO ${tableName} (${columns}) VALUES (${placeholders})`;
               try {
                 targetDb.prepare(queryStr).run(...values);
-                console.log(`[RealTimeSync] Synced addition/modification for ${tableName}/${docId}`);
+                debugLog(`[RealTimeSync] Synced addition/modification for ${tableName}/${docId}`);
               } catch (err: any) {
                 console.error(`[RealTimeSync] Error inserting row ${docId} into ${tableName}:`, err.message);
               }
@@ -524,7 +591,7 @@ export function startRealTimeSync() {
               let deleteQuery = `DELETE FROM ${tableName} WHERE id = ?`;
               if (tableName === "role_permissions") deleteQuery = `DELETE FROM ${tableName} WHERE role = ?`;
               targetDb.prepare(deleteQuery).run(docId);
-              console.log(`[RealTimeSync] Synced removal of ${tableName}/${docId}`);
+              debugLog(`[RealTimeSync] Synced removal of ${tableName}/${docId}`);
             } catch (err: any) {
               console.error(`[RealTimeSync] Error deleting row ${docId} from ${tableName}:`, err.message);
             }
@@ -539,7 +606,7 @@ export function startRealTimeSync() {
         }
       });
 
-      activeListeners.push(unsubscribe);
+      activeListeners.set(tableName, unsubscribe);
     } catch (err: any) {
       console.error(`[RealTimeSync] Failed to initialize real-time sync for "${tableName}":`, err.message);
     }

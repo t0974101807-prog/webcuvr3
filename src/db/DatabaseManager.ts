@@ -48,6 +48,43 @@ export class DatabaseManager {
         date TEXT,
         data TEXT
       );
+      CREATE TABLE IF NOT EXISTS ${name}_record_documents (
+        id TEXT PRIMARY KEY,
+        case_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        file_url TEXT,
+        document_type TEXT,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        metadata TEXT
+      );
+      CREATE TABLE IF NOT EXISTS ${name}_record_events (
+        id TEXT PRIMARY KEY,
+        case_id TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        event_date TEXT,
+        title TEXT NOT NULL,
+        status TEXT DEFAULT 'pending',
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        metadata TEXT
+      );
+      CREATE TABLE IF NOT EXISTS ${name}_record_financials (
+        id TEXT PRIMARY KEY,
+        case_id TEXT NOT NULL,
+        amount REAL NOT NULL DEFAULT 0,
+        currency TEXT DEFAULT 'VND',
+        transaction_type TEXT NOT NULL,
+        status TEXT DEFAULT 'pending',
+        due_date TEXT,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        metadata TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_${name}_cases_status ON ${tableName}(status);
+      CREATE INDEX IF NOT EXISTS idx_${name}_documents_case ON ${name}_record_documents(case_id);
+      CREATE INDEX IF NOT EXISTS idx_${name}_events_case_date ON ${name}_record_events(case_id, event_date);
+      CREATE INDEX IF NOT EXISTS idx_${name}_financials_case ON ${name}_record_financials(case_id);
     `);
   }
 
@@ -68,3 +105,9 @@ export const getConsultationDb = () => DatabaseManager.getConnection("consultati
 export const getRepresentationDb = () => DatabaseManager.getConnection("representation");
 export const getComplianceDb = () => DatabaseManager.getConnection("compliance");
 export const getArbitrationDb = () => DatabaseManager.getConnection("arbitration");
+export const getDomainDb = (name: string) => {
+  if (!['litigation', 'consultation', 'representation', 'compliance', 'arbitration'].includes(name)) {
+    throw new Error('Unsupported domain database');
+  }
+  return DatabaseManager.getConnection(name);
+};

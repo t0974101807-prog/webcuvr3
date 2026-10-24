@@ -1,12 +1,7 @@
-# Runbook: Queue Backlog Spikes (P3)
+# Queue Backlog
 
-## Symptoms
-- Pending background job count > 500 items.
-- Processing latency for uploaded attachments exceeds 5 minutes.
-
-## Mitigation
-- Scale async worker tier:
-  ```bash
-  kubectl scale deployment/legal-os-worker -n legal-os --replicas=8
-  ```
-- Purge poison/dead-letter messages into DLQ if worker is crashing repeatedly on a single corrupted payload.
+There is no deployed queue or background-worker service in the current
+configuration. Do not scale a `legal-os-worker` deployment or purge records
+expecting a queue consumer to recover them. If the application reports queued
+work, capture the affected operation IDs and escalate; queue processing is not
+implemented as a separate deployment. See [SQLite deployment](../SQLITE-DEPLOYMENT.md).

@@ -6,18 +6,19 @@ export interface IotDevice {
   location: string;
   device_type: string;
   status: string; // 'online' | 'offline' | 'warning'
-  last_seen: string;
-  api_key: string;
+  last_seen?: string | null;
+  rssi?: number | null;
+  api_key?: string;
 }
 
 export interface TelemetryData {
   id?: number;
   device_id: string;
-  temperature: number;
-  humidity: number;
-  air_quality: number;
-  pressure: number;
-  weather_condition: string;
+  temperature?: number | null;
+  humidity?: number | null;
+  air_quality?: number | null;
+  pressure?: number | null;
+  weather_condition?: string | null;
   created_at?: string;
 }
 
@@ -65,8 +66,21 @@ export const ARDUINO_TEMPLATES = {
 
 const char* ssid = "YOUR_WIFI_SSID";
 const char* password = "YOUR_WIFI_PASSWORD";
-const char* serverUrl = "https://your-erp-domain.com/api/iot/attendance";
-const char* deviceId = "DEV-ESP32-CAM-01";
+const char* serverUrl = "http://YOUR_ERP_HOST:3000/api/iot/attendance";
+const char* heartbeatUrl = "http://YOUR_ERP_HOST:3000/api/iot/heartbeat";
+const char* deviceId = "YOUR_REGISTERED_DEVICE_ID";
+const char* deviceApiKey = "PASTE_ONE_TIME_DEVICE_API_KEY_HERE";
+const char* employeeSessionToken = "PASTE_EMPLOYEE_SESSION_TOKEN_HERE";
+
+void sendHeartbeat() {
+  HTTPClient http;
+  http.begin(heartbeatUrl);
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("x-api-key", deviceApiKey);
+  String body = String("{\\\"device_id\\\":\\\"") + deviceId + "\\\",\\\"firmware_version\\\":\\\"1.0.0\\\",\\\"ip_address\\\":\\\"" + WiFi.localIP().toString() + "\\\",\\\"wifi_status\\\":\\\"connected\\\"}";
+  Serial.printf("Heartbeat HTTP %d\\n", http.POST(body));
+  http.end();
+}
 
 void setup() {
   Serial.begin(115200);
@@ -76,19 +90,20 @@ void setup() {
     Serial.print(".");
   }
   Serial.println("\\nWiFi Connected! IP: " + WiFi.localIP().toString());
+  sendHeartbeat();
 }
 
-void sendFaceRecognitionEvent(String empId, String empName, float confidence) {
+void sendFaceRecognitionEvent(String empId, float confidence) {
   if (WiFi.status() == WL_CONNECTED) {
     HTTPClient http;
     http.begin(serverUrl);
     http.addHeader("Content-Type", "application/json");
-    http.addHeader("x-api-key", "iot_secret_key_01"); // Security Token registered for this device
+    http.addHeader("x-api-key", deviceApiKey);
+    http.addHeader("Authorization", String("Bearer ") + employeeSessionToken);
 
     StaticJsonDocument<256> doc;
     doc["device_id"] = deviceId;
     doc["employee_id"] = empId;
-    doc["employee_name"] = empName;
     doc["method"] = "face_id";
     doc["confidence"] = confidence;
 
@@ -102,7 +117,7 @@ void sendFaceRecognitionEvent(String empId, String empName, float confidence) {
 }
 
 void loop() {
-  // Simulate continuous FaceID detection scan
+  // Call sendFaceRecognitionEvent from the actual camera/recognition callback.
   delay(10000);
 }`,
 
@@ -120,12 +135,27 @@ void loop() {
 DHT dht(DHTPIN, DHTTYPE);
 const char* ssid = "YOUR_WIFI_SSID";
 const char* password = "YOUR_WIFI_PASSWORD";
-const char* serverUrl = "https://your-erp-domain.com/api/iot/telemetry";
+const char* serverUrl = "http://YOUR_ERP_HOST:3000/api/iot/telemetry";
+const char* heartbeatUrl = "http://YOUR_ERP_HOST:3000/api/iot/heartbeat";
+const char* deviceId = "YOUR_REGISTERED_DEVICE_ID";
+const char* deviceApiKey = "PASTE_ONE_TIME_DEVICE_API_KEY_HERE";
+
+void sendHeartbeat() {
+  HTTPClient http;
+  http.begin(heartbeatUrl);
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("x-api-key", deviceApiKey);
+  String body = String("{\\\"device_id\\\":\\\"") + deviceId + "\\\",\\\"firmware_version\\\":\\\"1.0.0\\\",\\\"ip_address\\\":\\\"" + WiFi.localIP().toString() + "\\\",\\\"wifi_status\\\":\\\"connected\\\"}";
+  Serial.printf("Heartbeat HTTP %d\\n", http.POST(body));
+  http.end();
+}
 
 void setup() {
   Serial.begin(115200);
   dht.begin();
   WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) delay(500);
+  sendHeartbeat();
 }
 
 void loop() {
@@ -136,10 +166,10 @@ void loop() {
     HTTPClient http;
     http.begin(serverUrl);
     http.addHeader("Content-Type", "application/json");
-    http.addHeader("x-api-key", "iot_secret_key_02"); // Security Token registered for this device
+    http.addHeader("x-api-key", deviceApiKey);
 
-    String json = "{\\"device_id\\":\\"DEV-WEATHER-01\\",\\"temperature\\":" + String(temp) +
-                  ",\\"humidity\\":" + String(hum) + ",\\"weather_condition\\":\\"Nắng nhẹ\\"}";
+    String json = String("{\\\"device_id\\\":\\\"") + deviceId + "\\\",\\\"temperature\\\":" + String(temp, 1) +
+            ",\\\"humidity\\\":" + String(hum, 1) + "}";
 
     int code = http.POST(json);
     Serial.println("Telemetry sent, HTTP code: " + String(code));
@@ -148,24 +178,62 @@ void loop() {
   delay(30000); // Update every 30 seconds
 }`,
 
-  rfid: `/* 
- * Arduino RFID RC522 Employee Smart Check-in Reader
- * Legal OS ERP IoT Firmware
+  rfid: `/*
+ * ESP8266 RFID RC522 Employee Check-in Reader
+ * Set Wi-Fi, server, device ID, API key, and approved tag mappings before use.
  */
 #include <SPI.h>
 #include <MFRC522.h>
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
+#include <ArduinoJson.h>
 
 #define SS_PIN 15
 #define RST_PIN 16
 
 MFRC522 rfid(SS_PIN, RST_PIN);
+const char* ssid = "YOUR_WIFI_SSID";
+const char* password = "YOUR_WIFI_PASSWORD";
+const char* serverUrl = "http://YOUR_ERP_HOST:3000/api/iot/attendance";
+const char* heartbeatUrl = "http://YOUR_ERP_HOST:3000/api/iot/heartbeat";
+const char* deviceId = "YOUR_REGISTERED_DEVICE_ID";
+const char* deviceApiKey = "PASTE_ONE_TIME_DEVICE_API_KEY_HERE";
+
+String employeeIdForTag(const String& uid) {
+  // Add approved UID-to-employee mappings here; unknown cards are not checked in.
+  return "";
+}
+
+String employeeNameForTag(const String& uid) {
+  // Return the staff member's name for the same approved tag mapping.
+  return "";
+}
+
+void postJson(const char* url, JsonDocument& doc) {
+  if (WiFi.status() != WL_CONNECTED) return;
+  WiFiClient client;
+  HTTPClient http;
+  if (!http.begin(client, url)) return;
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("x-api-key", deviceApiKey);
+  String body;
+  serializeJson(doc, body);
+  Serial.printf("POST %s -> HTTP %d\\n", url, http.POST(body));
+  http.end();
+}
 
 void setup() {
   Serial.begin(115200);
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) delay(500);
   SPI.begin();
   rfid.PCD_Init();
+  StaticJsonDocument<192> heartbeat;
+  heartbeat["device_id"] = deviceId;
+  heartbeat["firmware_version"] = "1.0.0";
+  heartbeat["ip_address"] = WiFi.localIP().toString();
+  heartbeat["wifi_status"] = "connected";
+  postJson(heartbeatUrl, heartbeat);
 }
 
 void loop() {
@@ -173,10 +241,29 @@ void loop() {
 
   String uid = "";
   for (byte i = 0; i < rfid.uid.size; i++) {
+    if (rfid.uid.uidByte[i] < 0x10) uid += "0";
     uid += String(rfid.uid.uidByte[i], HEX);
   }
-  Serial.println("RFID Card Detected: " + uid);
-  // Send check-in payload to ERP API
+  uid.toUpperCase();
+  String employeeId = employeeIdForTag(uid);
+  String employeeName = employeeNameForTag(uid);
+  if (employeeId.length() == 0 || employeeName.length() == 0) {
+    Serial.println("Unmapped RFID card; no attendance was recorded.");
+    rfid.PICC_HaltA();
+    rfid.PCD_StopCrypto1();
+    delay(1000);
+    return;
+  }
+
+  StaticJsonDocument<256> event;
+  event["device_id"] = deviceId;
+  event["employee_id"] = employeeId;
+  event["employee_name"] = employeeName;
+  event["method"] = "rfid";
+  event["confidence"] = 100;
+  postJson(serverUrl, event);
+  rfid.PICC_HaltA();
+  rfid.PCD_StopCrypto1();
   delay(2000);
 }`
 };
