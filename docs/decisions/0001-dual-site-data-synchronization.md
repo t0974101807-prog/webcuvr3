@@ -20,12 +20,13 @@ supported SQLite deployment.
 
 The requested target is an on-premises site and a company-controlled VPS, with
 the VPS acting as a synchronization hub. Both sites are intended to accept
-writes. Last-write-wins is the requested conflict policy, and replacement of
-an earlier edit is an explicitly accepted risk.
+writes. Last-write-wins is the requested conflict policy: the later hub
+sequence replaces the entire earlier row snapshot, and replacement of
+concurrent field edits is an explicitly accepted risk.
 
-This records the target, not approval to deploy it. The exact ordering and
-recovery rules below remain partially unspecified and must be resolved before
-implementation can safely claim to satisfy the target.
+This records the target and selected data-conflict policies, not approval to
+deploy it. The protocol, security controls, recovery procedures, and
+operational evidence below are not yet implemented or verified.
 
 ## Selected synchronization policies
 
@@ -34,30 +35,48 @@ implementation can safely claim to satisfy the target.
 - Cross-site conflicts are resolved by hub acceptance order, not client wall
   clocks. A queued offline edit received later may replace an edit the hub
   already accepted, even if that offline edit was made earlier in real time.
+- An accepted non-delete change is a complete row snapshot. The hub sequence
+  determines which snapshot wins; the protocol must not merge fields.
 - A site may continue accepting local writes while it cannot reach the hub;
   changes remain queued until the hub is reachable and acknowledged.
+- Deletes create sequenced tombstones. A stale update based on a pre-delete
+  revision must not recreate the row; restoring a deleted row requires an
+  explicit restore operation. Tombstones may be collected only after both
+  sites acknowledge the delete sequence and all older queued or in-flight
+  batches are resolved. A site that has fallen behind that acknowledgement
+  watermark must reconcile from the hub before it can submit changes.
+- Attachment bytes are immutable blobs addressed by their SHA-256 digest.
+  Records reference those blobs, with reference changes ordered by hub
+  sequence. A blob may be collected only when no current or retained record
+  references it and both sites have acknowledged the relevant sequence.
 - Hub failover is manual and fenced. No site may self-promote or issue hub
   sequences until the previous hub is confirmed isolated from both sites.
 
-## Decisions required before implementation
+## Implementation and operational gates
 
 1. Define and backfill stable unique identities for every replicated row.
    Existing tables such as `employees`, `clients`, and `cases` do not declare
    primary-key constraints. The opt-in `MULTISITE_SYNC_IDENTITY_MIGRATION`
-   validates the current Firestore-synced table identities and adds unique
-   indexes only when existing rows are unambiguous; it aborts without changing
-   rows on missing or duplicate identities. Tables outside that list still need
-   an identity inventory before multi-site replication.
-2. Define delete/tombstone retention and how a deleted row is prevented from
-   being resurrected by a stale replica.
-3. Define atomicity and conflict policy for uploaded files and their database
-   records.
-4. Define bootstrap reconciliation, schema migration compatibility, idempotent
-   replay, and recovery after interrupted transfers.
+   validates the current Firestore-synced table identities and the five
+   isolated domain case databases, adding unique indexes only when existing
+   rows are unambiguous. It aborts without changing rows on missing or duplicate
+   identities. Tables outside those lists still need an identity inventory
+   before multi-site replication.
+2. Implement the selected tombstone and attachment rules, including atomic
+   record/blob reference changes, idempotent replay, and safe garbage
+   collection.
+3. Inventory every database, table, write path, and uploaded-file location;
+   implement complete bootstrap reconciliation and schema-version
+   compatibility.
+4. Define and test batch manifests, acknowledgements, checksums, resumable
+   transfer, and recovery from partial or interrupted transfer.
 5. Define the manual fencing procedure, objective evidence of isolation,
    rejoin/reconciliation steps, and who is authorized to promote a site.
-6. Approve encryption, peer authentication, key custody, audit retention, and
-   measurable RPO/RTO for legal data.
+6. Approve peer authentication, encryption in transit and at rest, key custody,
+   audit retention, and measurable RPO/RTO for legal data.
+7. Rehearse backup/restore, initial bootstrap, offline queues, deletion,
+   attachment conflicts, hub failover, and failback using sanitized data on an
+   approved staging environment.
 
 ## Consequences and release gate
 
@@ -70,6 +89,8 @@ implementation can safely claim to satisfy the target.
   interrupted transfer recovery.
 - Rehearse site promotion, fencing, failback, and restore with representative
   sanitized data before production approval.
+- Do not enable multi-site writes merely by enabling the identity migration;
+  that migration only validates keys and creates indexes.
 
 Until these gates pass, use a single active production data set and an isolated
 recovery target. Production remains **NOT APPROVED** for dual-site operation.

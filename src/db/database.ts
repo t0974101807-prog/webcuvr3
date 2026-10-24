@@ -5,6 +5,13 @@ import { findUniqueQaStaff } from "../utils/qualityAssurance";
 import { openSqliteDatabase } from "../utils/sqliteDatabase";
 import { resolveSqliteDatabasePath } from "../utils/sqliteDatabasePath";
 import { ensureUniqueRecordIdentities } from "../utils/sqliteSyncIdentity";
+import {
+  getArbitrationDb,
+  getComplianceDb,
+  getConsultationDb,
+  getLitigationDb,
+  getRepresentationDb,
+} from "./DatabaseManager";
 
 const dbPath = resolveSqliteDatabasePath();
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -2252,6 +2259,21 @@ if (process.env.MULTISITE_SYNC_IDENTITY_MIGRATION === "true") {
     SYNCED_TABLES.map(tableName => [tableName, identityColumnsByTable[tableName] || ["id"]])
   );
   ensureUniqueRecordIdentities(db, identities);
+  for (const domainDatabase of [
+    getLitigationDb(),
+    getConsultationDb(),
+    getRepresentationDb(),
+    getComplianceDb(),
+    getArbitrationDb(),
+  ]) {
+    ensureUniqueRecordIdentities(domainDatabase, {
+      litigation_cases: ["id"],
+      consultation_cases: ["id"],
+      representation_cases: ["id"],
+      compliance_cases: ["id"],
+      arbitration_cases: ["id"],
+    });
+  }
 }
 
 // Initialize table and triggers for real-time sync tracking
