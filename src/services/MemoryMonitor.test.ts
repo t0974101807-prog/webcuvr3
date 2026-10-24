@@ -422,6 +422,45 @@ async function runTests() {
   }
 
   try {
+    console.log("\n--- Testing First-Run Startup Diagnostic ---");
+    const logDir = path.join(process.cwd(), "logs", "runtime");
+    const stateFilePath = path.join(logDir, "memory-state.json");
+    const restartLogPath = path.join(logDir, "restarts.json");
+    const shutdownMarkerPath = path.join(logDir, "shutdown-marker.json");
+    for (const filePath of [stateFilePath, restartLogPath, shutdownMarkerPath]) {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    }
+
+    const originalWarn = console.warn;
+    const originalLog = console.log;
+    let diagnosticWarning = "";
+    let diagnosticOutput = "";
+    console.warn = (...args: unknown[]) => {
+      diagnosticWarning += args.join(" ");
+    };
+    console.log = (...args: unknown[]) => {
+      diagnosticOutput += args.join(" ");
+    };
+    try {
+      MemoryMonitor.runStartupDiagnostic();
+    } finally {
+      console.warn = originalWarn;
+      console.log = originalLog;
+    }
+
+    assert(
+      !diagnosticWarning.includes("ABNORMAL_SHUTDOWN"),
+      "A first startup without prior state or a shutdown marker is not reported as an abnormal shutdown."
+    );
+    assert(
+      diagnosticOutput.includes("No previous session state found."),
+      "A first startup is not described as a graceful shutdown of a nonexistent previous session."
+    );
+  } catch (err: any) {
+    assert(false, `First-run startup diagnostic test failed: ${err.message}`);
+  }
+
+  try {
     console.log("\n--- Testing Startup Diagnostic Recovery from Corrupt State ---");
     const logDir = path.join(process.cwd(), "logs", "runtime");
     const stateFilePath = path.join(logDir, "memory-state.json");

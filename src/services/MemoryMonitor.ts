@@ -389,8 +389,10 @@ export class MemoryMonitor {
 
     // 2. Read shutdown marker
     let shutdownState: { graceful: boolean } | null = null;
+    let shutdownMarkerPresent = false;
     try {
       if (fs.existsSync(this.shutdownMarkerPath)) {
+        shutdownMarkerPresent = true;
         const parsed: unknown = JSON.parse(fs.readFileSync(this.shutdownMarkerPath, 'utf8'));
         if (parsed && typeof parsed === "object" && "graceful" in parsed && typeof parsed.graceful === "boolean") {
           shutdownState = { graceful: parsed.graceful };
@@ -400,7 +402,8 @@ export class MemoryMonitor {
       console.warn("Failed to read the shutdown marker; treating the previous shutdown as abnormal:", err);
     }
 
-    if (shutdownState?.graceful !== true) {
+    const hasPreviousRun = shutdownMarkerPresent || lastState !== null;
+    if (hasPreviousRun && shutdownState?.graceful !== true) {
       abnormalShutdown = true;
       if (typeof lastState?.memoryPercent === "number" && Number.isFinite(lastState.memoryPercent) && lastState.memoryPercent >= this.oomPercent) {
         possibleOOM = true;
@@ -445,8 +448,10 @@ export class MemoryMonitor {
     } else if (abnormalShutdown) {
       console.warn(`[Diagnostic Outcome] Last session terminated due to ABNORMAL_SHUTDOWN / PROCESS_CRASH.`);
       this.logSystemEvent("PROCESS_CRASH", lastState);
-    } else {
+    } else if (hasPreviousRun) {
       debugLog(`[Diagnostic Outcome] Last session terminated gracefully.`);
+    } else {
+      debugLog(`[Diagnostic Outcome] No previous session state found.`);
     }
   }
 
