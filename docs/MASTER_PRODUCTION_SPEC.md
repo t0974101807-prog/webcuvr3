@@ -119,7 +119,6 @@ RUN npm ci --only=production
 
 # Chỉ sao chép bundle code đã compile từ Stage 1
 COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/server.ts ./server.ts
 
 # Chỉ định quyền sở hữu cho non-root user
 RUN chown -R nodejs:nodejs /app
@@ -130,10 +129,10 @@ EXPOSE 3000
 
 # Khai báo Healthcheck tĩnh nội bộ cho Container
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-  CMD node -e "fetch('http://localhost:3000/api/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"
+  CMD node -e "fetch('http://localhost:3000/health/ready').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"
 
 # Lệnh khởi chạy Graceful
-CMD ["node", "server.cjs"]
+CMD ["node", "dist/server.cjs"]
 ```
 
 ### 2.3 Quản lý Tài nguyên Docker Compose (`docker-compose.prod.yml`)
