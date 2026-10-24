@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { getCanonicalCaseCode } from '../utils/formatCaseCode';
+import { fetchApi } from '../utils/api';
 
 export default function QRProfileViewer({ profileId }: { profileId: string }) {
   const [data, setData] = useState<any>(null);
@@ -15,7 +17,7 @@ export default function QRProfileViewer({ profileId }: { profileId: string }) {
     const fetchRecord = async () => {
       try {
         const isPaymentQr = profileId.startsWith('case_');
-        const res = await fetch(isPaymentQr
+        const res = await fetchApi(isPaymentQr
           ? `/api/payment/public/case-qr/${encodeURIComponent(profileId)}`
           : `/api/erp-records/detail?id=${encodeURIComponent(profileId)}`);
         if (!res.ok) {
@@ -82,6 +84,15 @@ export default function QRProfileViewer({ profileId }: { profileId: string }) {
         {records.map((record, index) => {
           const isCompleted = String(record.status || '').toLowerCase().includes('hoàn thành');
           const isProcessing = String(record.status || '').toLowerCase().includes('xử lý');
+          const timeline = Array.isArray(record.timeline) && record.timeline.length > 0
+            ? record.timeline
+            : String(record.workStatus || '').split(/\n+/).map((item: string) => item.trim()).filter(Boolean).map((item: string, itemIndex: number) => ({
+              id: `${record.id}-progress-${itemIndex}`,
+              title: item.replace(/^[-•]\s*/, ''),
+              description: '',
+              date: record.updated_at || record.date || record.created_at,
+              status: itemIndex === 0 ? 'current' : 'completed'
+            }));
           
           return (
             <div key={record.id || index} className="bg-white rounded-2xl shadow-md border border-slate-200 overflow-hidden">
@@ -110,8 +121,8 @@ export default function QRProfileViewer({ profileId }: { profileId: string }) {
                   Thông tin tiếp nhận
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-y-6 gap-x-6 text-[15px]">
-                  <div className="text-slate-500 font-medium">Mã hồ sơ (ID)</div>
-                  <div className="md:col-span-2 text-[var(--color-primary)] font-bold text-lg">{record.id || '-'}</div>
+                  <div className="text-slate-500 font-medium">Mã hồ sơ</div>
+                  <div className="md:col-span-2 text-[var(--color-primary)] font-bold text-lg">{getCanonicalCaseCode(record)}</div>
 
                   <div className="text-slate-500 font-medium">Khách hàng</div>
                   <div className="md:col-span-2 text-slate-900 font-medium">{record.client || '-'}</div>
@@ -123,6 +134,12 @@ export default function QRProfileViewer({ profileId }: { profileId: string }) {
 
                   <div className="text-slate-500 font-medium">Chuyên viên thụ lý</div>
                   <div className="md:col-span-2 text-slate-900">{record.mainAssignee || '-'}</div>
+
+                  <div className="text-slate-500 font-medium">Mức độ ưu tiên</div>
+                  <div className="md:col-span-2 text-slate-900">{record.priority || 'Bình thường'}</div>
+
+                  <div className="text-slate-500 font-medium">Cập nhật gần nhất</div>
+                  <div className="md:col-span-2 text-slate-900">{record.updated_at ? new Date(record.updated_at).toLocaleString('vi-VN') : 'Chưa ghi nhận'}</div>
                   
                   <div className="text-slate-500 font-medium">Ngày tiếp nhận</div>
                   <div className="md:col-span-2 text-slate-900">{record.date || (record.created_at ? new Date(record.created_at).toLocaleDateString('vi-VN') : '-')}</div>
@@ -133,12 +150,29 @@ export default function QRProfileViewer({ profileId }: { profileId: string }) {
               <div className="p-6 md:p-8 bg-slate-50/50">
                 <div className="relative overflow-hidden">
                   <div className="absolute top-0 left-0 w-1 h-full bg-[var(--color-primary)] rounded-full hidden sm:block"></div>
-                  <h3 className="text-lg font-bold text-slate-800 mb-4 uppercase sm:pl-4">Ghi chú & Tiến độ mới nhất</h3>
+                  <h3 className="text-lg font-bold text-slate-800 mb-4 uppercase sm:pl-4">Quá trình xử lý vụ việc</h3>
                   <div className="sm:pl-4">
                     <div className="text-[15px] leading-loose text-slate-700 whitespace-pre-wrap bg-white p-5 rounded-xl border border-slate-200 shadow-sm min-h-[120px]">
                       {record.workStatus ? record.workStatus : 
                        <span className="text-slate-400 italic">Hồ sơ đang trong quá trình xử lý, chưa có nội dung ghi chú mới.</span>}
                     </div>
+                    {timeline.length > 0 && (
+                      <div className="mt-6 space-y-4">
+                        {timeline.map((event: any, eventIndex: number) => (
+                          <div key={event.id || eventIndex} className="relative flex gap-3">
+                            {eventIndex < timeline.length - 1 && <div className="absolute left-[9px] top-5 bottom-[-18px] w-px bg-slate-200" />}
+                            <div className={`relative z-[1] mt-1 w-5 h-5 rounded-full border-4 border-white shadow-sm ${event.status === 'current' ? 'bg-blue-600' : 'bg-emerald-500'}`} />
+                            <div className="flex-1 rounded-lg border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                              <div className="flex flex-wrap justify-between gap-2">
+                                <strong className="text-sm text-slate-800">{event.title || event.name || 'Mốc xử lý'}</strong>
+                                {(event.date || event.created_at) && <span className="text-xs text-slate-500">{new Date(event.date || event.created_at).toLocaleDateString('vi-VN')}</span>}
+                              </div>
+                              {event.description && <p className="mt-1 text-sm text-slate-600">{event.description}</p>}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

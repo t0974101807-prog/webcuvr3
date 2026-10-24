@@ -29,4 +29,5 @@ The document registry editor previews authored content with selectable font size
 - [SQLite deployment](docs/SQLITE-DEPLOYMENT.md) — single-writer deployment, persistence, backups, and restore rehearsal.
 - [Developer tooling](docs/DEVELOPER_TOOLING.md) — code review, security audit, project skills, and monitoring.
 - [Beszel monitoring setup](docs/BESZEL_MONITORING.md) — optional local/host monitoring deployment.
+- [LAN topology monitoring](docs/LAN-TOPOLOGY-MONITORING.md) — configure read-only SNMP device polling and local setup.
 - [AI ecosystem integration fit](docs/AI-ECOSYSTEM-INTEGRATION.md) — integration boundaries and delivery safeguards.

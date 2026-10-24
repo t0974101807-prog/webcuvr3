@@ -25,7 +25,18 @@ router.get("/permissions", requireRoles("admin", "director"), (req: any, res: an
         editPersonalRecords: !!p.editPersonalRecords,
         manageEvents: !!p.manageEvents,
         manageLegalDocs: !!p.manageLegalDocs,
-        viewEventHistory: !!p.viewEventHistory
+        viewEventHistory: !!p.viewEventHistory,
+        manageHR: !!p.manageHR,
+        createUserAccounts: !!p.createUserAccounts,
+        readDocumentRegistry: !!p.readDocumentRegistry,
+        createDocumentRegistryDraft: !!p.createDocumentRegistryDraft,
+        registerDocument: !!p.registerDocument,
+        exportDocumentRegistry: !!p.exportDocumentRegistry,
+        manageDocumentTypes: !!p.manageDocumentTypes,
+        requestDocumentEdit: !!p.requestDocumentEdit,
+        approveDocumentEdit: !!p.approveDocumentEdit,
+        editAuthorizedDocument: !!p.editAuthorizedDocument,
+        cancelRegisteredDocument: !!p.cancelRegisteredDocument
       };
     }
     res.json(permissionsMap);
@@ -46,7 +57,10 @@ router.put("/permissions", requireRoles("admin", "director"), (req: any, res: an
     const permissionsMap = req.body;
     const updatePerm = db.prepare(`
       UPDATE role_permissions 
-      SET manageUsers=?, viewAllRecords=?, editAllRecords=?, deleteRecords=?, viewReports=?, manageWeb=?, manageFinance=?, viewPersonalRecords=?, editPersonalRecords=?, manageEvents=?, manageLegalDocs=?, viewEventHistory=?
+      SET manageUsers=?, viewAllRecords=?, editAllRecords=?, deleteRecords=?, viewReports=?, manageWeb=?, manageFinance=?, viewPersonalRecords=?, editPersonalRecords=?, manageEvents=?, manageLegalDocs=?, viewEventHistory=?, manageHR=?, createUserAccounts=?,
+          readDocumentRegistry=?, createDocumentRegistryDraft=?, registerDocument=?, exportDocumentRegistry=?,
+          manageDocumentTypes=?, requestDocumentEdit=?, approveDocumentEdit=?, editAuthorizedDocument=?,
+          cancelRegisteredDocument=?
       WHERE role=?
     `);
 
@@ -65,6 +79,17 @@ router.put("/permissions", requireRoles("admin", "director"), (req: any, res: an
           perms.manageEvents ? 1 : 0,
           perms.manageLegalDocs ? 1 : 0,
           perms.viewEventHistory ? 1 : 0,
+          perms.manageHR ? 1 : 0,
+          perms.createUserAccounts ? 1 : 0,
+          perms.readDocumentRegistry ? 1 : 0,
+          perms.createDocumentRegistryDraft ? 1 : 0,
+          perms.registerDocument ? 1 : 0,
+          perms.exportDocumentRegistry ? 1 : 0,
+          perms.manageDocumentTypes ? 1 : 0,
+          perms.requestDocumentEdit ? 1 : 0,
+          perms.approveDocumentEdit ? 1 : 0,
+          perms.editAuthorizedDocument ? 1 : 0,
+          perms.cancelRegisteredDocument ? 1 : 0,
           mapRoleToDb(role)
         );
       }
@@ -103,7 +128,18 @@ router.get("/permissions/me", auth, (req: any, res: any) => {
       editPersonalRecords: !!p.editPersonalRecords,
       manageEvents: !!p.manageEvents,
       manageLegalDocs: !!p.manageLegalDocs,
-      viewEventHistory: !!p.viewEventHistory
+      viewEventHistory: !!p.viewEventHistory,
+      manageHR: !!p.manageHR,
+      createUserAccounts: !!p.createUserAccounts,
+      readDocumentRegistry: !!p.readDocumentRegistry,
+      createDocumentRegistryDraft: !!p.createDocumentRegistryDraft,
+      registerDocument: !!p.registerDocument,
+      exportDocumentRegistry: !!p.exportDocumentRegistry,
+      manageDocumentTypes: !!p.manageDocumentTypes,
+      requestDocumentEdit: !!p.requestDocumentEdit,
+      approveDocumentEdit: !!p.approveDocumentEdit,
+      editAuthorizedDocument: !!p.editAuthorizedDocument,
+      cancelRegisteredDocument: !!p.cancelRegisteredDocument
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

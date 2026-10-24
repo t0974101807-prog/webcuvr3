@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { paymentRepository, PaymentScheduleRecord } from "./payment.repository";
 import { qrEngine } from "./payment.qr";
 import { paymentEventBus, PaymentEventType } from "./payment.event";
+import { formatCaseCode } from "../../utils/formatCaseCode";
 
 export interface ScheduleSplitInput {
   caseId: string;
@@ -16,12 +18,25 @@ export interface ScheduleSplitInput {
 export class PaymentScheduleEngine {
   /**
    * Generates a unique Payment Reference in format [CaseCode]-[Type]-[Round]
-   * Example: DN003-DP01 or HS2026-0001-IP02
+   * Example: HS2026001-DP01 or CASEA1B2C3D4E5F6-DP01 when no case code exists.
    */
-  public generatePaymentRef(caseCode: string, type: "DP" | "IP" | "FP" | "RF", roundNumber: number): string {
-    const cleanCaseCode = (caseCode || "HS").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  public generatePaymentRef(
+    caseCode: string,
+    type: "DP" | "IP" | "FP" | "RF",
+    roundNumber: number,
+    caseId?: string,
+  ): string {
+    const canonicalCaseCode = formatCaseCode(caseCode);
+    const prefix = canonicalCaseCode !== "—"
+      ? canonicalCaseCode.replace(/-/g, "")
+      : caseId
+        ? `CASE${createHash("sha256").update(caseId).digest("hex").slice(0, 12).toUpperCase()}`
+        : "";
+    if (!prefix) {
+      throw new Error("A canonical case code or stable case ID is required to generate a payment reference");
+    }
     const formattedRound = String(roundNumber).padStart(2, "0");
-    return `${cleanCaseCode}-${type}${formattedRound}`;
+    return `${prefix}-${type}${formattedRound}`;
   }
 
   /**
@@ -90,7 +105,7 @@ export class PaymentScheduleEngine {
     const payment = paymentRepository.findPaymentByCaseId(caseId);
 
     for (const s of splits) {
-      const ref = this.generatePaymentRef(s.caseCode, s.type, s.roundNumber);
+      const ref = this.generatePaymentRef(s.caseCode, s.type, s.roundNumber, caseId);
       const qrUrl = qrEngine.generateVietQrUrl(s.amount || 0, ref);
 
       const created = paymentRepository.createSchedule({
@@ -126,7 +141,7 @@ export class PaymentScheduleEngine {
    */
   public addOrUpdateScheduleRound(input: ScheduleSplitInput): PaymentScheduleRecord {
     const payment = paymentRepository.findPaymentByCaseId(input.caseId);
-    const ref = this.generatePaymentRef(input.caseCode, input.type, input.roundNumber);
+    const ref = this.generatePaymentRef(input.caseCode, input.type, input.roundNumber, input.caseId);
     const amount = Number(input.amount) || 0;
     const qrUrl = qrEngine.generateVietQrUrl(amount, ref);
 

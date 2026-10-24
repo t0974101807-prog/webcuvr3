@@ -20,7 +20,6 @@ export class PaymentSocketNotifier {
       ioInstance.to("erp_users").emit("payment_completed", data);
       ioInstance.to(`case_${data.caseId}`).emit("payment_completed", data);
       ioInstance.emit("financial_stats_updated", { timestamp: new Date().toISOString() });
-      console.log(`[PaymentSocketNotifier] Emitted payment_completed for ${data.paymentRef}`);
     } catch (err) {
       console.error("[PaymentSocketNotifier] Socket emit error:", err);
     }
@@ -35,7 +34,6 @@ export class PaymentSocketNotifier {
     if (!ioInstance) return;
     try {
       ioInstance.to("erp_users").emit("transaction_matched", data);
-      console.log(`[PaymentSocketNotifier] Emitted transaction_matched for ${data.paymentRef}`);
     } catch (err) {
       console.error("[PaymentSocketNotifier] Socket emit error:", err);
     }

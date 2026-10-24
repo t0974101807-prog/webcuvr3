@@ -1,9 +1,15 @@
 import { fetchApi } from "../utils/api";
 
+export interface AskAIOptions {
+  caseId?: string;
+  onProviderUsed?: (provider: string) => void;
+}
+
 export async function askAI(
   prompt: string,
   files?: { mimeType?: string; data?: string; text?: string; name?: string }[],
-  enableSearchGrounding?: boolean
+  enableSearchGrounding?: boolean,
+  options: AskAIOptions = {},
 ) {
   try {
     let finalPrompt = prompt;
@@ -15,6 +21,8 @@ export async function askAI(
           finalPrompt += `\n\n--- Document: ${f.name || ''} ---\n${f.text}\n--- End Document ---\n`;
         } else if (f.data && f.mimeType) {
           formattedFiles.push({ mimeType: f.mimeType, data: f.data });
+        } else {
+          throw new Error(`Tệp đính kèm "${f.name || "không tên"}" không có nội dung để phân tích.`);
         }
       }
     }
@@ -28,7 +36,8 @@ export async function askAI(
       body: JSON.stringify({
         prompt: finalPrompt,
         files: formattedFiles,
-        enableSearchGrounding: enableSearchGrounding
+        enableSearchGrounding: enableSearchGrounding,
+        ...(options.caseId ? { caseId: options.caseId } : {}),
       })
     });
 
@@ -37,6 +46,9 @@ export async function askAI(
       throw new Error(data.error || "Lỗi khi gọi API AI");
     }
 
+    if (typeof data.providerUsed === "string" && data.providerUsed.trim()) {
+      options.onProviderUsed?.(data.providerUsed.trim());
+    }
     return data.text || "(Không nhận được phản hồi)";
   } catch (e: any) {
     console.error("AI Error:", e);

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { AiProviderManager } from "./AiProviderManager";
 import AiEcosystemTools from "./AiEcosystemTools";
+import { fetchApi as defaultFetchApi } from "../utils/api";
 
 interface TrainingRule {
   id: number;
@@ -35,6 +36,7 @@ interface AITrainingStudioProps {
 }
 
 export const AITrainingStudio: React.FC<AITrainingStudioProps> = ({ language = "vi", fetchApi }) => {
+  const requestApi = fetchApi || defaultFetchApi;
   const [activeTab, setActiveTab] = useState<"fine_tuning" | "providers_center" | "ai_ecosystem">("fine_tuning");
   const [rules, setRules] = useState<TrainingRule[]>([]);
   const [loading, setLoading] = useState(false);
@@ -67,7 +69,7 @@ export const AITrainingStudio: React.FC<AITrainingStudioProps> = ({ language = "
   const fetchRules = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/ai/training");
+      const res = await requestApi("/api/ai/training");
       if (res.ok) {
         const data = await res.json();
         setRules(data);
@@ -85,7 +87,7 @@ export const AITrainingStudio: React.FC<AITrainingStudioProps> = ({ language = "
 
     setIsSubmitting(true);
     try {
-      const res = await fetch("/api/ai/training", {
+      const res = await requestApi("/api/ai/training", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ topic, pattern, response })
@@ -108,7 +110,7 @@ export const AITrainingStudio: React.FC<AITrainingStudioProps> = ({ language = "
   const handleDeleteRule = async (id: number) => {
     if (!window.confirm("Bạn có chắc chắn muốn xóa quy tắc huấn luyện này?")) return;
     try {
-      const res = await fetch(`/api/ai/training/${id}`, { method: "DELETE" });
+      const res = await requestApi(`/api/ai/training/${id}`, { method: "DELETE" });
       if (res.ok) {
         fetchRules();
       }
@@ -122,7 +124,7 @@ export const AITrainingStudio: React.FC<AITrainingStudioProps> = ({ language = "
     setIsTesting(true);
     setTestOutput("");
     try {
-      const res = await fetch("/api/ai/ask", {
+      const res = await requestApi("/api/ai/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt: testPrompt })

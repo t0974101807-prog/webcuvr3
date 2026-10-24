@@ -7,12 +7,9 @@ metadata:
     app: legal-os
     tier: api
 spec:
-  replicas: 3
+  replicas: 1
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
+    type: Recreate
   selector:
     matchLabels:
       app: legal-os
@@ -69,6 +66,89 @@ spec:
                 name: legal-os-config
                 
           env:
+            - name: ADMIN_INITIAL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: ADMIN_INITIAL_PASSWORD
+                  optional: true
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: SESSION_SECRET
+            - name: AI_SECRETS_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: AI_SECRETS_ENCRYPTION_KEY
+                  optional: true
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: GEMINI_API_KEY
+                  optional: true
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: OPENAI_API_KEY
+                  optional: true
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: ANTHROPIC_API_KEY
+                  optional: true
+            - name: DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: DEEPSEEK_API_KEY
+                  optional: true
+            - name: OPENROUTER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: OPENROUTER_API_KEY
+                  optional: true
+            - name: BANK_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: BANK_WEBHOOK_SECRET
+                  optional: true
+            - name: LOOKER_SYNC_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: LOOKER_SYNC_SECRET
+                  optional: true
+            - name: LIVEKIT_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: LIVEKIT_API_KEY
+                  optional: true
+            - name: LIVEKIT_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: LIVEKIT_API_SECRET
+                  optional: true
+            - name: TELEPHONY_GATEWAY_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: TELEPHONY_GATEWAY_SECRET
+                  optional: true
+            - name: TELEPHONY_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: legal-os-secrets
+                  key: TELEPHONY_WEBHOOK_SECRET
+                  optional: true
             # Downward API bindings for real-time memory monitor metadata mapping
             - name: POD_NAME
               valueFrom:
@@ -91,7 +171,7 @@ spec:
             - name: NODE_OPTIONS
               value: "--max-old-space-size=768"
 
-          # Startup probe to handle initial migrations or SQLite boots
+          # Wait for the SQLite-backed application to finish starting.
           startupProbe:
             httpGet:
               path: /health
@@ -130,12 +210,22 @@ spec:
 
           # Read-only filesystems require temporary writable emptyDir for document worker jobs
           volumeMounts:
+            - name: sqlite-storage
+              mountPath: /app/data
+            - name: uploads-storage
+              mountPath: /app/uploads
             - name: temp-storage
               mountPath: /tmp
             - name: log-storage
               mountPath: /app/logs
 
       volumes:
+        - name: sqlite-storage
+          persistentVolumeClaim:
+            claimName: legal-os-sqlite
+        - name: uploads-storage
+          persistentVolumeClaim:
+            claimName: legal-os-uploads
         - name: temp-storage
           emptyDir:
             sizeLimit: 2Gi

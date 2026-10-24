@@ -37,8 +37,25 @@ export class BankingGateway implements BankConnectorInterface {
     return Boolean(config.BANK_WEBHOOK_SECRET && config.BANK_ACCOUNT_NUMBER);
   }
 
+  public getPublicConfiguration(webhookUrl: string) {
+    const accountConfigured = Boolean(config.BANK_ACCOUNT_NUMBER && config.BANK_ID && config.BANK_ACCOUNT_HOLDER);
+    return {
+      source: "server_environment",
+      companyName: config.COMPANY_NAME || null,
+      bankName: config.BANK_NAME || null,
+      bankId: config.BANK_ID || null,
+      accountNumber: config.BANK_ACCOUNT_NUMBER || null,
+      accountHolder: config.BANK_ACCOUNT_HOLDER || null,
+      qrTemplate: config.BANK_QR_TEMPLATE,
+      accountConfigured,
+      webhookUrl,
+      webhookConfigured: this.isConfigured(),
+      webhookSecretConfigured: Boolean(config.BANK_WEBHOOK_SECRET),
+      status: this.isConfigured() && accountConfigured ? "configured" : "not_configured"
+    };
+  }
+
   public async receiveTransaction(tx: IncomingBankTransaction): Promise<{ success: boolean; message: string; transactionId: string }> {
-    console.log(`[BankingGateway] Received transaction: ID=${tx.transactionId}, Ref=${tx.transferContent}, Amount=${tx.amount}`);
 
     // Publish event TransactionReceived
     paymentEventBus.publish({

@@ -1262,9 +1262,9 @@ interface ChromeTab {
 }
 
 const CHROME_TABS: ChromeTab[] = [
-  { id: "tab-1", title: "Law ERP System Dashboard", url: "http://localhost:3000/dashboard", active: true },
-  { id: "tab-2", title: "Vụ Án Tranh Chấp Cổ Phần #HS-101", url: "http://localhost:3000/cases/101", active: false },
-  { id: "tab-3", title: "Global Settings Portal", url: "http://localhost:3000/settings", active: false }
+  { id: "tab-1", title: "Law ERP System Dashboard", url: "/erp", active: true },
+  { id: "tab-2", title: "Vụ Án Tranh Chấp Cổ Phần #HS-101", url: "/erp?case=HS-101", active: false },
+  { id: "tab-3", title: "Global Settings Portal", url: "/cms", active: false }
 ];
 
 export function ChromeMcpPanel({ language }: { language: "vi" | "en" }) {

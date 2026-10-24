@@ -5,9 +5,10 @@ import db from "../db/database";
 import { getActiveRequestsCount, getActiveRequestsDetails } from "../middleware/RequestTracker";
 import { OperationTracker } from "./OperationTracker";
 import { pdfLimiter, ocrLimiter, aiLimiter, embeddingLimiter, reportLimiter } from "./ConcurrencyManager";
+import { debugLog } from "../utils/logger";
 
 export type MemoryStatus = 'NORMAL' | 'WARNING' | 'CRITICAL' | 'OOM_RISK';
-export type MemorySource = 'CGROUP_V2' | 'CGROUP_V1' | 'SYSTEM_MEMORY';
+export type MemorySource = 'CGROUP_V2' | 'CGROUP_V1' | 'PROCESS_RSS';
 
 export interface MemoryState {
   timestamp: string;
@@ -23,6 +24,7 @@ export interface MemoryState {
   memoryCurrent: number;
   memoryLimit: number;
   memoryPercent: number;
+  memorySource: MemorySource;
 
   heapUsedPercent: number;
 
@@ -54,11 +56,31 @@ export class MemoryMonitor {
   private static shutdownMarkerPath = path.join(MemoryMonitor.logDir, "shutdown-marker.json");
 
   // Threshold configurations
-  private static warningPercent = parseInt(process.env.MEMORY_WARNING_PERCENT || "70", 10);
-  private static criticalPercent = parseInt(process.env.MEMORY_CRITICAL_PERCENT || "85", 10);
-  private static oomPercent = parseInt(process.env.MEMORY_OOM_PERCENT || "95", 10);
-  private static intervalMs = parseInt(process.env.MEMORY_MONITOR_INTERVAL_MS || "60000", 10);
-  private static bufferSize = parseInt(process.env.MEMORY_STATE_BUFFER_SIZE || "500", 10);
+  private static warningPercent = 70;
+  private static criticalPercent = 85;
+  private static oomPercent = 95;
+  private static intervalMs = 60000;
+  private static bufferSize = 500;
+
+  private static refreshConfigValues() {
+    const readNumber = (key: string, fallback: number, min: number, max: number) => {
+      const value = process.env[key]?.trim() ?? "";
+      if (!/^-?\d+$/.test(value)) {
+        return fallback;
+      }
+      const parsed = Number(value);
+      if (!Number.isSafeInteger(parsed)) {
+        return fallback;
+      }
+      return Math.min(Math.max(parsed, min), max);
+    };
+
+    this.warningPercent = readNumber("MEMORY_WARNING_PERCENT", 70, 0, 100);
+    this.criticalPercent = readNumber("MEMORY_CRITICAL_PERCENT", 85, 0, 100);
+    this.oomPercent = readNumber("MEMORY_OOM_PERCENT", 95, 0, 100);
+    this.intervalMs = readNumber("MEMORY_MONITOR_INTERVAL_MS", 60000, 1000, 3600000);
+    this.bufferSize = readNumber("MEMORY_STATE_BUFFER_SIZE", 500, 1, 5000);
+  }
 
   // Leak trend history
   private static rssHistory: number[] = [];
@@ -67,13 +89,15 @@ export class MemoryMonitor {
   private static restartLoopDetected = false;
 
   static validateConfig() {
+    this.refreshConfigValues();
+
     if (this.warningPercent >= this.criticalPercent) {
       throw new Error(`Startup Error: MEMORY_WARNING_PERCENT (${this.warningPercent}) must be less than MEMORY_CRITICAL_PERCENT (${this.criticalPercent})`);
     }
     if (this.criticalPercent >= this.oomPercent) {
       throw new Error(`Startup Error: MEMORY_CRITICAL_PERCENT (${this.criticalPercent}) must be less than MEMORY_OOM_PERCENT (${this.oomPercent})`);
     }
-    
+
     // Ensure log directory exists
     if (!fs.existsSync(this.logDir)) {
       try {
@@ -84,60 +108,88 @@ export class MemoryMonitor {
     }
   }
 
+  private static getPercent(numerator: number, denominator: number): number {
+    if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator <= 0) {
+      return 0;
+    }
+    const safeNumerator = Math.max(0, numerator);
+    const percent = (safeNumerator / denominator) * 100;
+    return Number.isFinite(percent) ? percent : 0;
+  }
+
+  private static readSafeNonNegativeInt(rawValue: string | null | undefined): number | null {
+    if (rawValue == null) return null;
+    const value = rawValue.trim();
+    if (!value || value === 'max' || value.toLowerCase() === 'infinity') {
+      return null;
+    }
+    if (!/^\d+$/.test(value)) {
+      return null;
+    }
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || !Number.isSafeInteger(parsed) || parsed < 0) {
+      return null;
+    }
+    return parsed;
+  }
+
   static getMetrics(): MemoryState {
     const nodeMemory = process.memoryUsage();
-    let memoryCurrent = nodeMemory.rss;
-    let memoryLimit = os.totalmem();
-    let memorySource: MemorySource = 'SYSTEM_MEMORY';
+    let memoryCurrent = Number.isFinite(nodeMemory.rss) ? Math.max(0, nodeMemory.rss) : 0;
+    let memoryLimit = Number.isFinite(os.totalmem()) ? Math.max(1, os.totalmem()) : 1;
+    let memorySource: MemorySource = 'PROCESS_RSS';
 
     // cgroup v2
     try {
       if (fs.existsSync('/sys/fs/cgroup/memory.current') && fs.existsSync('/sys/fs/cgroup/memory.max')) {
-        const currentRaw = fs.readFileSync('/sys/fs/cgroup/memory.current', 'utf8').trim();
-        const maxRaw = fs.readFileSync('/sys/fs/cgroup/memory.max', 'utf8').trim();
-        
-        const currentVal = parseInt(currentRaw, 10);
-        if (!isNaN(currentVal) && currentVal > 0) {
+        const currentRaw = fs.readFileSync('/sys/fs/cgroup/memory.current', 'utf8');
+        const maxRaw = fs.readFileSync('/sys/fs/cgroup/memory.max', 'utf8');
+
+        const currentVal = this.readSafeNonNegativeInt(currentRaw);
+        if (currentVal !== null) {
           memoryCurrent = currentVal;
           memorySource = 'CGROUP_V2';
-          
-          if (maxRaw !== 'max' && !maxRaw.includes('max')) {
-            const maxVal = parseInt(maxRaw, 10);
-            if (!isNaN(maxVal) && maxVal > 0) {
-              memoryLimit = maxVal;
-            }
+
+          const maxVal = this.readSafeNonNegativeInt(maxRaw);
+          if (maxVal !== null && maxVal > 0 && maxVal < Number.MAX_SAFE_INTEGER) {
+            memoryLimit = maxVal;
           }
         }
       }
-    } catch (e) {
-      // cgroup v1 fallback
+    } catch (err) {
+      debugLog("Unable to read cgroup v2 memory metrics; falling back to the next memory source.", err);
+    }
+
+    // cgroup v1 fallback is checked independently; absence of v2 files is not an exception.
+    if (memorySource === "PROCESS_RSS") {
       try {
         if (fs.existsSync('/sys/fs/cgroup/memory/memory.usage_in_bytes') && fs.existsSync('/sys/fs/cgroup/memory/memory.limit_in_bytes')) {
-          const currentRaw = fs.readFileSync('/sys/fs/cgroup/memory/memory.usage_in_bytes', 'utf8').trim();
-          const maxRaw = fs.readFileSync('/sys/fs/cgroup/memory/memory.limit_in_bytes', 'utf8').trim();
-          
-          const currentVal = parseInt(currentRaw, 10);
-          const maxVal = parseInt(maxRaw, 10);
-          
-          if (!isNaN(currentVal) && currentVal > 0) {
+          const currentRaw = fs.readFileSync('/sys/fs/cgroup/memory/memory.usage_in_bytes', 'utf8');
+          const maxRaw = fs.readFileSync('/sys/fs/cgroup/memory/memory.limit_in_bytes', 'utf8');
+          const currentVal = this.readSafeNonNegativeInt(currentRaw);
+          const maxVal = this.readSafeNonNegativeInt(maxRaw);
+
+          if (currentVal !== null) {
             memoryCurrent = currentVal;
             memorySource = 'CGROUP_V1';
-            if (!isNaN(maxVal) && maxVal > 0 && maxVal < 9223372036854771712) {
+            if (maxVal !== null && maxVal > 0 && maxVal < Number.MAX_SAFE_INTEGER) {
               memoryLimit = maxVal;
             }
           }
         }
-      } catch (v1Err) {
-        // Keep system memory default
+      } catch (err) {
+        debugLog("Unable to read cgroup v1 memory metrics; falling back to process RSS.", err);
       }
     }
 
-    // Safety fallback
-    if (memoryLimit > os.totalmem()) {
-      memoryLimit = os.totalmem();
+    const hostMemoryLimit = Number.isFinite(os.totalmem()) ? Math.max(1, os.totalmem()) : 1;
+    if (memoryLimit > hostMemoryLimit) {
+      memoryLimit = hostMemoryLimit;
     }
-
-    const memoryPercent = (memoryCurrent / memoryLimit) * 100;
+    if (memoryLimit <= 0) {
+      memoryLimit = hostMemoryLimit;
+    }
+    const memoryPercent = this.getPercent(memoryCurrent, memoryLimit);
     
     // Determine status
     let status: MemoryStatus = 'NORMAL';
@@ -174,7 +226,8 @@ export class MemoryMonitor {
       memoryCurrent,
       memoryLimit,
       memoryPercent,
-      heapUsedPercent: (nodeMemory.heapUsed / nodeMemory.heapTotal) * 100,
+      memorySource: memorySource,
+      heapUsedPercent: this.getPercent(nodeMemory.heapUsed, nodeMemory.heapTotal),
       activeRequests,
       activeConnections: activeRequests, // Simple mapped tracking
       currentRoute,
@@ -188,6 +241,15 @@ export class MemoryMonitor {
   }
 
   static initialize() {
+    if (this.intervalId) {
+      return;
+    }
+
+    if (process.env.MEMORY_MONITOR_ENABLED === "false") {
+      debugLog("Memory Monitor is explicitly disabled via ENV");
+      return;
+    }
+
     this.validateConfig();
 
     // Detect previous startup state
@@ -196,12 +258,7 @@ export class MemoryMonitor {
     // Write initial clean marker
     this.clearShutdownMarker();
 
-    if (process.env.MEMORY_MONITOR_ENABLED === "false") {
-      console.log("Memory Monitor is explicitly disabled via ENV");
-      return;
-    }
-
-    console.log(`Memory Monitor started (interval: ${this.intervalMs}ms, Warning: ${this.warningPercent}%, Critical: ${this.criticalPercent}%, OOM: ${this.oomPercent}%)`);
+    debugLog(`Memory Monitor started (interval: ${this.intervalMs}ms, Warning: ${this.warningPercent}%, Critical: ${this.criticalPercent}%, OOM: ${this.oomPercent}%)`);
     
     this.intervalId = setInterval(() => {
       this.tick();
@@ -231,8 +288,6 @@ export class MemoryMonitor {
       // Proactive alerts
       if (state.status === 'OOM_RISK') {
         console.error(`[OOM RISK ALERT] Memory usage is critically high at ${state.memoryPercent.toFixed(2)}%! Route: ${state.currentRoute}, Job: ${state.currentOperation}`);
-        // Flush state immediately for protection
-        this.persistStateImmediate(state);
       } else if (state.status === 'CRITICAL') {
         console.warn(`[MEMORY CRITICAL WARNING] Memory at ${state.memoryPercent.toFixed(2)}%!`);
       }
@@ -260,8 +315,8 @@ export class MemoryMonitor {
         if (this.heapHistory[i] > this.heapHistory[i - 1]) heapIncreases++;
       }
 
-      // If RSS and heap consistently increase > 80% of the window
-      if (rssIncreases >= this.rssHistory.length - 3 && heapIncreases >= this.heapHistory.length - 3) {
+      const requiredIncreases = Math.ceil((this.rssHistory.length - 1) * 0.8);
+      if (rssIncreases >= requiredIncreases && heapIncreases >= requiredIncreases) {
         this.leakSuspected = true;
       } else {
         this.leakSuspected = false;
@@ -299,54 +354,32 @@ export class MemoryMonitor {
         timestamp
       );
     } catch (err) {
-      // Quietly log to prevent crashing monitor
+      console.error("Failed to write memory metrics to the database:", err);
     }
   }
 
   static persistState(state: MemoryState) {
-    let list: MemoryState[] = [];
     try {
-      if (fs.existsSync(this.stateFilePath)) {
-        const raw = fs.readFileSync(this.stateFilePath, 'utf8');
-        list = JSON.parse(raw);
+      const list = this.readSavedStates();
+      list.push(state);
+
+      // Maintain Ring Buffer size boundary
+      if (list.length > this.bufferSize) {
+        list.splice(0, list.length - this.bufferSize);
       }
-    } catch (e) {
-      list = [];
-    }
 
-    list.push(state);
-    
-    // Maintain Ring Buffer size boundary
-    if (list.length > this.bufferSize) {
-      list.shift();
-    }
-
-    try {
       fs.writeFileSync(this.stateFilePath, JSON.stringify(list, null, 2), 'utf8');
     } catch (err) {
-      console.error("Failed to write persistent memory states ring-buffer:", err);
+      console.error("Failed to persist memory states ring buffer:", err);
     }
-  }
-
-  private static persistStateImmediate(state: MemoryState) {
-    this.persistState(state);
-  }
-
-  static getSavedStates(): MemoryState[] {
-    try {
-      if (fs.existsSync(this.stateFilePath)) {
-        return JSON.parse(fs.readFileSync(this.stateFilePath, 'utf8'));
-      }
-    } catch (e) {}
-    return [];
   }
 
   static runStartupDiagnostic() {
-    console.log("[Diagnostic Engine] Running startup diagnostic sequence...");
+    debugLog("[Diagnostic Engine] Running startup diagnostic sequence...");
     
     let abnormalShutdown = false;
     let possibleOOM = false;
-    let lastState: MemoryState | null = null;
+    let lastState: Partial<MemoryState> | null = null;
 
     // 1. Read last state
     const saved = this.getSavedStates();
@@ -355,16 +388,21 @@ export class MemoryMonitor {
     }
 
     // 2. Read shutdown marker
-    let shutdownState: ShutdownState | null = null;
+    let shutdownState: { graceful: boolean } | null = null;
     try {
       if (fs.existsSync(this.shutdownMarkerPath)) {
-        shutdownState = JSON.parse(fs.readFileSync(this.shutdownMarkerPath, 'utf8'));
+        const parsed: unknown = JSON.parse(fs.readFileSync(this.shutdownMarkerPath, 'utf8'));
+        if (parsed && typeof parsed === "object" && "graceful" in parsed && typeof parsed.graceful === "boolean") {
+          shutdownState = { graceful: parsed.graceful };
+        }
       }
-    } catch (e) {}
+    } catch (err) {
+      console.warn("Failed to read the shutdown marker; treating the previous shutdown as abnormal:", err);
+    }
 
-    if (!shutdownState || !shutdownState.graceful) {
+    if (shutdownState?.graceful !== true) {
       abnormalShutdown = true;
-      if (lastState && lastState.memoryPercent >= this.oomPercent) {
+      if (typeof lastState?.memoryPercent === "number" && Number.isFinite(lastState.memoryPercent) && lastState.memoryPercent >= this.oomPercent) {
         possibleOOM = true;
       }
     }
@@ -372,13 +410,18 @@ export class MemoryMonitor {
     // 3. Track unstable restart loop protect
     const restartLogPath = path.join(this.logDir, "restarts.json");
     let restartTimes: number[] = [];
+    const now = Date.now();
     try {
       if (fs.existsSync(restartLogPath)) {
-        restartTimes = JSON.parse(fs.readFileSync(restartLogPath, 'utf8'));
+        const parsed = JSON.parse(fs.readFileSync(restartLogPath, 'utf8'));
+        restartTimes = Array.isArray(parsed)
+          ? parsed.filter((value): value is number => typeof value === 'number' && Number.isFinite(value) && value <= now && now - value < 300000)
+          : [];
       }
-    } catch (e) {}
+    } catch (err) {
+      console.warn("Failed to read restart history; starting a new restart window:", err);
+    }
 
-    const now = Date.now();
     restartTimes.push(now);
     
     // Retain restarts in last 5 minutes (300,000ms)
@@ -391,21 +434,23 @@ export class MemoryMonitor {
 
     try {
       fs.writeFileSync(restartLogPath, JSON.stringify(restartTimes), 'utf8');
-    } catch (e) {}
+    } catch (err) {
+      console.error("Failed to persist restart history:", err);
+    }
 
     // 4. Log diagnostic outcome
     if (possibleOOM) {
-      console.error(`[Diagnostic Outcome] Last session terminated due to POSSIBLY OOM KILLED. Peak RSS: ${lastState?.rss}, Used Percent: ${lastState?.memoryPercent.toFixed(2)}%`);
+      console.error(`[Diagnostic Outcome] Last session terminated due to POSSIBLY OOM KILLED. Peak RSS: ${lastState?.rss}, Used Percent: ${lastState?.memoryPercent?.toFixed(2)}%`);
       this.logSystemEvent("OOM_KILLED", lastState);
     } else if (abnormalShutdown) {
       console.warn(`[Diagnostic Outcome] Last session terminated due to ABNORMAL_SHUTDOWN / PROCESS_CRASH.`);
       this.logSystemEvent("PROCESS_CRASH", lastState);
     } else {
-      console.log(`[Diagnostic Outcome] Last session terminated gracefully.`);
+      debugLog(`[Diagnostic Outcome] Last session terminated gracefully.`);
     }
   }
 
-  private static logSystemEvent(type: string, lastState: MemoryState | null) {
+  private static logSystemEvent(type: string, lastState: Partial<MemoryState> | null) {
     try {
       const timestamp = new Date().toISOString();
       const insertLog = db.prepare(`
@@ -428,16 +473,22 @@ export class MemoryMonitor {
         timestamp
       );
     } catch (err) {
-      // prevent breaking
+      console.error("Failed to write startup diagnostic event to the database:", err);
     }
   }
 
   static writeShutdownMarker(graceful: boolean) {
-    const last = this.getMetrics();
+    let lastState: MemoryState | null = null;
+    try {
+      lastState = this.getMetrics();
+    } catch (err) {
+      console.error("Failed to collect final memory metrics during shutdown:", err);
+    }
+
     const shutdown: ShutdownState = {
       graceful,
       timestamp: new Date().toISOString(),
-      lastState: last
+      lastState
     };
     try {
       if (!fs.existsSync(this.logDir)) {
@@ -449,12 +500,45 @@ export class MemoryMonitor {
     }
   }
 
+  private static readSavedStates(): Partial<MemoryState>[] {
+    if (!fs.existsSync(this.stateFilePath)) {
+      return [];
+    }
+
+    const parsed: unknown = JSON.parse(fs.readFileSync(this.stateFilePath, 'utf8'));
+    if (!Array.isArray(parsed)) {
+      throw new Error("Persistent memory states must contain a JSON array.");
+    }
+
+    return parsed.filter((entry): entry is Partial<MemoryState> => {
+      if (!entry || typeof entry !== "object") {
+        return false;
+      }
+      const state = entry as Record<string, unknown>;
+      return typeof state.rss === "number"
+        && Number.isFinite(state.rss)
+        && typeof state.memoryPercent === "number"
+        && Number.isFinite(state.memoryPercent);
+    });
+  }
+
+  static getSavedStates(): Partial<MemoryState>[] {
+    try {
+      return this.readSavedStates();
+    } catch (err) {
+      console.warn("Failed to read persistent memory states:", err);
+      return [];
+    }
+  }
+
   static clearShutdownMarker() {
     try {
       if (fs.existsSync(this.shutdownMarkerPath)) {
         fs.unlinkSync(this.shutdownMarkerPath);
       }
-    } catch (e) {}
+    } catch (err) {
+      console.error("Failed to clear shutdown marker:", err);
+    }
   }
 
   static isLeakSuspected() {

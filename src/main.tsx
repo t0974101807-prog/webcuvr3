@@ -4,13 +4,16 @@ import App from './App'
 import { LanguageProvider } from './hooks/useLanguage'
 import { AppProvider } from './context/AppContext'
 import GlobalAIAssistant from './components/GlobalAIAssistant'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import AppUpdatePrompt from './components/AppUpdatePrompt'
 import './index.css'
 
-// --- CAPACITOR MOBILE API AND UPLOAD REDIRECTION INTERCEPTOR ---
+// --- NATIVE CLIENT API AND UPLOAD REDIRECTION INTERCEPTOR ---
 if (typeof window !== 'undefined') {
-  const isCapacitor = !!(window as any).Capacitor;
-  if (isCapacitor) {
-    const API_BASE_URL = 'https://ais-pre-kp42ylutq362o2onqg6bi4-202290959271.asia-southeast1.run.app';
+  const viteEnv = (import.meta as ImportMeta & { env?: { VITE_API_BASE_URL?: string } }).env;
+  const isNativeClient = !!(window as any).Capacitor || Boolean(viteEnv?.VITE_API_BASE_URL);
+  if (isNativeClient) {
+    const API_BASE_URL = (viteEnv?.VITE_API_BASE_URL || window.location.origin).replace(/\/$/, '');
     const originalFetch = window.fetch;
 
     // Helper to recursively rewrite absolute upload paths inside JSON responses
@@ -74,59 +77,58 @@ if (typeof window !== 'undefined') {
     };
   }
 }
-// --- END INTERCEPTOR ---
-
-if ('serviceWorker' in navigator) {
-  try {
-    navigator.serviceWorker.getRegistrations().then(registrations => {
-      for (const registration of registrations) {
-        registration.unregister();
-      }
-    }).catch(err => {
-      console.error('Service Worker unregistration failed:', err);
-    });
-  } catch (e) {
-    console.warn('Service Worker unregistration not supported or blocked in this environment:', e);
-  }
-}
+// --- END NATIVE CLIENT INTERCEPTOR ---
 
 // --- FIRESTORE IDLE CONNECTION STREAM ERROR MITIGATION ---
 if (typeof window !== 'undefined') {
   const originalConsoleError = console.error;
+  const normalizeLogArg = (arg: unknown) => {
+    if (!arg) return '';
+    if (typeof arg === 'string') return arg;
+    if (arg instanceof Error) return `${arg.message}\n${arg.stack || ''}`;
+    try {
+      return JSON.stringify(arg);
+    } catch {
+      return String(arg);
+    }
+  };
+
+  const isIgnorableRuntimeWarning = (...args: any[]) => {
+    const text = args.map(normalizeLogArg).join(' ').toLowerCase();
+    const isFirestoreIdleStream =
+      (text.includes('@firebase/firestore') || text.includes('firestore')) &&
+      (text.includes('disconnecting idle stream') || text.includes('timed out waiting for new targets') || text.includes("listen' stream"));
+
+    const isQuotaWarning =
+      text.includes('quota exceeded') ||
+      text.includes('resource exhausted') ||
+      text.includes('429') ||
+      text.includes('rate limit') ||
+      text.includes('limit exceeded');
+
+    return isFirestoreIdleStream || isQuotaWarning;
+  };
+
   console.error = function (...args: any[]) {
-    // Check if this error is the benign idle connection stream warning from @firebase/firestore
-    const isBenignFirestoreIdleStream = args.some((arg) => {
-      if (!arg) return false;
-      
-      // Extract a searchable representation of the argument
-      let textToSearch = '';
-      if (typeof arg === 'string') {
-        textToSearch = arg;
-      } else if (arg instanceof Error) {
-        textToSearch = arg.message + '\n' + (arg.stack || '');
-      } else {
-        try {
-          // Safely stringify objects to search nested properties
-          textToSearch = JSON.stringify(arg);
-        } catch {
-          textToSearch = String(arg);
-        }
-      }
-
-      return (
-        (textToSearch.includes('@firebase/firestore') || textToSearch.includes('Firestore')) &&
-        (textToSearch.includes('Disconnecting idle stream') || textToSearch.includes('Timed out waiting for new targets') || textToSearch.includes('Listen\' stream'))
-      );
-    });
-
-    if (isBenignFirestoreIdleStream) {
-      // Downgrade to console.info because this is expected background keepalive/idle stream closure by the Firebase SDK
-      console.info('[Firestore Stream Keepalive Lifecycle Event]:', ...args);
+    if (isIgnorableRuntimeWarning(...args)) {
+      console.warn('[Runtime warning downgraded to non-fatal]:', ...args);
       return;
     }
 
     originalConsoleError.apply(console, args);
   };
+
+  const isLocalhost = ['localhost', '127.0.0.1', '0.0.0.0'].includes(window.location.hostname) || window.location.hostname.endsWith('.local');
+  if (isLocalhost && 'serviceWorker' in navigator) {
+    window.addEventListener('load', async () => {
+      try {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.map((registration) => registration.unregister()));
+      } catch {
+        // Ignore local cache cleanup errors; they should never block app startup.
+      }
+    });
+  }
 }
 // --- END FIRESTORE IDLE CONNECTION STREAM ERROR MITIGATION ---
 
@@ -204,10 +206,13 @@ if (typeof window !== 'undefined') {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <LanguageProvider>
-      <AppProvider>
-        <App />
-      </AppProvider>
-    </LanguageProvider>
+    <ErrorBoundary>
+      <LanguageProvider>
+        <AppProvider>
+          <App />
+          <AppUpdatePrompt />
+        </AppProvider>
+      </LanguageProvider>
+    </ErrorBoundary>
   </React.StrictMode>,
 )

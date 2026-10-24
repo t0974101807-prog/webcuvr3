@@ -26,21 +26,29 @@ export default function WhyChooseUs() {
   ];
 
   return (
-    <section id="why-choose-us" className="py-16 md:py-24 bg-gray-50">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center max-w-3xl mx-auto mb-16">
-          <h2 className="text-[var(--color-accent)] font-semibold uppercase tracking-[0.2em] mb-4 text-xs sm:text-sm">
-            Giá Trị Khác Biệt
-          </h2>
-          <h3 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-[var(--color-text-dark)] mb-6 leading-tight">
-            Vì Sao Chọn Ánh Dương Law?
+    <section id="why-choose-us" className="relative py-16 md:py-24 bg-[linear-gradient(180deg,#f7f3ed_0%,#f4efe8_100%)]">
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(194,162,120,0.08),transparent_28%)]"></div>
+
+      <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto mb-16 max-w-3xl text-center">
+          <div className="mb-4 flex items-center justify-center gap-3">
+            <span className="h-px w-12 bg-[var(--color-accent)]"></span>
+            <h2 className="text-[var(--color-accent)] font-semibold uppercase tracking-[0.24em] text-[10px] sm:text-xs">
+              Giá Trị Khác Biệt
+            </h2>
+            <span className="h-px w-12 bg-[var(--color-accent)]"></span>
+          </div>
+
+          <h3 className="mb-6 text-[2.7rem] font-serif font-bold leading-[0.96] tracking-[-0.05em] text-[var(--color-text-dark)] sm:text-5xl">
+            Vì sao chọn Ánh Dương Law?
           </h3>
-          <p className="text-base sm:text-lg text-gray-600 leading-relaxed">
-            Chúng tôi cam kết mang lại giá trị thực sự cho khách hàng thông qua sự chuyên nghiệp và tận tâm.
+
+          <p className="text-base leading-relaxed text-slate-600 sm:text-lg">
+            Chúng tôi cam kết mang lại giá trị thực sự cho khách hàng thông qua sự chuyên nghiệp, trách nhiệm và sự đồng hành lâu dài.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
+        <div className="grid grid-cols-1 gap-8 md:grid-cols-2 xl:grid-cols-4">
           {reasons.map((reason, index) => {
             const Icon = reason.icon;
             return (
@@ -50,17 +58,17 @@ export default function WhyChooseUs() {
                 whileInView={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.5, delay: index * 0.1 }}
                 viewport={{ once: true }}
-                className="bg-white p-8 rounded-lg shadow-sm hover:shadow-xl hover:-translate-y-2 transition-all duration-300 border border-gray-100"
+                className="group rounded-[28px] border border-[#e8dece] bg-white/90 p-7 shadow-[0_20px_60px_-36px_rgba(15,47,61,0.25)] transition-all duration-300 hover:-translate-y-2 hover:border-[#c2a278]/50 hover:shadow-[0_28px_70px_-34px_rgba(15,47,61,0.28)]"
               >
-                <div className="w-14 h-14 rounded-full bg-[var(--color-primary)]/10 flex items-center justify-center text-[var(--color-primary)] mb-6 mx-auto">
+                <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-[linear-gradient(135deg,rgba(15,47,61,0.08),rgba(200,155,47,0.12))] text-[var(--color-primary)] shadow-inner">
                   <Icon size={28} />
                 </div>
-                
-                <h4 className="text-xl sm:text-2xl font-serif font-bold text-[var(--color-text-dark)] mb-3">
+
+                <h4 className="mb-3 text-center text-xl font-serif font-bold text-[var(--color-text-dark)] sm:text-2xl">
                   {reason.title}
                 </h4>
-                
-                <p className="text-gray-600 text-sm leading-relaxed text-center">
+
+                <p className="text-center text-sm leading-relaxed text-slate-600">
                   {reason.description}
                 </p>
               </motion.div>

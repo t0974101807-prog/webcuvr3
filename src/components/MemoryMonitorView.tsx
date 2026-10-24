@@ -48,6 +48,8 @@ interface MemoryTelemetry {
   system: {
     total: number;
     free: number;
+    used?: number;
+    usedPercent?: number;
   };
   process: {
     pid: number;
@@ -102,6 +104,9 @@ export default function MemoryMonitorView({ language }: MemoryMonitorViewProps) 
       external: "External Memory",
       arrayBuffers: "Array Buffers",
       containerMemory: "Bộ nhớ Container (cgroup)",
+      processMemory: "RSS tiến trình Node.js",
+      hostMemory: "RAM toàn hệ thống",
+      availableMemory: "Còn khả dụng",
       memoryLimit: "Giới hạn bộ nhớ",
       memoryPercent: "Phần trăm bộ nhớ",
       status: "Trạng thái",
@@ -136,6 +141,9 @@ export default function MemoryMonitorView({ language }: MemoryMonitorViewProps) 
       external: "External Memory",
       arrayBuffers: "Array Buffers",
       containerMemory: "Container Memory (cgroup)",
+      processMemory: "Node.js Process RSS",
+      hostMemory: "Host System RAM",
+      availableMemory: "Available",
       memoryLimit: "Memory Limit",
       memoryPercent: "Memory Percentage",
       status: "Status",
@@ -339,12 +347,12 @@ export default function MemoryMonitorView({ language }: MemoryMonitorViewProps) 
       </div>
 
       {/* Grid Quick Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-5 gap-4">
         
         {/* Core Container Usage */}
         <div className="bg-white border border-slate-100 p-5 rounded-2xl shadow-xs space-y-3">
           <div className="flex justify-between items-start">
-            <span className="text-slate-400 text-xs font-bold uppercase tracking-wider">{t.containerMemory}</span>
+            <span className="text-slate-500 text-xs font-bold uppercase tracking-wider">{telemetry?.container?.memorySource?.startsWith("CGROUP") ? t.containerMemory : t.processMemory}</span>
             <HardDrive className="text-indigo-500 w-5 h-5" />
           </div>
           <div>
@@ -362,6 +370,21 @@ export default function MemoryMonitorView({ language }: MemoryMonitorViewProps) 
               }`}
               style={{ width: `${Math.min(memoryPercent, 100)}%` }}
             />
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm space-y-3">
+          <div className="flex justify-between items-start">
+            <span className="text-slate-500 text-xs font-bold uppercase tracking-wider">{t.hostMemory}</span>
+            <Cpu className="text-blue-600 w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-3xl font-black text-slate-800 tracking-tight">{telemetry?.system?.usedPercent == null ? "--" : `${telemetry.system.usedPercent.toFixed(1)}%`}</p>
+            <p className="text-xs text-slate-600 mt-1">{formatBytes(telemetry?.system?.used ?? 0)} / {formatBytes(telemetry?.system?.total ?? 0)}</p>
+            <p className="text-xs text-slate-500">{t.availableMemory}: {formatBytes(telemetry?.system?.free ?? 0)}</p>
+          </div>
+          <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+            <div className="h-full bg-blue-600 transition-all duration-500" style={{ width: `${Math.min(telemetry?.system?.usedPercent || 0, 100)}%` }} />
           </div>
         </div>
 

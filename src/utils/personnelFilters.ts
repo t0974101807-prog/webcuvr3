@@ -20,6 +20,8 @@ export function isAdminAccount(person: PersonnelLike | null | undefined): boolea
   const email = normalizeText(person.email);
   const title = normalizeText(person.title);
 
+  if (role === 'hr_admin') return false;
+
   return (
     role === 'admin' ||
     username === 'admin' ||

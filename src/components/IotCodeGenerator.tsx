@@ -26,7 +26,7 @@ export const IotCodeGenerator: React.FC = () => {
               Bộ nạp Mã nguồn C++ cho Arduino / ESP32
             </h3>
             <p className="text-[11px] text-slate-400 mt-1">
-              Mã nguồn chuẩn cấu hình sẵn URL và payload để kết nối phần cứng trực tiếp vào ERP
+              Mã nguồn mẫu yêu cầu cả API key thiết bị và phiên nhân viên đang hoạt động
             </p>
           </div>
 
@@ -56,6 +56,7 @@ export const IotCodeGenerator: React.FC = () => {
           <Info className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
           <div>
             <span className="font-bold text-indigo-300">Hướng dẫn lắp đặt:</span> Nạp firmware này thông qua <b>Arduino IDE</b>. Cấu hình đúng SSID mạng Wi-Fi công ty của bạn. Thiết bị sẽ tự động đồng bộ thời gian thực với Legal OS.
+            <p className="mt-1 text-amber-300">Attendance cần API key thiết bị và bearer token nhân viên còn hiệu lực (tối đa 24 giờ, bị thu hồi khi đăng xuất). Không commit token vào firmware hoặc chia sẻ nó.</p>
           </div>
         </div>
 

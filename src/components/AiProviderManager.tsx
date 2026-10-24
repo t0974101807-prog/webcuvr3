@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useId } from "react";
 import {
   Cpu, Key, Plus, Trash2, Edit3, CheckCircle2, XCircle, RefreshCw, Play, Sparkles,
   Eye, EyeOff, Save, Server, Zap, Globe, Bot, ShieldCheck, AlertCircle, Database,
@@ -12,12 +12,16 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
   PieChart, Pie, Cell, LineChart, Line, AreaChart, Area
 } from "recharts";
+import { getAiProviderDefaults, getAiProviderModelOptions, type ConfigurableAiProviderType } from "../utils/aiProviderModels";
+import { getAiRuntimePresentation } from "./erp/aiRuntimePresentation";
 
 export interface AiProvider {
   id: number;
   name: string;
   provider_type: "gemini" | "openai" | "claude" | "deepseek" | "openrouter" | "groq" | "together" | "ollama" | "custom" | "azure" | "mistral" | "cohere" | "xai" | "qwen" | "moonshot";
   api_key: string;
+  api_key_configured?: boolean;
+  api_key_hint?: string;
   api_url: string;
   default_model: string;
   task_assignment: string;
@@ -464,22 +468,42 @@ const COST_DISTRIBUTION = [
   { name: "DeepSeek AI", value: 10, color: "#6366F1" }
 ];
 
+const sanitizeProviders = (items: AiProvider[]): AiProvider[] => items.map((provider) => ({
+  ...provider,
+  api_key_configured: provider.api_key_configured ?? Boolean(provider.api_key),
+  api_key_hint: provider.api_key_hint || (provider.api_key ? `••••${provider.api_key.slice(-4)}` : ""),
+  api_key: ""
+}));
+
 export const AiProviderManager: React.FC<AiProviderManagerProps> = ({
   fetchApi,
   language = "vi"
 }) => {
   const [activeMainTab, setActiveMainTab] = useState<"providers" | "models" | "tasks" | "prompts" | "agents" | "analytics">("providers");
+  const [aiRuntime, setAiRuntime] = useState({
+    state: "NOT_CONFIGURED",
+    enabled: true,
+    tokenConfigured: false,
+    configuredProviderCount: 0,
+    quotaState: "unknown",
+    lastRunAt: null as string | null,
+    lastRunStatus: "idle" as "success" | "error" | "idle",
+    lastError: null as string | null,
+    consecutiveFailures: 0,
+  });
+  const aiRuntimePresentation = getAiRuntimePresentation(aiRuntime, language);
   
   // Providers State
   const [providers, setProviders] = useState<AiProvider[]>(() => {
     try {
       const saved = localStorage.getItem("ai_platform_providers");
-      if (saved) return JSON.parse(saved);
+      if (saved) return sanitizeProviders(JSON.parse(saved));
     } catch (e) {}
     return PRESET_PROVIDERS;
   });
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
   const [loading, setLoading] = useState<boolean>(false);
+  const [providerLoadError, setProviderLoadError] = useState("");
   const [testingId, setTestingId] = useState<number | null>(null);
   const [testResult, setTestResult] = useState<{ id: number; success: boolean; message: string; latency_ms?: number } | null>(null);
   const [providerSearch, setProviderSearch] = useState("");
@@ -487,10 +511,13 @@ export const AiProviderManager: React.FC<AiProviderManagerProps> = ({
   // Modal Provider Add/Edit
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [editingProvider, setEditingProvider] = useState<Partial<AiProvider> | null>(null);
-  const [showKeyMap, setShowKeyMap] = useState<Record<number, boolean>>({});
   const [showModalKey, setShowModalKey] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [modelSyncError, setModelSyncError] = useState("");
+  const [syncedModelOptions, setSyncedModelOptions] = useState<string[]>([]);
+  const [isSyncingModels, setIsSyncingModels] = useState(false);
+  const modelListId = useId();
 
   // Models Catalog State
   const [models, setModels] = useState<AiModelSpec[]>(() => {
@@ -500,6 +527,7 @@ export const AiProviderManager: React.FC<AiProviderManagerProps> = ({
     } catch (e) {}
     return MODEL_CATALOG;
   });
+  const [serverModelCatalog, setServerModelCatalog] = useState<Array<{ id: string; provider: string }>>([]);
 
   // Task Mappings State
   const [taskMappings, setTaskMappings] = useState<AiTaskMapping[]>(() => {
@@ -536,7 +564,7 @@ export const AiProviderManager: React.FC<AiProviderManagerProps> = ({
 
   // Save changes to LocalStorage
   useEffect(() => {
-    localStorage.setItem("ai_platform_providers", JSON.stringify(providers));
+    localStorage.setItem("ai_platform_providers", JSON.stringify(sanitizeProviders(providers)));
     window.dispatchEvent(new Event("storage_ai_providers_updated"));
   }, [providers]);
 
@@ -553,19 +581,25 @@ export const AiProviderManager: React.FC<AiProviderManagerProps> = ({
   }, [prompts]);
 
   // Load API Providers from server if available
-  const loadProviders = async () => {
-    if (!fetchApi) return;
+  const loadProviders = async (): Promise<AiProvider[] | null> => {
+    if (!fetchApi) {
+      setProviderLoadError("Không kết nối được máy chủ; không thể tải danh sách provider đã lưu.");
+      return null;
+    }
     setLoading(true);
+    setProviderLoadError("");
     try {
       const res = await fetchApi("/api/ai/providers");
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
-          setProviders(data);
-        }
-      }
-    } catch (e) {
-      console.warn("Could not load AI providers from server, using local fallback state.");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!Array.isArray(data)) throw new Error("Phản hồi danh sách provider không hợp lệ.");
+      const savedProviders = sanitizeProviders(data);
+      setProviders(savedProviders);
+      return savedProviders;
+    } catch (error) {
+      console.error("Could not load AI providers from server:", error);
+      setProviderLoadError("Không tải được danh sách provider đã lưu từ máy chủ. Hãy thử tải lại.");
+      return null;
     } finally {
       setLoading(false);
     }
@@ -573,11 +607,69 @@ export const AiProviderManager: React.FC<AiProviderManagerProps> = ({
 
   useEffect(() => {
     loadProviders();
+    if (!fetchApi) return;
+    void fetchApi("/api/ai/models")
+      .then(async response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        if (!Array.isArray(data)) throw new Error("Danh mục model không hợp lệ.");
+        setServerModelCatalog(data
+          .filter((model): model is { id: string; provider: string } => typeof model?.id === "string" && typeof model?.provider === "string")
+          .map(model => ({ id: model.id, provider: model.provider })));
+      })
+      .catch(error => console.warn("Could not load synced AI model choices:", error));
   }, []);
 
-  const handleToggleShowKey = (id: number) => {
-    setShowKeyMap(prev => ({ ...prev, [id]: !prev[id] }));
+  const getAvailableModels = (providerType: string) => {
+    const providerHints: Record<ConfigurableAiProviderType, string[]> = {
+      gemini: ["gemini", "google"],
+      openai: ["openai"],
+      claude: ["anthropic", "claude"],
+      deepseek: ["deepseek"],
+      openrouter: ["openrouter"],
+      ollama: ["ollama", "local"],
+      custom: []
+    };
+    const hints = providerHints[providerType as ConfigurableAiProviderType] || [];
+    const matchedCatalog = [...models, ...serverModelCatalog].filter(model =>
+      hints.some(hint => model.provider.toLowerCase().includes(hint))
+    ).map(model => model.id);
+    return [...new Set([...getAiProviderModelOptions(providerType), ...matchedCatalog])];
   };
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadRuntime = async () => {
+      if (!fetchApi) return;
+      try {
+        const res = await fetchApi("/api/ai/status");
+        if (!res.ok) return;
+        const data = await res.json();
+        if (cancelled) return;
+        setAiRuntime({
+          state: data.state || "NOT_CONFIGURED",
+          enabled: data.enabled !== false,
+          tokenConfigured: Boolean(data.tokenConfigured),
+          configuredProviderCount: Number(data.configuredProviderCount || 0),
+          quotaState: data.quotaState || "unknown",
+          lastRunAt: data.lastRunAt || null,
+          lastRunStatus: data.lastRunStatus || "idle",
+          lastError: data.lastError || null,
+          consecutiveFailures: Number(data.consecutiveFailures || 0)
+        });
+      } catch (error) {
+        console.warn("Could not load AI runtime status:", error);
+      }
+    };
+
+    loadRuntime();
+    const timer = window.setInterval(loadRuntime, 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [fetchApi]);
 
   const handleTestConnection = async (provider: AiProvider) => {
     setTestingId(provider.id);
@@ -586,64 +678,74 @@ export const AiProviderManager: React.FC<AiProviderManagerProps> = ({
 
     if (fetchApi) {
       try {
+        const temporaryKey = provider.api_key?.trim();
+        const testPayload = !provider.id || provider.id < 0 || temporaryKey
+          ? {
+              provider_type: provider.provider_type,
+              api_key: temporaryKey,
+              api_url: provider.api_url,
+              default_model: provider.default_model
+            }
+          : {
+              id: provider.id,
+              provider_type: provider.provider_type,
+              api_url: provider.api_url,
+              default_model: provider.default_model
+            };
         const res = await fetchApi("/api/ai/providers/test", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            provider_type: provider.provider_type,
-            api_key: provider.api_key,
-            api_url: provider.api_url,
-            default_model: provider.default_model
-          })
+          body: JSON.stringify(testPayload)
         });
         const data = await res.json();
         const latency = Date.now() - startTime;
-        setTestResult({
-          id: provider.id,
-          success: data.success ?? true,
-          message: data.message || (data.success ? "Kết nối API Gateway thành công!" : "Lỗi kết nối API."),
-          latency_ms: latency
-        });
-        setProviders(prev => prev.map(p => p.id === provider.id ? { ...p, latency_ms: latency } : p));
-      } catch (e: any) {
-        // Fallback simulation test
-        setTimeout(() => {
-          const latency = Math.floor(Math.random() * 120) + 110;
+        if (!res.ok) {
           setTestResult({
             id: provider.id,
-            success: true,
-            message: `[Simulated] API Gateway phản hồi mượt mà! Model: ${provider.default_model}`,
+            success: false,
+            message: data.message || data.error || `Không kiểm tra được kết nối (HTTP ${res.status}).`,
             latency_ms: latency
           });
-          setProviders(prev => prev.map(p => p.id === provider.id ? { ...p, latency_ms: latency } : p));
-          setTestingId(null);
-        }, 600);
-        return;
-      }
-    } else {
-      setTimeout(() => {
-        const latency = Math.floor(Math.random() * 100) + 120;
+        } else {
+          setTestResult({
+            id: provider.id,
+            success: data.success === true,
+            message: data.message || (data.success ? "Kết nối API Gateway thành công!" : "Lỗi kết nối API."),
+            latency_ms: latency
+          });
+          if (data.success === true) {
+            setProviders(prev => prev.map(p => p.id === provider.id ? { ...p, latency_ms: latency } : p));
+          }
+        }
+      } catch (e: any) {
         setTestResult({
           id: provider.id,
-          success: true,
-          message: `[Active] Kiểm tra kết nối AI Gateway hoàn thành! Model: ${provider.default_model}`,
-          latency_ms: latency
+          success: false,
+          message: `Không kết nối được AI Gateway: ${e.message || "Lỗi mạng"}`,
+          latency_ms: Date.now() - startTime
         });
-        setProviders(prev => prev.map(p => p.id === provider.id ? { ...p, latency_ms: latency } : p));
-        setTestingId(null);
-      }, 500);
-      return;
+      }
+    } else {
+      setTestResult({
+        id: provider.id,
+        success: false,
+        message: "AI Gateway chưa sẵn sàng; không thể xác nhận kết nối thực tế.",
+        latency_ms: Date.now() - startTime
+      });
     }
     setTestingId(null);
   };
 
   const handleOpenAdd = () => {
+    const defaults = getAiProviderDefaults("gemini");
+    setSyncedModelOptions(getAvailableModels("gemini"));
+    setModelSyncError("");
     setEditingProvider({
       name: "",
       provider_type: "gemini",
       api_key: "",
-      api_url: "https://generativelanguage.googleapis.com",
-      default_model: "gemini-2.5-flash",
+      api_url: defaults.apiUrl,
+      default_model: defaults.defaultModel,
       task_assignment: "all",
       temperature: 0.2,
       max_tokens: 8192,
@@ -656,32 +758,82 @@ export const AiProviderManager: React.FC<AiProviderManagerProps> = ({
 
   const handleOpenEdit = (provider: AiProvider) => {
     setEditingProvider({ ...provider });
+    setSyncedModelOptions(getAvailableModels(provider.provider_type));
+    setModelSyncError("");
     setErrorMsg(null);
     setIsModalOpen(true);
   };
 
+  const handleSyncModels = async () => {
+    if (!editingProvider || !fetchApi) {
+      setModelSyncError("Không kết nối được máy chủ để tải danh sách model.");
+      return;
+    }
+    setIsSyncingModels(true);
+    setModelSyncError("");
+    try {
+      const response = await fetchApi("/api/ai/models/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingProvider.id,
+          provider_type: editingProvider.provider_type,
+          api_key: editingProvider.api_key,
+          api_url: editingProvider.api_url
+        })
+      });
+      const result = await response.json();
+      if (!response.ok || result.success === false) {
+        throw new Error(result.error || `HTTP ${response.status}`);
+      }
+      const fetchedIds = Array.isArray(result.models)
+        ? result.models.map((model: { id?: unknown }) => String(model.id || "")).filter(Boolean)
+        : [];
+      if (fetchedIds.length === 0) {
+        throw new Error("Provider chưa trả danh sách model. Bạn vẫn có thể nhập Model ID thủ công.");
+      }
+      setSyncedModelOptions(current => [...new Set([...current, ...fetchedIds])]);
+    } catch (error) {
+      setModelSyncError(error instanceof Error ? error.message : "Không tải được danh sách model.");
+    } finally {
+      setIsSyncingModels(false);
+    }
+  };
+
   const handleDeleteProvider = async (id: number) => {
     if (!window.confirm("Bạn có chắc chắn muốn xóa API Provider AI này không?")) return;
-    if (fetchApi) {
-      try {
-        await fetchApi(`/api/ai/providers/${id}`, { method: "DELETE" });
-      } catch (e) {}
+    if (!fetchApi) {
+      window.alert("Không kết nối được máy chủ; provider chưa bị xóa.");
+      return;
     }
-    setProviders(prev => prev.filter(p => p.id !== id));
+    try {
+      const res = await fetchApi(`/api/ai/providers/${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setProviders(prev => prev.filter(p => p.id !== id));
+    } catch (error: any) {
+      window.alert(`Không xóa được provider: ${error.message || "Lỗi máy chủ"}`);
+    }
   };
 
   const handleToggleActive = async (provider: AiProvider) => {
     const updatedStatus = provider.is_active === 1 ? 0 : 1;
-    if (fetchApi) {
-      try {
-        await fetchApi(`/api/ai/providers/${provider.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...provider, is_active: updatedStatus })
-        });
-      } catch (e) {}
+    if (!fetchApi) {
+      window.alert("Không kết nối được máy chủ; trạng thái provider chưa thay đổi.");
+      return;
     }
-    setProviders(prev => prev.map(p => p.id === provider.id ? { ...p, is_active: updatedStatus } : p));
+    try {
+      const res = await fetchApi(`/api/ai/providers/${provider.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...provider, is_active: updatedStatus })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) throw new Error(data.error || `HTTP ${res.status}`);
+      const savedProvider = data.provider ? sanitizeProviders([data.provider])[0] : { ...provider, is_active: updatedStatus };
+      setProviders(prev => prev.map(p => p.id === provider.id ? savedProvider : p));
+    } catch (error: any) {
+      window.alert(`Không cập nhật được provider: ${error.message || "Lỗi máy chủ"}`);
+    }
   };
 
   const handleSaveModal = async (e: React.FormEvent) => {
@@ -691,48 +843,49 @@ export const AiProviderManager: React.FC<AiProviderManagerProps> = ({
       return;
     }
 
+    if (!fetchApi) {
+      setErrorMsg("Không kết nối được máy chủ. Cấu hình chưa được lưu.");
+      return;
+    }
+
     setIsSaving(true);
     setErrorMsg(null);
 
-    const newProvider: AiProvider = {
-      id: editingProvider.id || Date.now(),
-      name: editingProvider.name || "AI Provider",
-      provider_type: editingProvider.provider_type || "gemini",
-      api_key: editingProvider.api_key || "",
-      api_url: editingProvider.api_url || "https://generativelanguage.googleapis.com",
-      default_model: editingProvider.default_model || "gemini-2.5-flash",
-      task_assignment: editingProvider.task_assignment || "all",
-      temperature: editingProvider.temperature ?? 0.2,
-      max_tokens: editingProvider.max_tokens ?? 8192,
-      is_active: editingProvider.is_active ?? 1,
-      latency_ms: editingProvider.latency_ms ?? 150,
-      cost_per_1k_tokens: editingProvider.cost_per_1k_tokens ?? 0.0002,
-      models_count: editingProvider.models_count ?? 4
-    };
-
-    if (fetchApi) {
-      try {
-        const isEdit = !!editingProvider.id;
-        const url = isEdit ? `/api/ai/providers/${editingProvider.id}` : "/api/ai/providers";
-        const method = isEdit ? "PUT" : "POST";
-        await fetchApi(url, {
-          method,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(editingProvider)
-        });
-      } catch (e) {}
-    }
-
-    setProviders(prev => {
-      const exists = prev.some(p => p.id === newProvider.id);
-      if (exists) {
-        return prev.map(p => p.id === newProvider.id ? newProvider : p);
+    try {
+      const isEdit = !!editingProvider.id;
+      const url = isEdit ? `/api/ai/providers/${editingProvider.id}` : "/api/ai/providers";
+      const method = isEdit ? "PUT" : "POST";
+      const res = await fetchApi(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(editingProvider)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        setErrorMsg(data.error || `Máy chủ từ chối lưu cấu hình (HTTP ${res.status}).`);
+        setIsSaving(false);
+        return;
       }
-      return [newProvider, ...prev];
-    });
 
-    setIsSaving(false);
-    setIsModalOpen(false);
+      if (data.provider) {
+        const savedProvider = sanitizeProviders([data.provider])[0];
+        setProviders(current => isEdit
+          ? current.map(provider => provider.id === savedProvider.id ? savedProvider : provider)
+          : [...current, savedProvider]);
+        setProviderLoadError("");
+      } else {
+        const refreshedProviders = await loadProviders();
+        const savedId = Number(data.id || editingProvider.id);
+        if (!refreshedProviders?.some(provider => provider.id === savedId)) {
+          throw new Error("Máy chủ đã nhận yêu cầu nhưng danh sách chưa xác nhận cấu hình đã lưu. Hãy tải lại danh sách trước khi thử tạo lại.");
+        }
+      }
+      setIsSaving(false);
+      setIsModalOpen(false);
+    } catch (error: any) {
+      setErrorMsg(error.message || "Không lưu được cấu hình AI. Vui lòng kiểm tra kết nối máy chủ.");
+      setIsSaving(false);
+    }
   };
 
   // Quick Test Prompt Sandbox Execution
@@ -910,9 +1063,55 @@ ${populatedText}
         </div>
       </div>
 
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        <div className={`rounded-2xl border p-4 ${aiRuntimePresentation.status === "degraded" ? "bg-amber-50 border-amber-200" : aiRuntime.state === "DISABLED" ? "bg-slate-100 border-slate-200" : "bg-sky-50 border-sky-200"}`}>
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">AI Status</span>
+            <Activity size={14} className={aiRuntimePresentation.status === "degraded" ? "text-amber-600" : aiRuntime.state === "DISABLED" ? "text-slate-500" : "text-sky-600"} />
+          </div>
+          <div className="text-lg font-extrabold text-slate-900">
+            {aiRuntimePresentation.status === "degraded" ? "DEGRADED" : aiRuntime.state === "READY" ? "CONFIGURED" : aiRuntime.state === "DISABLED" ? "OFFLINE" : "STANDBY"}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-1">{aiRuntimePresentation.label}</div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4">
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Token</span>
+            <Server size={14} className="text-indigo-600" />
+          </div>
+          <div className="text-lg font-extrabold text-slate-900">{aiRuntime.tokenConfigured ? "CONFIGURED" : "EMPTY"}</div>
+          <div className="text-[11px] text-slate-500 mt-1">{aiRuntime.configuredProviderCount} active provider{aiRuntime.configuredProviderCount === 1 ? "" : "s"}</div>
+        </div>
+
+        <div className={`rounded-2xl border p-4 ${aiRuntime.quotaState === "exhausted" ? "bg-rose-50 border-rose-200" : aiRuntime.quotaState === "available" ? "bg-emerald-50 border-emerald-200" : "bg-slate-100 border-slate-200"}`}>
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Quota</span>
+            <Gauge size={14} className={aiRuntime.quotaState === "exhausted" ? "text-rose-600" : aiRuntime.quotaState === "available" ? "text-emerald-600" : "text-slate-500"} />
+          </div>
+          <div className="text-lg font-extrabold text-slate-900">{aiRuntime.quotaState === "exhausted" ? "BLOCKED" : aiRuntime.quotaState === "available" ? "READY" : "UNKNOWN"}</div>
+          <div className="text-[11px] text-slate-500 mt-1">{aiRuntime.consecutiveFailures > 0 ? `${aiRuntime.consecutiveFailures} recent failure(s)` : "stable"}</div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4">
+          <div className="flex items-center justify-between gap-3 mb-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Last run</span>
+            <Clock size={14} className="text-violet-600" />
+          </div>
+          <div className="text-lg font-extrabold text-slate-900">{aiRuntime.lastRunAt ? new Date(aiRuntime.lastRunAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}</div>
+          <div className="text-[11px] text-slate-500 mt-1">{aiRuntime.lastRunStatus === "success" ? "success" : aiRuntime.lastRunStatus === "error" ? "error" : "idle"}</div>
+        </div>
+      </div>
+
       {/* TAB 1: AI MARKETPLACE & PROVIDERS */}
       {activeMainTab === "providers" && (
         <div className="space-y-4">
+          {providerLoadError && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+              <span>{providerLoadError}</span>
+              <button type="button" onClick={() => void loadProviders()} className="font-bold underline underline-offset-2">Tải lại</button>
+            </div>
+          )}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
             <div className="relative flex-1 w-full">
               <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -952,7 +1151,6 @@ ${populatedText}
           ) : viewMode === "grid" ? (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {filteredProviders.map((p) => {
-                const isKeyShown = !!showKeyMap[p.id];
                 const isTestingThis = testingId === p.id;
                 const hasResultThis = testResult?.id === p.id;
 
@@ -1000,21 +1198,7 @@ ${populatedText}
                       <div className="flex items-center justify-between">
                         <span className="text-slate-500 font-medium">API Key Status:</span>
                         <div className="flex items-center gap-1.5 font-mono text-[11px]">
-                          <code>
-                            {p.api_key
-                              ? isKeyShown
-                                ? p.api_key
-                                : `${p.api_key.slice(0, 6)}••••••••${p.api_key.slice(-4)}`
-                              : "Mặc định hệ thống"}
-                          </code>
-                          {p.api_key && (
-                            <button
-                              onClick={() => handleToggleShowKey(p.id)}
-                              className="text-indigo-600 font-bold hover:underline"
-                            >
-                              {isKeyShown ? "Ẩn" : "Hiện"}
-                            </button>
-                          )}
+                          <code>{p.api_key_configured ? `Đã cấu hình ${p.api_key_hint || ""}` : "Chưa cấu hình key"}</code>
                         </div>
                       </div>
 
@@ -1546,27 +1730,15 @@ ${populatedText}
                   <select
                     value={editingProvider.provider_type || "gemini"}
                     onChange={(e) => {
-                      const type = e.target.value as any;
-                      let defaultUrl = "https://generativelanguage.googleapis.com";
-                      let defaultModel = "gemini-2.5-flash";
-                      if (type === "openai") {
-                        defaultUrl = "https://api.openai.com/v1";
-                        defaultModel = "gpt-4o";
-                      } else if (type === "claude") {
-                        defaultUrl = "https://api.anthropic.com/v1";
-                        defaultModel = "claude-3-5-sonnet-20241022";
-                      } else if (type === "deepseek") {
-                        defaultUrl = "https://api.deepseek.com/v1";
-                        defaultModel = "deepseek-reasoner";
-                      } else if (type === "ollama") {
-                        defaultUrl = "http://localhost:11434/v1";
-                        defaultModel = "qwen2.5-coder:32b";
-                      }
+                      const type = e.target.value as ConfigurableAiProviderType;
+                      const defaults = getAiProviderDefaults(type);
+                      setSyncedModelOptions(getAvailableModels(type));
+                      setModelSyncError("");
                       setEditingProvider({
                         ...editingProvider,
                         provider_type: type,
-                        api_url: defaultUrl,
-                        default_model: defaultModel
+                        api_url: defaults.apiUrl,
+                        default_model: defaults.defaultModel
                       });
                     }}
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500 bg-white font-medium"
@@ -1575,6 +1747,7 @@ ${populatedText}
                     <option value="openai">OpenAI ChatGPT</option>
                     <option value="claude">Anthropic Claude</option>
                     <option value="deepseek">DeepSeek AI</option>
+                    <option value="openrouter">OpenRouter</option>
                     <option value="ollama">Ollama Local GPU</option>
                     <option value="custom">Custom REST Gateway</option>
                   </select>
@@ -1587,7 +1760,7 @@ ${populatedText}
                       type={showModalKey ? "text" : "password"}
                       value={editingProvider.api_key || ""}
                       onChange={(e) => setEditingProvider({ ...editingProvider, api_key: e.target.value })}
-                      placeholder="Nhập Khóa Bí Mật API Key..."
+                      placeholder={editingProvider.api_key_configured ? "Key đã lưu trên máy chủ; để trống nếu giữ nguyên" : "Nhập API Key..."}
                       className="w-full pl-9 pr-20 py-2 border border-slate-300 rounded-xl text-xs font-mono focus:ring-2 focus:ring-indigo-500"
                     />
                     <Key size={15} className="absolute left-3 top-2.5 text-slate-400" />
@@ -1600,6 +1773,9 @@ ${populatedText}
                       <span>{showModalKey ? "Ẩn" : "Hiện"}</span>
                     </button>
                   </div>
+                  {editingProvider.api_key_configured && (
+                    <p className="mt-1 text-[11px] text-slate-500">Key hiện tại không được tải về trình duyệt. Nhập key mới để thay thế; để trống để giữ nguyên.</p>
+                  )}
                 </div>
 
                 <div>
@@ -1612,14 +1788,33 @@ ${populatedText}
                   />
                 </div>
 
-                <div>
-                  <label className="text-xs font-bold text-slate-700 uppercase block mb-1">Model ID Mặc Định</label>
+                <div className="md:col-span-2">
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label htmlFor={modelListId} className="text-xs font-bold text-slate-700 uppercase">Mô hình AI mặc định (Default Model)</label>
+                    {["gemini", "openai", "claude", "deepseek", "openrouter"].includes(editingProvider.provider_type || "") && (
+                      <button type="button" onClick={() => void handleSyncModels()} disabled={isSyncingModels} className="text-xs font-semibold text-indigo-700 hover:underline disabled:opacity-50">
+                        {isSyncingModels ? "Đang tải model..." : "Tải model từ Provider"}
+                      </button>
+                    )}
+                  </div>
                   <input
+                    id={modelListId}
                     type="text"
+                    list={`${modelListId}-options`}
+                    required
                     value={editingProvider.default_model || ""}
                     onChange={(e) => setEditingProvider({ ...editingProvider, default_model: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono"
+                    placeholder="Chọn gợi ý hoặc nhập Model ID do nhà cung cấp cấp"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs focus:ring-2 focus:ring-indigo-500"
                   />
+                  <datalist id={`${modelListId}-options`}>
+                    {Array.from(new Set([
+                      ...getAiProviderModelOptions(editingProvider.provider_type || "custom"),
+                      ...syncedModelOptions
+                    ])).map(model => <option key={model} value={model} />)}
+                  </datalist>
+                  {modelSyncError && <p role="alert" className="mt-1 text-[11px] text-rose-700">{modelSyncError}</p>}
+                  <p className="mt-1 text-[11px] text-slate-500">Model được tự điền theo Provider; có thể chọn model đã đồng bộ hoặc nhập ID riêng.</p>
                 </div>
               </div>
 

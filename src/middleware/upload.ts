@@ -1,7 +1,7 @@
 import multer from "multer";
 import path from "path";
 
-const allowedExtensions = ['.png', '.jpg', '.jpeg', '.gif', '.pdf', '.doc', '.docx', '.xls', '.xlsx'];
+const allowedExtensions = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf', '.doc', '.docx', '.xls', '.xlsx'];
 
 export const upload = multer({
   storage: multer.memoryStorage(),

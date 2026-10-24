@@ -14,6 +14,7 @@ import {
   CheckCircle,
   X
 } from 'lucide-react';
+import { fetchApi } from '../utils/api';
 
 interface Testimonial {
   id: string;
@@ -114,17 +115,35 @@ export default function ClientTestimonials() {
   const [formRating, setFormRating] = useState(5);
   const [formSuccess, setFormSuccess] = useState(false);
 
-  // Load custom testimonials from localStorage
+  // Load approved customer reviews from the CMS, keeping built-in editorial stories as fallback.
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem('lawfirm_testimonials');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        setTestimonials([...DEFAULT_TESTIMONIALS, ...parsed]);
-      }
-    } catch (e) {
-      console.error('Error loading stored testimonials:', e);
-    }
+    let cancelled = false;
+    fetchApi('/api/cms/testimonials')
+      .then(response => response.json())
+      .then(rows => {
+        if (cancelled || !Array.isArray(rows)) return;
+        const approved = rows.filter(row => row.is_approved === undefined || Boolean(row.is_approved)).map(row => ({
+          id: String(row.id),
+          name: row.name,
+          role: row.role || 'Khách hàng',
+          company: row.company,
+          category: 'corporate' as const,
+          categoryLabel: 'Đánh giá khách hàng',
+          quote: row.content,
+          rating: Number(row.rating) || 5,
+          avatarUrl: row.avatar,
+          date: row.created_at,
+          isCustom: true
+        }));
+        setTestimonials(approved.length ? approved : DEFAULT_TESTIMONIALS);
+      })
+      .catch(() => {
+        try {
+          const stored = localStorage.getItem('lawfirm_testimonials');
+          if (stored && !cancelled) setTestimonials([...DEFAULT_TESTIMONIALS, ...JSON.parse(stored)]);
+        } catch (error) { console.error('Error loading stored testimonials:', error); }
+      });
+    return () => { cancelled = true; };
   }, []);
 
   // Filtered list
@@ -188,31 +207,22 @@ export default function ClientTestimonials() {
       isCustom: true
     };
 
-    const updatedList = [...testimonials, newTestimonial];
-    setTestimonials(updatedList);
-
-    // Save custom testimonials to localStorage
-    try {
-      const stored = localStorage.getItem('lawfirm_testimonials');
-      const storedParsed = stored ? JSON.parse(stored) : [];
-      storedParsed.push(newTestimonial);
-      localStorage.setItem('lawfirm_testimonials', JSON.stringify(storedParsed));
-    } catch (err) {
-      console.error('Error saving testimonial:', err);
-    }
-
-    setFormSuccess(true);
-    setTimeout(() => {
+    fetchApi('/api/cms/testimonials/public', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: formName, role: formRole || 'Khách hàng', company: formCompany, content: formQuote, rating: formRating })
+    }).then(response => {
+      if (!response.ok) throw new Error('submit_failed');
+      setFormSuccess(true);
+      setTimeout(() => {
+        setFormSuccess(false);
+        setShowSubmitModal(false);
+        setFormName(''); setFormRole(''); setFormCompany(''); setFormCategory('corporate'); setFormQuote(''); setFormRating(5);
+      }, 2000);
+    }).catch(() => {
       setFormSuccess(false);
-      setShowSubmitModal(false);
-      // Reset form fields
-      setFormName('');
-      setFormRole('');
-      setFormCompany('');
-      setFormCategory('corporate');
-      setFormQuote('');
-      setFormRating(5);
-    }, 2000);
+      alert('Không thể gửi đánh giá. Vui lòng thử lại sau.');
+    });
   };
 
   // Carousel slide variants

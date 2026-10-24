@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
-import { fetchApi } from "../utils/api";
+import { AUTH_SESSION_EXPIRED_EVENT, clearStoredAuthentication, fetchApi } from "../utils/api";
 
 export interface CompanySettings {
   companyName: string;
@@ -32,8 +32,42 @@ const defaultCompanySettings: CompanySettings = {
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
+const readStoredUser = (): any => {
+  try {
+    const raw = localStorage.getItem("current_user");
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeStoredUser = (user: any) => {
+  try {
+    if (user) {
+      localStorage.setItem("current_user", JSON.stringify(user));
+    } else {
+      localStorage.removeItem("current_user");
+    }
+  } catch (e) {
+    console.warn("Failed to persist current user to localStorage", e);
+  }
+};
+
+const fallbackContextValue: AppContextType = {
+  currentUser: null,
+  setCurrentUser: () => {},
+  companySettings: defaultCompanySettings,
+  setCompanySettings: () => {},
+  isLoading: false,
+  refreshUser: async () => {},
+  refreshCompanySettings: async () => {},
+  logout: async () => {},
+};
+
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [currentUser, setCurrentUser] = useState<any>(null);
+  const [currentUser, setCurrentUserState] = useState<any>(() => readStoredUser());
   const [companySettings, setCompanySettingsState] = useState<CompanySettings>(() => {
     try {
       const saved = localStorage.getItem("company_settings");
@@ -43,6 +77,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   });
   const [isLoading, setIsLoading] = useState(true);
+
+  const setCurrentUser = (user: any) => {
+    setCurrentUserState(user);
+    writeStoredUser(user);
+  };
 
   const setCompanySettings = (settings: CompanySettings) => {
     setCompanySettingsState(settings);
@@ -55,29 +94,65 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const refreshUser = async () => {
     try {
+      let token: string | null = null;
+      try {
+        token = localStorage.getItem("token");
+      } catch {
+        token = null;
+      }
+
+      const cachedUser = readStoredUser();
+
+      if (!token || token === "undefined" || token === "null") {
+        clearStoredAuthentication();
+        setCurrentUser(null);
+        setIsLoading(false);
+        return;
+      }
+
       const res = await fetchApi("/api/auth/me");
+      if (res?.status === 401) {
+        setCurrentUser(null);
+        setIsLoading(false);
+        return;
+      }
       if (res && res.ok) {
         const data = await res.json();
         if (data && data.user) {
           setCurrentUser(data.user);
+          setIsLoading(false);
           return;
         }
       }
-      
-      // Fallback to /api/me
+
       const resFallback = await fetchApi("/api/me");
+      if (resFallback?.status === 401) {
+        setCurrentUser(null);
+        setIsLoading(false);
+        return;
+      }
       if (resFallback && resFallback.ok) {
         const dataFallback = await resFallback.json();
         if (dataFallback && dataFallback.user) {
           setCurrentUser(dataFallback.user);
+          setIsLoading(false);
           return;
         }
       }
-      
-      setCurrentUser(null);
+
+      if (cachedUser) {
+        setCurrentUser(cachedUser);
+      } else {
+        setCurrentUser(null);
+      }
     } catch (err) {
       console.warn("Failed to fetch user:", err);
-      setCurrentUser(null);
+      const cachedUser = readStoredUser();
+      if (cachedUser) {
+        setCurrentUser(cachedUser);
+      } else {
+        setCurrentUser(null);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -96,10 +171,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     try {
       localStorage.removeItem("token");
+      localStorage.removeItem("current_user");
     } catch (e) {}
     setCurrentUser(null);
     window.location.href = "/";
   };
+
+  useEffect(() => {
+    const handleExpiredSession = () => setCurrentUser(null);
+    window.addEventListener(AUTH_SESSION_EXPIRED_EVENT, handleExpiredSession);
+    return () => window.removeEventListener(AUTH_SESSION_EXPIRED_EVENT, handleExpiredSession);
+  }, []);
 
   useEffect(() => {
     refreshUser();
@@ -125,8 +207,5 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
 export function useApp() {
   const context = useContext(AppContext);
-  if (context === undefined) {
-    throw new Error("useApp must be used within an AppProvider");
-  }
-  return context;
+  return context ?? fallbackContextValue;
 }

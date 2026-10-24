@@ -1,11 +1,36 @@
 import { Router } from "express";
-import { auth } from "../../middleware/auth";
+import { auth, getAccountType, requirePermission } from "../../middleware/auth";
 import { encodeCursor, decodeCursor } from "../../utils/cursor";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
+import { ClientPresenceRegistry, CLIENT_PRESENCE_TTL_MS } from "./clientPresence";
 
 const router = Router();
+const canViewClientDirectory = requirePermission("viewAllRecords");
+const canManageClients = requirePermission("manageUsers");
+const clientPresence = new ClientPresenceRegistry(CLIENT_PRESENCE_TTL_MS);
 
-router.post("/client", auth, (req: any, res: any) => {
+router.get("/clients/presence", canViewClientDirectory, (_req: any, res: any) => {
+  res.set("Cache-Control", "no-store");
+  res.json(clientPresence.getCounts());
+});
+
+router.post("/clients/presence", auth, (req: any, res: any) => {
+  const user = req.user || req.session?.user;
+  const accountType = getAccountType(user);
+  if (accountType === "INTERNAL") {
+    return res.status(403).json({ success: false, error: "Chỉ tài khoản khách hàng hoặc đối tác mới được gửi trạng thái hiện diện." });
+  }
+
+  const userId = Number(user?.id);
+  if (!clientPresence.touch(userId, accountType)) {
+    return res.status(401).json({ success: false, error: "Tài khoản hiện diện không hợp lệ." });
+  }
+
+  res.set("Cache-Control", "no-store");
+  return res.status(204).end();
+});
+
+router.post("/client", canManageClients, (req: any, res: any) => {
   const { name, phone } = req.body;
   try {
     SharedDirectoryService.createClient(name ?? null, phone ?? null);
@@ -19,7 +44,7 @@ router.post("/client", auth, (req: any, res: any) => {
   }
 });
 
-router.get("/clients", auth, (req: any, res: any) => {
+router.get("/clients", canViewClientDirectory, (req: any, res: any) => {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
@@ -60,7 +85,7 @@ router.get("/clients", auth, (req: any, res: any) => {
   }
 });
 
-router.get("/partners", auth, (req: any, res: any) => {
+router.get("/partners", canViewClientDirectory, (req: any, res: any) => {
   try {
     const partners = SharedDirectoryService.listPartners();
     res.json(partners);

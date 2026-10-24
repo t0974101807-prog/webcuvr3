@@ -1,30 +1,293 @@
 import express from "express";
+import { randomUUID } from "node:crypto";
 import db from "../../db/database";
-import { auth, requireRoles } from "../../middleware/auth";
+import { auth, checkResourceAccess, getAccountType, requirePermission, requireRoles } from "../../middleware/auth";
 import { syncToFirestore, syncRowToFirestore, deleteFromFirestore } from "../../db/firestore-sync";
 import TrashService from "../../services/trash.service";
+import { mapRoleToDb } from "../../utils/role";
+import { isExternalAccount, isInternalAccount } from "../../utils/accountType";
+import { canAccessChatChannel, canAccessChatMessage } from "./chatSocketAccess";
 
 import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
 import { SystemDataAccess } from "../../system/data-access/SystemDataAccess";
+import { encryptSecret } from "../../services/secretEncryption";
+import { canAccountAccessLiveChat, createAnonymousLiveChatSession, createPrivateUploadToken, verifyAnonymousLiveChatToken, verifyPrivateUploadToken } from "./liveChatCapability";
 
 const router = express.Router();
+const canEditWeb = requirePermission("manageWeb");
+
+const ensureClientAppointmentOwnership = db.transaction(() => {
+  const columns = db.pragma("table_info(appointments)") as Array<{ name: string }>;
+  if (!columns.some(column => column.name === "client_user_id")) {
+    db.exec("ALTER TABLE appointments ADD COLUMN client_user_id INTEGER");
+  }
+
+  db.exec("CREATE INDEX IF NOT EXISTS idx_appointments_client_user_id ON appointments(client_user_id)");
+  db.prepare(`
+    UPDATE appointments
+    SET client_user_id = (
+      SELECT MIN(u.id)
+      FROM users u
+      WHERE u.name = appointments.client_name
+        AND u.phone = appointments.phone
+        AND (
+          UPPER(COALESCE(u.account_type, '')) = 'CUSTOMER'
+          OR LOWER(COALESCE(u.role, '')) IN ('client', 'customer', 'user')
+        )
+      HAVING COUNT(*) = 1
+    )
+    WHERE client_user_id IS NULL
+      AND COALESCE(client_name, '') <> ''
+      AND COALESCE(phone, '') <> ''
+  `).run();
+});
+
+ensureClientAppointmentOwnership();
+
+function requireLiveChatAccess(req: any, res: any, next: any) {
+  const user = req.session?.user;
+  const visitorId = String(req.params?.visitorId || req.get("x-live-chat-visitor-id") || "");
+  const capability = req.get("x-live-chat-token");
+
+  if (visitorId && verifyAnonymousLiveChatToken(capability, visitorId)) {
+    req.liveChatVisitorId = visitorId;
+    return next();
+  }
+  if (user) {
+    req.user = user;
+    return next();
+  }
+  return auth(req, res, next);
+}
+
+router.get("/contact", (req: any, res: any) => {
+  res.json({
+    success: true,
+    message: "Contact API is available",
+    routes: [
+      "/api/contact",
+      "/api/contact/settings",
+      "/api/contact/messages",
+      "/api/contact/stats"
+    ]
+  });
+});
+
+const getContactSettingsHandler = (req: any, res: any) => {
+  try {
+    const settings = db.prepare("SELECT key, value FROM contact_settings").all() as any[];
+    const response: Record<string, string> = {};
+    for (const item of settings) {
+      response[item.key] = item.value;
+    }
+    const legacyAiKey = response.ai_api_key;
+    let aiKey = db.prepare("SELECT value FROM settings WHERE key = 'ai_api_key'").get() as { value?: string } | undefined;
+    if (!aiKey?.value && legacyAiKey) {
+      try {
+        const encryptedLegacyKey = encryptSecret(legacyAiKey);
+        db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_api_key', ?)").run(encryptedLegacyKey);
+        db.prepare("DELETE FROM contact_settings WHERE key = 'ai_api_key'").run();
+        aiKey = { value: encryptedLegacyKey };
+      } catch (error) {
+        console.error("Legacy AI key migration requires AI_SECRETS_ENCRYPTION_KEY:", error);
+      }
+    } else if (legacyAiKey && aiKey?.value) {
+      db.prepare("DELETE FROM contact_settings WHERE key = 'ai_api_key'").run();
+    }
+    response.ai_api_key = "";
+    response.ai_api_key_configured = String(Boolean(String(aiKey?.value || "").trim()));
+    delete response.ai_api_key;
+    res.json(response);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+const updateContactSettingsHandler = (req: any, res: any) => {
+  try {
+    const updateOrCreate = (key: string, value: string) => {
+      const stringVal = typeof value === "object" ? JSON.stringify(value) : String(value ?? "");
+      const exists = db.prepare("SELECT id FROM contact_settings WHERE key = ?").get(key);
+      if (exists) {
+        db.prepare("UPDATE contact_settings SET value = ? WHERE key = ?").run(stringVal, key);
+      } else {
+        db.prepare("INSERT INTO contact_settings (key, value) VALUES (?, ?)").run(key, stringVal);
+      }
+      syncToFirestore("contact_settings", key, { value: stringVal });
+    };
+
+    if (req.body && typeof req.body === "object") {
+      Object.entries(req.body).forEach(([k, v]) => {
+        if (v !== undefined) {
+          updateOrCreate(k, v as any);
+        }
+      });
+    }
+
+    try {
+      const io = req.app.get("io");
+      if (io) {
+        const publicSettings = { ...(req.body || {}) };
+        delete publicSettings.ai_api_key;
+        io.emit("settings_updated", publicSettings);
+      }
+    } catch (e) {}
+
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+const createMessageHandler = (req: any, res: any) => {
+  const { name, email, phone, content, file_url, file_name } = req.body;
+  const created_at = new Date().toISOString();
+  const today = created_at.split('T')[0];
+
+  try {
+    db.prepare('INSERT INTO messages (name, email, phone, content, file_url, file_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(name, email, phone, content, file_url || null, file_name || null, created_at);
+
+    db.prepare('INSERT OR IGNORE INTO visitor_stats (date, visitors, page_views, chats) VALUES (?, 0, 0, 0)').run(today);
+    db.prepare('UPDATE visitor_stats SET chats = chats + 1 WHERE date = ?').run(today);
+
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+const getMessagesHandler = (req: any, res: any) => {
+  try {
+    const messages = db.prepare('SELECT * FROM messages ORDER BY created_at DESC').all();
+    res.json(messages);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+const getStatsHandler = (req: any, res: any) => {
+  try {
+    let stats = db.prepare('SELECT * FROM visitor_stats ORDER BY date ASC').all() as any[];
+    const totalMessages = db.prepare('SELECT COUNT(*) as count FROM messages').get() as { count: number };
+    const unreadMessages = db.prepare('SELECT COUNT(*) as count FROM messages WHERE is_read = 0').get() as { count: number };
+
+    let records: any[] = [];
+    try {
+      records = SystemDataAccess.getAllRecords();
+    } catch (e) {}
+
+    const getRecordArea = (r: any) => {
+      const pa = r.practice_area;
+      if (pa) {
+        if (pa === 'tranh_tung' || pa.includes('tranh') || pa.includes('dân sự')) return 'tranh_tung';
+        if (pa === 'tu_van' || pa.includes('tư vấn')) return 'tu_van';
+        if (pa === 'dai_dien_ngoai_to_tung' || pa.includes('ngoại tố tụng')) return 'dai_dien_ngoai_to_tung';
+        if (pa === 'noi_bo' || pa.includes('nội bộ') || pa.includes('pháp chế')) return 'noi_bo';
+        if (pa === 'trong_tai_hoa_giai' || pa.includes('trọng tài') || pa.includes('hòa giải')) return 'trong_tai_hoa_giai';
+      }
+      const cat = (r.category || r.type || r.description || r.title || "").toLowerCase();
+      if (cat.includes("tranh tụng") || cat.includes("dân sự") || cat.includes("hình sự") || cat.includes("tố tụng")) return "tranh_tung";
+      if (cat.includes("tư vấn") || cat.includes("consultancy") || cat.includes("pháp luật")) return "tu_van";
+      if (cat.includes("ngoại tố tụng") || cat.includes("đại diện")) return "dai_dien_ngoai_to_tung";
+      if (cat.includes("nội bộ") || cat.includes("pháp chế")) return "noi_bo";
+      if (cat.includes("trọng tài") || cat.includes("hòa giải") || cat.includes("arbitration")) return "trong_tai_hoa_giai";
+      return "unclassified";
+    };
+
+    const countTranhTung = records.filter(r => getRecordArea(r) === 'tranh_tung').length;
+    const countTuVan = records.filter(r => getRecordArea(r) === 'tu_van').length;
+    const countDaiDien = records.filter(r => getRecordArea(r) === 'dai_dien_ngoai_to_tung').length;
+    const countNoiBo = records.filter(r => getRecordArea(r) === 'noi_bo').length;
+    const countTrongTai = records.filter(r => getRecordArea(r) === 'trong_tai_hoa_giai').length;
+    const countUnclassified = records.filter(r => getRecordArea(r) === 'unclassified').length;
+
+    const sumRevenue = (area: string) => {
+      return records
+        .filter(r => getRecordArea(r) === area)
+        .reduce((sum, r) => {
+          const rawValue = r.feeAmount ?? r.fee ?? 0;
+          const value = typeof rawValue === 'number' ? rawValue : Number(String(rawValue).replace(/[^0-9.-]/g, ''));
+          return sum + (Number.isFinite(value) ? value : 0);
+        }, 0);
+    };
+
+    const legalServicesPerformance = [
+      { name: 'Tranh tụng & Dân sự', casesCount: countTranhTung, revenue: sumRevenue('tranh_tung'), conversionRate: 0, satisfaction: 0, activeConsultations: records.filter(r => getRecordArea(r) === 'tranh_tung' && !['hoàn thành', 'completed', 'đóng hồ sơ'].includes(String(r.status || '').toLowerCase())).length, color: '#a855f7' },
+      { name: 'Tư vấn Pháp luật', casesCount: countTuVan, revenue: sumRevenue('tu_van'), conversionRate: 0, satisfaction: 0, activeConsultations: records.filter(r => getRecordArea(r) === 'tu_van' && !['hoàn thành', 'completed', 'đóng hồ sơ'].includes(String(r.status || '').toLowerCase())).length, color: '#3b82f6' },
+      { name: 'Đại diện Ngoài tố tụng', casesCount: countDaiDien, revenue: sumRevenue('dai_dien_ngoai_to_tung'), conversionRate: 0, satisfaction: 0, activeConsultations: records.filter(r => getRecordArea(r) === 'dai_dien_ngoai_to_tung' && !['hoàn thành', 'completed', 'đóng hồ sơ'].includes(String(r.status || '').toLowerCase())).length, color: '#06b6d4' },
+      { name: 'Pháp chế & Nội bộ', casesCount: countNoiBo, revenue: sumRevenue('noi_bo'), conversionRate: 0, satisfaction: 0, activeConsultations: records.filter(r => getRecordArea(r) === 'noi_bo' && !['hoàn thành', 'completed', 'đóng hồ sơ'].includes(String(r.status || '').toLowerCase())).length, color: '#10b981' },
+      { name: 'Trọng tài & Hòa giải', casesCount: countTrongTai, revenue: sumRevenue('trong_tai_hoa_giai'), conversionRate: 0, satisfaction: 0, activeConsultations: records.filter(r => getRecordArea(r) === 'trong_tai_hoa_giai' && !['hoàn thành', 'completed', 'đóng hồ sơ'].includes(String(r.status || '').toLowerCase())).length, color: '#f59e0b' },
+      { name: 'Chưa phân loại', casesCount: countUnclassified, revenue: sumRevenue('unclassified'), conversionRate: 0, satisfaction: 0, activeConsultations: records.filter(r => getRecordArea(r) === 'unclassified' && !['hoàn thành', 'completed', 'đóng hồ sơ'].includes(String(r.status || '').toLowerCase())).length, color: '#94a3b8' }
+    ];
+
+    const areaLabels: Record<string, string> = {
+      tranh_tung: 'Tranh tụng & Dân sự',
+      tu_van: 'Tư vấn Pháp luật',
+      dai_dien_ngoai_to_tung: 'Đại diện Ngoài tố tụng',
+      noi_bo: 'Pháp chế & Nội bộ',
+      trong_tai_hoa_giai: 'Trọng tài & Hòa giải',
+      unclassified: 'Chưa phân loại'
+    };
+
+    const now = new Date();
+    const monthlyServicesTrend = Array.from({ length: 6 }, (_, index) => {
+      const monthDate = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
+      const monthKey = `${monthDate.getFullYear()}-${String(monthDate.getMonth() + 1).padStart(2, '0')}`;
+      const row: Record<string, string | number> = { month: `Tháng ${monthDate.getMonth() + 1}/${monthDate.getFullYear()}` };
+      for (const area of Object.keys(areaLabels)) {
+        row[areaLabels[area]] = records.filter(record => {
+          const date = String(record.created_at || record.date || record.receiveDate || '').slice(0, 7);
+          return date === monthKey && getRecordArea(record) === area;
+        }).length;
+      }
+      return row;
+    });
+
+    res.json({
+      chartData: stats,
+      legalServicesPerformance,
+      monthlyServicesTrend,
+      summary: {
+        totalMessages: totalMessages?.count || 0,
+        unreadMessages: unreadMessages?.count || 0,
+        totalVisitorsThisMonth: stats.reduce((acc: number, item: any) => acc + (item.visitors || 0), 0),
+        totalPageViewsThisMonth: stats.reduce((acc: number, item: any) => acc + (item.page_views || 0), 0),
+        totalChatsThisMonth: stats.reduce((acc: number, item: any) => acc + (item.chats || 0), 0),
+      }
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+};
+
+router.get("/contact/settings", getContactSettingsHandler);
+router.put("/contact/settings", canEditWeb, updateContactSettingsHandler);
+router.post("/contact/messages", createMessageHandler);
+router.get("/contact/messages", requireRoles("admin", "director", "manager", "controller"), getMessagesHandler);
+router.get("/contact/stats", requireRoles("admin", "director", "manager", "controller"), getStatsHandler);
+
+router.get("/settings", getContactSettingsHandler);
+router.put("/settings", canEditWeb, updateContactSettingsHandler);
+router.post("/messages", createMessageHandler);
+router.get("/messages", requireRoles("admin", "director", "manager", "controller"), getMessagesHandler);
+router.get("/stats", requireRoles("admin", "director", "manager", "controller"), getStatsHandler);
 
 router.get("/appointments", auth, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
-    const accountType = String(user?.account_type || user?.accountType || "").toUpperCase();
-    const isClient = accountType === "CUSTOMER" || ["client", "customer"].includes(String(user?.role || "").toLowerCase());
+    const isExternal = getAccountType(user) !== "INTERNAL";
     let query = `
       SELECT id, client_name as clientName, phone, category,
              date_time as dateTime, assigned_staff as assignedStaff,
              type, notes, status, created_at as createdAt
       FROM appointments`;
     const params: string[] = [];
-    if (isClient) {
-      query += " WHERE client_name = ? OR phone = ?";
-      params.push(user?.name || "", user?.phone || "");
+    if (isExternal) {
+      query += " WHERE client_user_id = ?";
+      params.push(String(user.id));
     }
     query += " ORDER BY id DESC";
     const rows = db.prepare(query).all(...params);
@@ -38,21 +301,31 @@ router.post("/appointments", auth, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
     const payload = req.body || {};
-    const accountType = String(user?.account_type || user?.accountType || "").toUpperCase();
-    const isClient = accountType === "CUSTOMER" || ["client", "customer"].includes(String(user?.role || "").toLowerCase());
-    if (!payload.dateTime || !payload.category || !payload.type || (isClient && !user?.name)) {
+    const isExternal = getAccountType(user) !== "INTERNAL";
+    if (!payload.dateTime || !payload.category || !payload.type || (isExternal && !user?.name)) {
       return res.status(400).json({ error: "Thiếu thông tin lịch hẹn." });
     }
     const id = String(payload.id || `appt-client-${Date.now()}`);
-    const clientName = isClient ? user.name : String(payload.clientName || "");
-    const phone = isClient ? user.phone || "" : String(payload.phone || "");
+    const clientName = isExternal ? user.name : String(payload.clientName || "");
+    const phone = isExternal ? user.phone || "" : String(payload.phone || "");
     if (!clientName || !phone) return res.status(400).json({ error: "Thiếu thông tin khách hàng." });
     db.prepare(`
       INSERT INTO appointments (
         id, client_name, phone, category, date_time, assigned_staff,
-        type, notes, status, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
-    `).run(id, clientName, phone, payload.category, payload.dateTime, payload.assignedStaff || "Đang phân công", payload.type, payload.notes || "", new Date().toISOString());
+        type, notes, status, created_at, client_user_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+    `).run(
+      id,
+      clientName,
+      phone,
+      payload.category,
+      payload.dateTime,
+      payload.assignedStaff || "Đang phân công",
+      payload.type,
+      payload.notes || "",
+      new Date().toISOString(),
+      isExternal ? Number(user.id) : null,
+    );
     res.json({ success: true, id });
   } catch (err: any) {
     res.status(500).json({ error: err.message || "Failed to create appointment" });
@@ -134,17 +407,37 @@ router.post("/portal-activities", requireRoles("admin", "director", "manager", "
   }
 });
 
+router.post("/portal-activities/client", auth, (req: any, res: any) => {
+  try {
+    const user = req.user || req.session?.user;
+    if (!user || getAccountType(user) === "INTERNAL") {
+      return res.status(403).json({ error: "client account required" });
+    }
+    const documentTitle = String(req.body?.documentTitle || "").trim().slice(0, 200);
+    if (!documentTitle) {
+      return res.status(400).json({ error: "document title required" });
+    }
+    const id = randomUUID();
+    db.prepare(`
+      INSERT INTO portal_activities (id, type, client_id, client_name, document_title, timestamp)
+      VALUES (?, 'document_access', ?, ?, ?, ?)
+    `).run(id, String(user.id), String(user.name || "Khách hàng").slice(0, 150), documentTitle, new Date().toISOString());
+    res.status(201).json({ success: true, id });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || "Failed to record document access" });
+  }
+});
+
+const privateUploadDir = path.join(process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads"), "private");
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
-    const dir = process.env.NODE_ENV === "production" ? path.join("/tmp", "uploads") : path.join(process.cwd(), 'uploads');
-    if (!fs.existsSync(dir)){
-      fs.mkdirSync(dir, { recursive: true });
+    if (!fs.existsSync(privateUploadDir)){
+      fs.mkdirSync(privateUploadDir, { recursive: true });
     }
-    cb(null, dir);
+    cb(null, privateUploadDir);
   },
   filename: function (req, file, cb) {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, 'chat-' + uniqueSuffix + path.extname(file.originalname));
+    cb(null, `private-${randomUUID()}${path.extname(file.originalname).toLowerCase()}`);
   }
 });
 
@@ -164,6 +457,10 @@ const upload = multer({
 });
 
 // Get all threads for admin
+router.post("/live-chat/session", (_req: any, res: any) => {
+  res.json({ success: true, data: createAnonymousLiveChatSession() });
+});
+
 router.get("/live-threads", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
   try {
     const threads = db.prepare(`
@@ -186,14 +483,12 @@ router.get("/live-threads", requireRoles("admin", "director", "manager", "contro
 });
 
 // Get messages for a specific authenticated portal visitor
-router.get("/live-messages/:visitorId", auth, (req: any, res: any) => {
+router.get("/live-messages/:visitorId", requireLiveChatAccess, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
     const visitorId = String(req.params.visitorId || "");
-    const isClient = String(user?.role || "").toLowerCase() === "client";
-    const allowedVisitorIds = [String(user?.username || ""), `client_${user?.id}`];
-
-    if (isClient && !allowedVisitorIds.includes(visitorId)) {
+    const hasValidCapability = req.liveChatVisitorId === visitorId;
+    if (!hasValidCapability && !canAccountAccessLiveChat(user, visitorId)) {
       return res.status(403).json({ error: "Bạn không có quyền xem cuộc trò chuyện này." });
     }
 
@@ -205,12 +500,12 @@ router.get("/live-messages/:visitorId", auth, (req: any, res: any) => {
 });
 
 // Upload file for chat & CMS
-router.post("/live-upload", auth, upload.single('file'), (req: any, res: any) => {
+router.post("/live-upload", requireLiveChatAccess, upload.single('file'), (req: any, res: any) => {
   if (!req.file) {
     return res.status(400).json({ error: "No file uploaded" });
   }
-  
-  const fileUrl = `/uploads/${req.file.filename}`;
+  const token = createPrivateUploadToken(req.file.filename);
+  const fileUrl = `/api/secure-files/${encodeURIComponent(req.file.filename)}?token=${encodeURIComponent(token)}`;
   res.json({ 
     url: fileUrl, 
     fileUrl: fileUrl, 
@@ -225,13 +520,30 @@ router.post("/secure-upload", auth, upload.single('file'), (req: any, res: any) 
     return res.status(400).json({ error: "No file uploaded" });
   }
 
-  const fileUrl = `/uploads/${req.file.filename}`;
+  const token = createPrivateUploadToken(req.file.filename);
+  const fileUrl = `/api/secure-files/${encodeURIComponent(req.file.filename)}?token=${encodeURIComponent(token)}`;
   res.json({
     url: fileUrl,
     fileUrl,
     name: req.file.originalname,
     fileName: req.file.originalname
   });
+});
+
+router.get("/secure-files/:filename", (req: any, res: any) => {
+  const filename = String(req.params.filename || "");
+  if (path.basename(filename) !== filename || !/^private-[a-f0-9-]+\.[a-z0-9]{1,8}$/i.test(filename)) {
+    return res.status(404).json({ error: "File not found" });
+  }
+  if (!verifyPrivateUploadToken(req.query.token, filename)) {
+    return res.status(404).json({ error: "File not found" });
+  }
+  const filePath = path.join(privateUploadDir, filename);
+  if (!fs.existsSync(filePath)) return res.status(404).json({ error: "File not found" });
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.sendFile(filePath);
 });
 
 
@@ -472,6 +784,12 @@ router.get("/settings", (req: any, res: any) => {
 // Update contact settings (Admin/auth only)
 router.put("/settings", auth, (req: any, res: any) => {
   try {
+    const submittedAiKey = String(req.body?.ai_api_key || "").trim();
+    const writesAiSettings = Object.keys(req.body || {}).some((key) => key.startsWith("ai_"));
+    if (writesAiSettings && !["admin", "director", "deputyDirector", "controller"].includes(mapRoleToDb(req.user?.role || req.session?.user?.role))) {
+      return res.status(403).json({ success: false, error: "Không có quyền thay đổi cấu hình AI." });
+    }
+
     const updateOrCreate = (key: string, value: string) => {
       const stringVal = typeof value === "object" ? JSON.stringify(value) : String(value ?? "");
       const exists = db.prepare("SELECT id FROM contact_settings WHERE key = ?").get(key);
@@ -486,10 +804,20 @@ router.put("/settings", auth, (req: any, res: any) => {
 
     if (req.body && typeof req.body === "object") {
       Object.entries(req.body).forEach(([k, v]) => {
-        if (v !== undefined) {
+        if (v !== undefined && k !== "ai_api_key" && k !== "ai_api_key_configured") {
           updateOrCreate(k, v as any);
         }
       });
+    }
+
+    if (submittedAiKey) {
+      const existing = db.prepare("SELECT id FROM settings WHERE key = 'ai_api_key'").get() as { id: number } | undefined;
+      const encryptedKey = encryptSecret(submittedAiKey);
+      if (existing) {
+        db.prepare("UPDATE settings SET value = ? WHERE key = 'ai_api_key'").run(encryptedKey);
+      } else {
+        db.prepare("INSERT INTO settings (key, value) VALUES ('ai_api_key', ?) ").run(encryptedKey);
+      }
     }
 
     try {
@@ -499,7 +827,7 @@ router.put("/settings", auth, (req: any, res: any) => {
       }
     } catch (e) {}
 
-    res.json({ success: true });
+    res.json({ success: true, ai_api_key_configured: Boolean(submittedAiKey || db.prepare("SELECT 1 FROM settings WHERE key = 'ai_api_key' AND TRIM(value) <> ''").get()) });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -512,11 +840,29 @@ router.put("/settings", auth, (req: any, res: any) => {
 // Helper to check if a user is an admin of a specific channel or system admin
 function canManageChannel(currentUser: any, channel: any): boolean {
   if (!currentUser) return false;
-  const isSystemAdmin = currentUser.role === "admin" || currentUser.role === "director" || currentUser.role === "superadmin";
+  const isSystemAdmin = isInternalAccount(currentUser) &&
+    (["admin", "director"].includes(mapRoleToDb(currentUser.role)) || currentUser.role === "superadmin");
   if (isSystemAdmin) return true;
   if (channel.created_by === currentUser.id) return true;
   const member = db.prepare("SELECT role FROM chat_channel_members WHERE channel_id = ? AND user_id = ?").get(channel.id, currentUser.id) as any;
   return member?.role === "admin";
+}
+
+function canAccessChannel(currentUser: any, channel: any): boolean {
+  if (!currentUser || !channel) return false;
+  const isMember = Boolean(db.prepare("SELECT 1 FROM chat_channel_members WHERE channel_id = ? AND user_id = ?")
+    .get(channel.id, currentUser.id));
+  return canAccessChatChannel(currentUser, channel, isMember);
+}
+
+function canAccessMessage(currentUser: any, message: any): boolean {
+  if (!message) return false;
+  const channel = message.channel_id === null || message.channel_id === undefined
+    ? null
+    : db.prepare("SELECT id, is_private, created_by, is_deleted FROM chat_channels WHERE id = ?").get(message.channel_id);
+  const isMember = Boolean(message.channel_id !== null && message.channel_id !== undefined &&
+    db.prepare("SELECT 1 FROM chat_channel_members WHERE channel_id = ? AND user_id = ?").get(message.channel_id, currentUser?.id));
+  return canAccessChatMessage(currentUser, message, channel, isMember);
 }
 
 // Get visible channels
@@ -525,27 +871,16 @@ router.get("/chat/channels", auth, (req: any, res: any) => {
     const currentUser = req.session?.user;
     if (!currentUser) return res.status(401).json({ error: "Unauthorized" });
 
-    const isPartner = currentUser.role === 'partner' || currentUser.account_type === 'PARTNER';
-    
-    let channels: any[] = [];
-    if (!isPartner) {
-      channels = db.prepare(`
-        SELECT cc.*, 
-          (SELECT role FROM chat_channel_members WHERE channel_id = cc.id AND user_id = ?) as my_role
-        FROM chat_channels cc
-        WHERE (cc.is_deleted = 0 OR cc.is_deleted IS NULL)
-        ORDER BY cc.is_private ASC, cc.name ASC
-      `).all(currentUser.id);
-    } else {
-      channels = db.prepare(`
-        SELECT cc.*, ccm.role as my_role
-        FROM chat_channels cc
-        LEFT JOIN chat_channel_members ccm ON cc.id = ccm.channel_id AND ccm.user_id = ?
-        WHERE (cc.is_deleted = 0 OR cc.is_deleted IS NULL)
-          AND (cc.is_private = 0 OR ccm.user_id = ?)
-        ORDER BY cc.name ASC
-      `).all(currentUser.id, currentUser.id);
-    }
+    const isSystemAdmin = isInternalAccount(currentUser) &&
+      (["admin", "director"].includes(mapRoleToDb(currentUser.role)) || currentUser.role === "superadmin");
+    const channels = db.prepare(`
+      SELECT cc.*, ccm.role as my_role
+      FROM chat_channels cc
+      LEFT JOIN chat_channel_members ccm ON cc.id = ccm.channel_id AND ccm.user_id = ?
+      WHERE (cc.is_deleted = 0 OR cc.is_deleted IS NULL)
+        AND (cc.is_private = 0 OR cc.is_private IS NULL OR ccm.user_id IS NOT NULL OR cc.created_by = ? OR ? = 1)
+      ORDER BY cc.is_private ASC, cc.name ASC
+    `).all(currentUser.id, currentUser.id, isSystemAdmin ? 1 : 0) as any[];
     
     for (const c of channels) {
       const countRes = db.prepare('SELECT COUNT(*) as count FROM chat_channel_members WHERE channel_id = ?').get(c.id) as { count: number };
@@ -573,9 +908,8 @@ router.post("/chat/channels", auth, (req: any, res: any) => {
     const currentUser = req.session?.user;
     if (!currentUser) return res.status(401).json({ error: "Unauthorized" });
 
-    const isPartner = currentUser.role === 'partner' || currentUser.account_type === 'PARTNER';
-    if (isPartner) {
-      return res.status(403).json({ error: "Partners are not allowed to create channels" });
+    if (isExternalAccount(currentUser)) {
+      return res.status(403).json({ error: "External accounts are not allowed to create channels" });
     }
 
     const { name, description, is_private, category, department, branch, case_id, case_code, case_title, member_ids } = req.body;
@@ -656,7 +990,12 @@ router.post("/chat/channels", auth, (req: any, res: any) => {
 
     const io = req.app.get("io");
     if (io) {
-      io.emit("chat_channel_created", newChannel);
+      if (newChannel.is_private) {
+        const recipientIds = new Set([Number(currentUser.id), ...(Array.isArray(member_ids) ? member_ids.map(Number) : [])]);
+        for (const userId of recipientIds) io.to(`chat_user_${userId}`).emit("chat_channel_created", newChannel);
+      } else {
+        io.emit("chat_channel_created", newChannel);
+      }
     }
 
     res.json({ success: true, channel: newChannel });
@@ -716,7 +1055,19 @@ router.put("/chat/channels/:channelId", auth, (req: any, res: any) => {
 
     const io = req.app.get("io");
     if (io) {
-      io.emit("chat_channel_updated", updated);
+      if (Number(updated.is_private) === 1) {
+        const roomName = `chat_channel_${channelId}`;
+        io.in(roomName).socketsLeave(roomName);
+        const memberIds = db.prepare("SELECT user_id FROM chat_channel_members WHERE channel_id = ?").all(channelId) as Array<{ user_id: number }>;
+        const recipientIds = new Set([Number(updated.created_by), ...memberIds.map((member) => Number(member.user_id))]);
+        for (const userId of recipientIds) {
+          const userRoom = `chat_user_${userId}`;
+          io.to(userRoom).emit("chat_channel_updated", updated);
+          io.in(userRoom).socketsJoin(roomName);
+        }
+      } else {
+        io.emit("chat_channel_updated", updated);
+      }
     }
 
     res.json({ success: true, channel: updated });
@@ -754,6 +1105,10 @@ router.delete("/chat/channels/:channelId", auth, async (req: any, res: any) => {
 router.get("/chat/channels/:channelId/members", auth, (req: any, res: any) => {
   try {
     const channelId = req.params.channelId;
+    const currentUser = req.session?.user;
+    const channel = db.prepare("SELECT * FROM chat_channels WHERE id = ?").get(channelId) as any;
+    if (!channel) return res.status(404).json({ error: "Channel not found" });
+    if (!canAccessChannel(currentUser, channel)) return res.status(403).json({ error: "Access denied to channel" });
     const members = db.prepare(`
       SELECT u.id, u.name, u.email, u.role as user_role, u.avatar, u.username, ccm.role as channel_role, ccm.joined_at
       FROM chat_channel_members ccm
@@ -814,7 +1169,13 @@ router.post("/chat/channels/:channelId/members", auth, (req: any, res: any) => {
 
     const io = req.app.get("io");
     if (io) {
-      io.to(`chat_channel_${channelId}`).emit("chat_channel_members_updated", { channelId, members });
+      const channelRoom = `chat_channel_${channelId}`;
+      io.to(channelRoom).emit("chat_channel_members_updated", { channelId, members });
+      for (const userId of targetIds) {
+        const userRoom = `chat_user_${Number(userId)}`;
+        io.to(userRoom).emit("chat_channel_members_updated", { channelId, members });
+        io.in(userRoom).socketsJoin(channelRoom);
+      }
     }
 
     res.json({ success: true, members });
@@ -855,6 +1216,7 @@ router.delete("/chat/channels/:channelId/members/:userId", auth, (req: any, res:
     const io = req.app.get("io");
     if (io) {
       io.to(`chat_channel_${channelId}`).emit("chat_channel_members_updated", { channelId, removedUserId: targetUserId });
+      io.in(`chat_user_${targetUserId}`).socketsLeave(`chat_channel_${channelId}`);
     }
 
     res.json({ success: true });
@@ -912,14 +1274,8 @@ router.get("/chat/channels/:channelId/messages", auth, (req: any, res: any) => {
     const channel = db.prepare('SELECT * FROM chat_channels WHERE id = ?').get(channelId) as any;
     if (!channel) return res.status(404).json({ error: "Channel not found" });
 
-    const isPartner = currentUser.role === 'partner' || currentUser.account_type === 'PARTNER';
-    if (channel.is_private) {
-      const isMember = db.prepare('SELECT COUNT(*) as count FROM chat_channel_members WHERE channel_id = ? AND user_id = ?')
-        .get(channelId, currentUser.id) as { count: number };
-      
-      if (isMember.count === 0 && isPartner) {
-        return res.status(403).json({ error: "Access denied to private channel" });
-      }
+    if (!canAccessChannel(currentUser, channel)) {
+      return res.status(403).json({ error: "Access denied to private channel" });
     }
 
     const messages = db.prepare(`
@@ -989,6 +1345,7 @@ const handleTogglePinMessage = (req: any, res: any) => {
     const messageId = req.params.messageId;
     const msg = db.prepare("SELECT * FROM chat_messages WHERE id = ?").get(messageId) as any;
     if (!msg) return res.status(404).json({ error: "Message not found" });
+    if (!canAccessMessage(currentUser, msg)) return res.status(403).json({ error: "Access denied to message" });
 
     const newPinned = msg.is_pinned === 1 ? 0 : 1;
     const now = new Date().toISOString();
@@ -1048,6 +1405,7 @@ router.post("/chat/messages/:messageId/reactions", auth, (req: any, res: any) =>
 
     const msg = db.prepare("SELECT * FROM chat_messages WHERE id = ?").get(messageId) as any;
     if (!msg) return res.status(404).json({ error: "Message not found" });
+    if (!canAccessMessage(currentUser, msg)) return res.status(403).json({ error: "Access denied to message" });
 
     const existing = db.prepare("SELECT id FROM chat_reactions WHERE message_id = ? AND user_id = ? AND emoji = ?")
       .get(messageId, currentUser.id, emoji) as any;
@@ -1113,15 +1471,30 @@ router.get("/chat/search", auth, (req: any, res: any) => {
     }
 
     const likeQuery = `%${q}%`;
+    const role = mapRoleToDb(currentUser.role);
+    const canViewAllPrivateChannels =
+      ["admin", "director"].includes(role) || String(currentUser.role || "").toLowerCase() === "superadmin";
+    const privateChannelScope = canViewAllPrivateChannels
+      ? ""
+      : `AND (
+          COALESCE(cc.is_private, 0) != 1
+          OR cc.created_by = ?
+          OR EXISTS (
+            SELECT 1 FROM chat_channel_members ccm
+            WHERE ccm.channel_id = cc.id AND ccm.user_id = ?
+          )
+        )`;
+    const privateChannelParams = canViewAllPrivateChannels ? [] : [currentUser.id, currentUser.id];
 
     // Search channels
     const channels = db.prepare(`
-      SELECT * FROM chat_channels
-      WHERE (is_deleted = 0 OR is_deleted IS NULL)
-        AND (LOWER(name) LIKE ? OR LOWER(description) LIKE ? OR LOWER(case_title) LIKE ? OR LOWER(case_code) LIKE ?)
-      ORDER BY name ASC
+      SELECT cc.* FROM chat_channels cc
+      WHERE (cc.is_deleted = 0 OR cc.is_deleted IS NULL)
+        AND (LOWER(cc.name) LIKE ? OR LOWER(cc.description) LIKE ? OR LOWER(cc.case_title) LIKE ? OR LOWER(cc.case_code) LIKE ?)
+        ${privateChannelScope}
+      ORDER BY cc.name ASC
       LIMIT 20
-    `).all(likeQuery, likeQuery, likeQuery, likeQuery);
+    `).all(likeQuery, likeQuery, likeQuery, likeQuery, ...privateChannelParams);
 
     // Search messages in visible channels
     const messages = db.prepare(`
@@ -1131,9 +1504,10 @@ router.get("/chat/search", auth, (req: any, res: any) => {
       JOIN users u ON cm.sender_id = u.id
       WHERE (cc.is_deleted = 0 OR cc.is_deleted IS NULL)
         AND (LOWER(cm.content) LIKE ? OR LOWER(cm.file_name) LIKE ? OR LOWER(u.name) LIKE ?)
+        ${privateChannelScope}
       ORDER BY cm.created_at DESC
       LIMIT 30
-    `).all(likeQuery, likeQuery, likeQuery);
+    `).all(likeQuery, likeQuery, likeQuery, ...privateChannelParams);
 
     res.json({ channels, messages });
   } catch (err: any) {
@@ -1148,6 +1522,9 @@ router.get("/chat/case-channel/:caseId", auth, (req: any, res: any) => {
     if (!currentUser) return res.status(401).json({ error: "Unauthorized" });
 
     const caseId = req.params.caseId;
+    if (!checkResourceAccess(currentUser, "record", String(caseId))) {
+      return res.status(403).json({ error: "Bạn không có quyền truy cập hồ sơ này." });
+    }
 
     // Check if channel already exists for this case
     let channel = db.prepare(`

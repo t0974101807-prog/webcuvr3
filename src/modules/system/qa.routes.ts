@@ -67,7 +67,7 @@ function resolveQaEvaluationStaff(payload: Record<string, any>) {
         const staffByName = findUniqueQaStaff(callStaffId, staffDirectory);
         if (staffByName) return staffByName;
       }
-      return findUniqueQaStaff(call.staffName, staffDirectory);
+      return findUniqueQaStaff(call.staffName ?? undefined, staffDirectory);
     }
   }
 

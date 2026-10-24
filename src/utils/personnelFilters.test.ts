@@ -27,6 +27,12 @@ test('normalizes whitespace and casing before checking admin status', () => {
   assert.equal(isAdminAccount({ role: 'user', username: 'staff1', email: 'staff1@firm.com', title: '  Giám đốc  ' }), true);
 });
 
+test('does not filter the HR administrator role as a system administrator', () => {
+  const hrAdmin = { id: 5, role: 'hr_admin', username: 'hr.admin', title: 'Hành chính nhân sự' };
+  assert.equal(isAdminAccount(hrAdmin), false);
+  assert.deepEqual(filterNonAdminPersonnel([hrAdmin]), [hrAdmin]);
+});
+
 test('formats labels consistently as Name (Title)', () => {
   assert.equal(formatPersonnelLabel({ name: 'Nguyễn Văn A', title: 'Luật sư' }), 'Nguyễn Văn A (Luật sư)');
   assert.equal(formatPersonnelLabel({ name: 'Trần Thị B', role: 'manager' }), 'Trần Thị B (Quản lý)');

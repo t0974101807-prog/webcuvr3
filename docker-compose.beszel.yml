@@ -1,0 +1,34 @@
+services:
+  beszel:
+    profiles: [beszel-hub]
+    image: henrygd/beszel:0.20.0
+    container_name: legal-os-beszel
+    restart: unless-stopped
+    environment:
+      APP_URL: ${BESZEL_HUB_URL:-http://127.0.0.1:8090}
+    ports:
+      - "${BESZEL_HUB_BIND_ADDRESS:-127.0.0.1}:${BESZEL_HUB_PORT:-8090}:8090"
+    volumes:
+      - beszel_data:/beszel_data
+    networks:
+      - legal_os_monitoring
+
+  beszel-agent:
+    profiles: [beszel-agent]
+    image: henrygd/beszel-agent:0.20.0
+    container_name: legal-os-beszel-agent
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      LISTEN: ${BESZEL_AGENT_PORT:-45876}
+      KEY: ${BESZEL_AGENT_KEY:-}
+      TOKEN: ${BESZEL_AGENT_TOKEN:-}
+      HUB_URL: ${BESZEL_HUB_URL:-http://127.0.0.1:8090}
+      SYSTEM_NAME: ${BESZEL_SYSTEM_NAME:-lawfirm-host}
+    volumes:
+      - beszel_agent_data:/var/lib/beszel-agent
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+volumes:
+  beszel_data:
+  beszel_agent_data:

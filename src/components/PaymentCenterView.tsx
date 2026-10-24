@@ -4,7 +4,7 @@ import {
   Search, RefreshCw, Printer, ShieldCheck, Zap, DollarSign, 
   TrendingUp, ArrowDownRight, ArrowUpRight, Copy, ExternalLink,
   Bot, Settings, FileSpreadsheet, Building, Sparkles,
-  Download, Trash2, Check, RotateCcw, X, Edit3
+  Download, Check, RotateCcw, X
 } from "lucide-react";
 import { fetchApi } from "../utils/api";
 
@@ -13,12 +13,67 @@ interface PaymentCenterViewProps {
   user?: any;
 }
 
+interface BankSettingsView {
+  isAvailable: boolean;
+  isConfigured: boolean;
+  companyName: string | null;
+  bankName: string | null;
+  accountNumber: string | null;
+  qrTemplate: string | null;
+  webhookUrl: string | null;
+  statusMessage: string;
+}
+
+export function getBankSettingsView(value: unknown): BankSettingsView {
+  const config =
+    typeof value === "object" && value !== null && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : null;
+  const accountConfigured = config?.accountConfigured === true;
+  const webhookConfigured = config?.webhookConfigured === true;
+  const isConfigured = accountConfigured && webhookConfigured;
+  const readString = (key: string) =>
+    typeof config?.[key] === "string" && config[key].trim()
+      ? config[key].trim()
+      : null;
+
+  return {
+    isAvailable: config !== null,
+    isConfigured,
+    companyName: readString("companyName") || "Chưa cấu hình",
+    bankName: readString("bankName") || "Chưa cấu hình",
+    accountNumber: readString("accountNumber") || "Chưa cấu hình",
+    qrTemplate: readString("qrTemplate") || "Chưa cấu hình",
+    webhookUrl: readString("webhookUrl"),
+    statusMessage: !config
+      ? "Chưa nhận được cấu hình ngân hàng từ máy chủ."
+      : isConfigured
+        ? "Cấu hình được khai báo trên máy chủ; chưa xác minh giao dịch ngân hàng thực."
+        : !accountConfigured && !webhookConfigured
+          ? "Tài khoản ngân hàng và webhook chưa được cấu hình đầy đủ trên máy chủ."
+          : !accountConfigured
+            ? "Tài khoản ngân hàng chưa được cấu hình đầy đủ trên máy chủ."
+            : "Chưa cấu hình webhook trên máy chủ.",
+  };
+}
+
+export function getPaymentScheduleEmptyMessage(totalContractValue: number, searchTerm: string): string {
+  if (searchTerm.trim()) {
+    return "Không tìm thấy công nợ chưa thu phù hợp với nội dung tìm kiếm.";
+  }
+  if (totalContractValue > 0) {
+    return "Không có công nợ chưa thu theo dữ liệu đối soát.";
+  }
+  return "Chưa có hồ sơ hoặc dữ liệu thanh toán để hiển thị.";
+}
+
 export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
   language = "vi",
   user
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<"schedules" | "transactions" | "receipts" | "ai" | "settings">("schedules");
   const [loading, setLoading] = useState(true);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [dashboardData, setDashboardData] = useState<any>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [simulatingRef, setSimulatingRef] = useState<string | null>(null);
@@ -29,38 +84,7 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
   const [previewReceipt, setPreviewReceipt] = useState<any>(null);
   
   // Banking and VietQR Configurations
-  const [bankConfig, setBankConfig] = useState(() => {
-    const saved = localStorage.getItem("banking_gateway_config");
-    if (saved) {
-      try { return JSON.parse(saved); } catch(e) {}
-    }
-    return {
-      companyName: "CONG TY LUAT TNHH ANH DUONG LEGAL",
-      bankName: "Ngân hàng TMCP Quân Đội (MBBank)",
-      accountNumber: "0383111222",
-      qrTemplate: "Standard VietQR Compact2",
-      webhookUrl: typeof window !== "undefined" ? `${window.location.origin}/api/payment/bank-webhook` : "/api/payment/bank-webhook",
-      webhookStatus: "Đang hoạt động (Ready)"
-    };
-  });
-
-  const [isEditingConfig, setIsEditingConfig] = useState(false);
-  const [editedCompany, setEditedCompany] = useState(bankConfig.companyName);
-  const [editedBankName, setEditedBankName] = useState(bankConfig.bankName);
-  const [editedAccountNumber, setEditedAccountNumber] = useState(bankConfig.accountNumber);
-  const [editedQrTemplate, setEditedQrTemplate] = useState(bankConfig.qrTemplate);
-  const [editedWebhookUrl, setEditedWebhookUrl] = useState(bankConfig.webhookUrl);
-  const [editedWebhookStatus, setEditedWebhookStatus] = useState(bankConfig.webhookStatus);
-
-  // Synchronize input fields when config changes (e.g. on restore defaults)
-  useEffect(() => {
-    setEditedCompany(bankConfig.companyName);
-    setEditedBankName(bankConfig.bankName);
-    setEditedAccountNumber(bankConfig.accountNumber);
-    setEditedQrTemplate(bankConfig.qrTemplate);
-    setEditedWebhookUrl(bankConfig.webhookUrl);
-    setEditedWebhookStatus(bankConfig.webhookStatus);
-  }, [bankConfig]);
+  const [bankConfig, setBankConfig] = useState<BankSettingsView>(() => getBankSettingsView(null));
 
   // Helper to read numbers in Vietnamese
   const numberToVietnameseWords = (num: number): string => {
@@ -111,38 +135,6 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
     str = str.trim().replace(/\s+/g, ' ');
     if (str.endsWith(" ")) str = str.trim();
     return str.charAt(0).toUpperCase() + str.slice(1) + " đồng chẵn";
-  };
-
-  const handleSaveConfig = () => {
-    const newConfig = {
-      companyName: editedCompany,
-      bankName: editedBankName,
-      accountNumber: editedAccountNumber,
-      qrTemplate: editedQrTemplate,
-      webhookUrl: editedWebhookUrl,
-      webhookStatus: editedWebhookStatus
-    };
-    setBankConfig(newConfig);
-    localStorage.setItem("banking_gateway_config", JSON.stringify(newConfig));
-    setIsEditingConfig(false);
-    setNotice("🎉 Đã lưu cấu hình kết nối ngân hàng mới thành công!");
-  };
-
-  const handleDeleteConfig = () => {
-    if (window.confirm("Bạn có chắc chắn muốn xóa/khôi phục cấu hình kết nối ngân hàng về mặc định không?")) {
-      localStorage.removeItem("banking_gateway_config");
-      const defaultConfig = {
-        companyName: "CONG TY LUAT TNHH ANH DUONG LEGAL",
-        bankName: "Ngân hàng TMCP Quân Đội (MBBank)",
-        accountNumber: "0383111222",
-        qrTemplate: "Standard VietQR Compact2",
-        webhookUrl: typeof window !== "undefined" ? `${window.location.origin}/api/payment/bank-webhook` : "/api/payment/bank-webhook",
-        webhookStatus: "Đang hoạt động (Ready)"
-      };
-      setBankConfig(defaultConfig);
-      setIsEditingConfig(false);
-      setNotice("ℹ️ Đã xóa cấu hình tùy chỉnh và khôi phục về mặc định thành công.");
-    }
   };
 
   const downloadReceiptHtml = (receipt: any) => {
@@ -244,11 +236,13 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
     try {
       const rawRes = await fetchApi("/api/payment/financial-dashboard");
       const res = await rawRes.json();
-      if (res && res.success) {
-        setDashboardData(res);
-      }
+      if (!rawRes.ok || !res?.success) throw new Error(res?.error || "Không thể tải số liệu thanh toán.");
+      setDashboardData(res);
+      setBankConfig(getBankSettingsView(res.bankingConfiguration));
+      setDashboardError(null);
     } catch (err) {
       console.error("Error loading financial dashboard:", err);
+      setDashboardError(err instanceof Error ? err.message : "Không thể tải số liệu thanh toán.");
     } finally {
       setLoading(false);
     }
@@ -309,6 +303,12 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
   const insights = dashboardData?.insights || [];
   const recentTransactions = dashboardData?.recentTransactions || [];
   const recentEvents = dashboardData?.recentEvents || [];
+  const visibleDebtCases = (report.topDebtCases || []).filter(
+    (debtCase: any) =>
+      !searchTerm ||
+      debtCase.caseCode?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      debtCase.clientName?.toLowerCase().includes(searchTerm.toLowerCase())
+  );
 
   return (
     <div className="space-y-6">
@@ -343,18 +343,25 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
         </div>
       )}
 
+      {dashboardError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          <span>{dashboardError}</span>
+          <button type="button" onClick={loadDashboard} className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-xs font-bold hover:bg-rose-100">Thử tải lại</button>
+        </div>
+      )}
+
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-1">
           <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 flex items-center justify-between">
-            Tổng Doanh Thu Hợp Đồng
+            Giá Trị Hợp Đồng
             <DollarSign size={16} className="text-blue-600" />
           </div>
           <div className="text-2xl font-bold text-slate-900">
-            {report.totalContractValue.toLocaleString("vi-VN")} <span className="text-xs font-normal text-slate-500">VNĐ</span>
+            {loading ? "--" : report.totalContractValue.toLocaleString("vi-VN")} {!loading && <span className="text-xs font-normal text-slate-500">VNĐ</span>}
           </div>
           <div className="text-xs text-slate-500 mt-2">
-            {report.schedulesCount} đợt thanh toán toàn hệ thống
+            {loading ? "Đang tải dữ liệu" : `${report.schedulesCount} đợt thanh toán đã lưu`}
           </div>
         </div>
 
@@ -364,10 +371,10 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
             <ArrowDownRight size={16} className="text-emerald-600" />
           </div>
           <div className="text-2xl font-bold text-emerald-700">
-            {report.totalCollected.toLocaleString("vi-VN")} <span className="text-xs font-normal text-emerald-600">VNĐ</span>
+            {loading ? "--" : report.totalCollected.toLocaleString("vi-VN")} {!loading && <span className="text-xs font-normal text-emerald-600">VNĐ</span>}
           </div>
           <div className="text-xs text-emerald-600 mt-2 flex items-center gap-1 font-medium">
-            <CheckCircle2 size={12} /> Tỷ lệ thu hồi: {report.collectionRate}%
+            <CheckCircle2 size={12} /> {loading ? "Đang xác minh giao dịch" : `Tỷ lệ thu hồi theo giao dịch đối soát: ${report.collectionRate}%`}
           </div>
         </div>
 
@@ -377,10 +384,10 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
             <Clock size={16} className="text-amber-600" />
           </div>
           <div className="text-2xl font-bold text-amber-700">
-            {report.totalPending.toLocaleString("vi-VN")} <span className="text-xs font-normal text-amber-600">VNĐ</span>
+            {loading ? "--" : report.totalPending.toLocaleString("vi-VN")} {!loading && <span className="text-xs font-normal text-amber-600">VNĐ</span>}
           </div>
           <div className="text-xs text-amber-600 mt-2">
-            {report.schedulesCount - report.completedSchedulesCount} đợt chờ chuyển khoản qua VietQR
+            {loading ? "Đang tải lịch thanh toán" : `${Math.max(0, report.schedulesCount - report.completedSchedulesCount)} đợt chưa có giao dịch đối soát`}
           </div>
         </div>
 
@@ -390,10 +397,10 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
             <Printer size={16} className="text-purple-600" />
           </div>
           <div className="text-2xl font-bold text-purple-700">
-            {report.receiptsCount} <span className="text-xs font-normal text-purple-600">Phiếu</span>
+            {loading ? "--" : report.receiptsCount} {!loading && <span className="text-xs font-normal text-purple-600">Phiếu</span>}
           </div>
           <div className="text-xs text-purple-600 mt-2">
-            Tự động xuất ngay khi nhận chuyển khoản
+            Phiếu được lưu trong hệ thống, loại trừ phiếu suy diễn từ số dư hợp đồng
           </div>
         </div>
       </div>
@@ -474,22 +481,23 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
           </div>
 
           <div className="divide-y divide-slate-100 border rounded-xl overflow-hidden">
-            {report.topDebtCases && report.topDebtCases.length > 0 ? (
-              report.topDebtCases
-                .filter((c: any) => !searchTerm || c.caseCode?.toLowerCase().includes(searchTerm.toLowerCase()) || c.clientName?.toLowerCase().includes(searchTerm.toLowerCase()))
+            {visibleDebtCases.length > 0 ? (
+              visibleDebtCases
                 .map((debtCase: any, idx: number) => (
                   <div key={debtCase.caseId || idx} className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-50 transition">
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-900 text-sm">{debtCase.caseCode}</span>
+                        <span className="font-bold text-slate-900 text-sm">{debtCase.caseCode || "Chưa cấp mã hồ sơ"}</span>
                         <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800">
                           Chờ thanh toán
                         </span>
                       </div>
                       <div className="text-xs text-slate-600 mt-1">Khách hàng: <strong>{debtCase.clientName}</strong></div>
-                      <div className="text-xs text-slate-400 mt-0.5">
-                        Mã VietQR đợt 1 (Tạm ứng 30%): <code className="font-mono text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">{debtCase.caseCode}-DP01</code>
-                      </div>
+                      {debtCase.caseCode && (
+                        <div className="text-xs text-slate-400 mt-0.5">
+                          Mã VietQR đợt 1 (Tạm ứng 30%): <code className="font-mono text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">{debtCase.caseCode}-DP01</code>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-4">
@@ -501,7 +509,7 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
                       </div>
 
                       <button
-                        disabled={simulatingRef === `${debtCase.caseCode}-DP01`}
+                        disabled={!debtCase.caseCode || simulatingRef === `${debtCase.caseCode}-DP01`}
                         onClick={() => handleSimulateTransfer(`${debtCase.caseCode}-DP01`, Math.round(debtCase.remaining * 0.3))}
                         className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition"
                       >
@@ -513,7 +521,7 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
                 ))
             ) : (
               <div className="p-8 text-center text-slate-500 text-sm">
-                Tất cả hợp đồng hiện tại đã hoàn tất thanh toán 100%!
+                {getPaymentScheduleEmptyMessage(report.totalContractValue, searchTerm)}
               </div>
             )}
           </div>
@@ -642,49 +650,8 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
             <div>
               <h3 className="font-bold text-slate-900 text-lg">Cấu Hình Kết Nối Banking Gateway & VietQR</h3>
               <p className="text-xs text-slate-500 mt-1">
-                Quản lý thông tin tài khoản ngân hàng nhận tiền tự động và tích hợp hệ thống webhook thông minh.
+                Cấu hình được đọc từ môi trường máy chủ; thay đổi tại đây không được hỗ trợ.
               </p>
-            </div>
-            <div className="flex items-center gap-2">
-              {!isEditingConfig ? (
-                <>
-                  <button
-                    onClick={() => {
-                      setEditedCompany(bankConfig.companyName);
-                      setEditedBankName(bankConfig.bankName);
-                      setEditedAccountNumber(bankConfig.accountNumber);
-                      setEditedQrTemplate(bankConfig.qrTemplate);
-                      setEditedWebhookUrl(bankConfig.webhookUrl);
-                      setEditedWebhookStatus(bankConfig.webhookStatus);
-                      setIsEditingConfig(true);
-                    }}
-                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
-                  >
-                    <Edit3 size={14} /> Chỉnh sửa Cấu hình
-                  </button>
-                  <button
-                    onClick={handleDeleteConfig}
-                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-red-50 hover:text-red-600 text-slate-600 text-xs font-bold flex items-center gap-1.5 transition"
-                  >
-                    <Trash2 size={14} /> Xóa / Khôi phục Mặc định
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    onClick={handleSaveConfig}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
-                  >
-                    <Check size={14} /> Lưu Thay Đổi
-                  </button>
-                  <button
-                    onClick={() => setIsEditingConfig(false)}
-                    className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition"
-                  >
-                    <X size={14} /> Hủy bỏ
-                  </button>
-                </>
-              )}
             </div>
           </div>
 
@@ -696,69 +663,25 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
                 <h4 className="font-bold text-slate-800 text-sm">Tài Khoản Ngân Hàng Nhận Tiền Tự Động</h4>
               </div>
 
-              {isEditingConfig ? (
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Tên Công Ty / Đơn Vị</label>
-                    <input
-                      type="text"
-                      value={editedCompany}
-                      onChange={(e) => setEditedCompany(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white text-slate-800 font-medium"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Tên Ngân Hàng</label>
-                    <input
-                      type="text"
-                      value={editedBankName}
-                      onChange={(e) => setEditedBankName(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white text-slate-800 font-medium"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Số Tài Khoản</label>
-                    <input
-                      type="text"
-                      value={editedAccountNumber}
-                      onChange={(e) => setEditedAccountNumber(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white text-slate-800 font-mono font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Mẫu VietQR</label>
-                    <select
-                      value={editedQrTemplate}
-                      onChange={(e) => setEditedQrTemplate(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white text-slate-800 font-medium"
-                    >
-                      <option value="Standard VietQR Compact2">Standard VietQR Compact2</option>
-                      <option value="Standard VietQR Compact">Standard VietQR Compact</option>
-                      <option value="Standard VietQR Full">Standard VietQR Full Text</option>
-                      <option value="Custom Dynamic Theme">Custom Dynamic Theme</option>
-                    </select>
-                  </div>
+              <div className="text-xs text-slate-600 space-y-3">
+                <div className="flex justify-between py-1 border-b border-slate-100">
+                  <span className="text-slate-500">Tên Đơn Vị:</span>
+                  <strong className="text-slate-900 text-right pl-2">{bankConfig.companyName || "Chưa cấu hình"}</strong>
                 </div>
-              ) : (
-                <div className="text-xs text-slate-600 space-y-3">
-                  <div className="flex justify-between py-1 border-b border-slate-100">
-                    <span className="text-slate-500">Tên Đơn Vị:</span>
-                    <strong className="text-slate-900 text-right pl-2">{bankConfig.companyName}</strong>
-                  </div>
-                  <div className="flex justify-between py-1 border-b border-slate-100">
-                    <span className="text-slate-500">Ngân hàng:</span>
-                    <strong className="text-slate-900">{bankConfig.bankName}</strong>
-                  </div>
-                  <div className="flex justify-between py-1 border-b border-slate-100">
-                    <span className="text-slate-500">Số tài khoản:</span>
-                    <strong className="text-blue-700 font-mono text-sm">{bankConfig.accountNumber}</strong>
-                  </div>
-                  <div className="flex justify-between py-1 border-b border-slate-100">
-                    <span className="text-slate-500">Mẫu VietQR:</span>
-                    <span className="font-semibold text-slate-800 bg-slate-200 px-2 py-0.5 rounded text-[10px]">{bankConfig.qrTemplate}</span>
-                  </div>
+                <div className="flex justify-between py-1 border-b border-slate-100">
+                  <span className="text-slate-500">Ngân hàng:</span>
+                  <strong className="text-slate-900">{bankConfig.bankName || "Chưa cấu hình"}</strong>
                 </div>
-              )}
+                <div className="flex justify-between py-1 border-b border-slate-100">
+                  <span className="text-slate-500">Số tài khoản:</span>
+                  <strong className="text-blue-700 font-mono text-sm">{bankConfig.accountNumber || "Chưa cấu hình"}</strong>
+                </div>
+                <div className="flex justify-between py-1 border-b border-slate-100">
+                  <span className="text-slate-500">Mẫu VietQR:</span>
+                  <span className="font-semibold text-slate-800 bg-slate-200 px-2 py-0.5 rounded text-[10px]">{bankConfig.qrTemplate || "Chưa cấu hình"}</span>
+                </div>
+                <p className="text-[11px] text-slate-500">{bankConfig.statusMessage}</p>
+              </div>
             </div>
 
             {/* Box 2: Webhook details */}
@@ -768,61 +691,47 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
                 <h4 className="font-bold text-slate-800 text-sm">Địa chỉ Webhook Ngân Hàng</h4>
               </div>
 
-              {isEditingConfig ? (
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Webhook URL Endpoint</label>
-                    <input
-                      type="text"
-                      value={editedWebhookUrl}
-                      onChange={(e) => setEditedWebhookUrl(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white text-slate-800 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Trạng Thái Kết Nối</label>
-                    <select
-                      value={editedWebhookStatus}
-                      onChange={(e) => setEditedWebhookStatus(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white text-slate-800 font-medium"
-                    >
-                      <option value="Đang hoạt động (Ready)">Đang hoạt động (Ready)</option>
-                      <option value="Tạm ngưng">Tạm ngưng</option>
-                      <option value="Đang bảo trì">Đang bảo trì</option>
-                    </select>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <div className="space-y-1">
-                    <span className="text-xs text-slate-500 block">Webhook URL:</span>
+              <div className="space-y-4">
+                <div className="space-y-1">
+                  <span className="text-xs text-slate-500 block">Webhook URL:</span>
+                  {bankConfig.webhookUrl ? (
                     <div className="flex items-center gap-1.5">
                       <input
                         type="text"
                         readOnly
                         value={bankConfig.webhookUrl}
+                        aria-label="Webhook URL"
                         className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-700 font-mono focus:outline-none"
                       />
                       <button
-                        onClick={() => copyToClipboard(bankConfig.webhookUrl)}
+                        onClick={() => copyToClipboard(bankConfig.webhookUrl!)}
                         className="p-1.5 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition"
                         title="Copy Webhook URL"
+                        aria-label="Copy Webhook URL"
                       >
                         {copiedText === bankConfig.webhookUrl ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
                       </button>
                     </div>
-                  </div>
-
-                  <div className="flex justify-between py-1 border-b border-slate-100 text-xs">
-                    <span className="text-slate-500">Trạng thái kết nối:</span>
-                    <span className="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100">{bankConfig.webhookStatus}</span>
-                  </div>
-
-                  <p className="text-[11px] text-slate-400 italic">
-                    Hỗ trợ kết nối và đẩy lệnh trực tiếp Cassso, SeABank, MBBank, Vietcombank để tự động đối soát giao dịch thời gian thực.
-                  </p>
+                  ) : (
+                    <p className="text-xs text-slate-500">Chưa xác định URL webhook.</p>
+                  )}
                 </div>
-              )}
+
+                <div className="flex justify-between py-1 border-b border-slate-100 text-xs">
+                  <span className="text-slate-500">Trạng thái cấu hình:</span>
+                  <span className={`font-bold px-2 py-0.5 rounded border ${
+                    bankConfig.isConfigured
+                      ? "text-emerald-700 bg-emerald-50 border-emerald-100"
+                      : "text-amber-700 bg-amber-50 border-amber-100"
+                  }`}>
+                    {bankConfig.isConfigured ? "Đã khai báo" : "Chưa đầy đủ"}
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-slate-500">
+                  {bankConfig.statusMessage} Cấu hình do quản trị máy chủ quản lý.
+                </p>
+              </div>
             </div>
           </div>
         </div>
@@ -852,7 +761,7 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
               <div id="print-receipt-modal" className="border border-slate-200 rounded-xl p-8 bg-white text-slate-900 shadow-sm font-serif max-w-xl mx-auto">
                 <div className="flex justify-between items-start gap-4 pb-4 border-b border-dashed border-slate-300">
                   <div>
-                    <div className="font-bold text-xs uppercase tracking-wide text-slate-900">{bankConfig.companyName}</div>
+                    <div className="font-bold text-xs uppercase tracking-wide text-slate-900">{bankConfig.companyName || "Đơn vị chưa cấu hình"}</div>
                     <div className="text-[10px] text-slate-500 mt-0.5">Hệ thống xác thực & Đối soát tự động VietQR</div>
                   </div>
                   <div className="text-right text-[10px] text-slate-500 italic">

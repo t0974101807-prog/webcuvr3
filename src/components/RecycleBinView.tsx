@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { api } from "../lib/api";
 import { io } from "socket.io-client";
 import axios from "axios";
+import { clearStoredAuthentication } from "../utils/api";
 import { 
   Trash2, 
   RotateCcw, 
@@ -31,8 +32,12 @@ import {
 
 interface RecycleBinItem {
   id: string;
+  systemId?: string;
   originalTable: string;
   data: {
+    id?: string;
+    systemId?: string;
+    masterId?: string;
     title?: string;
     description?: string;
     client?: string;
@@ -129,6 +134,12 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
   const selectDropdownRef = useRef<HTMLDivElement>(null);
   const restoreDropdownRef = useRef<HTMLDivElement>(null);
   const deleteDropdownRef = useRef<HTMLDivElement>(null);
+  const fetchGenerationRef = useRef(0);
+  const clearSessionIfUnauthorized = (error: any) => {
+    if (error?.response?.status !== 401) return false;
+    clearStoredAuthentication();
+    return true;
+  };
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -146,25 +157,34 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const fetchRecycleBin = async (reset: boolean = true) => {
+  const fetchRecycleBin = async (reset: boolean = true): Promise<boolean> => {
+    const generation = ++fetchGenerationRef.current;
     try {
       if (reset) {
         setLoading(true);
       }
 
-      let serverData: any[] = [];
-      try {
-        const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-        const config = {
-          headers: token ? { Authorization: `Bearer ${token}` } : {}
-        };
-        const response = await axios.get(`/api/trash/records?limit=50`, config);
-        if (response && response.data && response.data.success) {
-          serverData = response.data.data || response.data.items || [];
+      const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+      const config = { headers: token ? { Authorization: `Bearer ${token}` } : {} };
+      const serverData: any[] = [];
+      let cursor = "";
+      let pageCount = 0;
+      do {
+        const query = new URLSearchParams({ limit: "100" });
+        if (cursor) query.set("cursor", cursor);
+        const response = await axios.get(`/api/trash/records?${query.toString()}`, config);
+        if (!response.data?.success) {
+          throw new Error(response.data?.error || "Máy chủ không trả được danh sách thùng rác.");
         }
-      } catch (e) {
-        console.warn("Failed to fetch server recycle bin list via Axios:", e);
-      }
+        const pageItems = response.data.data || response.data.items || [];
+        if (!Array.isArray(pageItems)) throw new Error("Dữ liệu thùng rác trả về không hợp lệ.");
+        serverData.push(...pageItems);
+        cursor = response.data.pagination?.nextCursor || "";
+        pageCount += 1;
+        if (pageCount > 1000) throw new Error("Danh sách thùng rác vượt quá giới hạn tải an toàn.");
+      } while (cursor);
+
+      if (generation !== fetchGenerationRef.current) return false;
 
       const combinedMap = new Map<string, RecycleBinItem>();
 
@@ -172,6 +192,7 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
       serverData.forEach((item) => {
         combinedMap.set(String(item.id), {
           id: String(item.id),
+          systemId: String(item.systemId || item.data?.systemId || item.id),
           originalTable: item.originalTable || "erp_records",
           deletedAt: item.deletedAt || new Date().toISOString(),
           deletedBy: item.deletedBy || "Hệ thống",
@@ -181,13 +202,26 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
         });
       });
 
-      setItems(Array.from(combinedMap.values()));
+      const latestItems = Array.from(combinedMap.values());
+      setItems(latestItems);
+      const latestIds = new Set(latestItems.map(item => item.id));
+      setSelectedIds(previous => previous.filter(id => latestIds.has(id)));
+      setCurrentPage(previous => Math.min(previous, Math.max(1, Math.ceil(latestItems.length / itemsPerPage))));
       setError(null);
+      return true;
     } catch (err: any) {
-      console.error("Failed to load recycle bin:", err);
-      setError(err.message || "Không thể tải danh sách thùng rác");
+      const unauthorized = clearSessionIfUnauthorized(err);
+      if (generation === fetchGenerationRef.current) {
+        console.error("Failed to load recycle bin:", err);
+        setError(
+          unauthorized
+            ? "Phiên đăng nhập không còn hiệu lực. Vui lòng đăng nhập lại."
+            : err.message || "Không thể tải danh sách thùng rác"
+        );
+      }
+      return false;
     } finally {
-      setLoading(false);
+      if (generation === fetchGenerationRef.current) setLoading(false);
     }
   };
 
@@ -326,7 +360,11 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
         throw new Error(response.data?.error || "Không thể khôi phục hồ sơ đã chọn");
       }
 
-      await fetchRecycleBin(true);
+      const refreshed = await fetchRecycleBin(true);
+      if (!refreshed) {
+        const restoredIds = new Set(ids);
+        setItems(previous => previous.filter(item => !restoredIds.has(item.id)));
+      }
       setSelectedIds([]);
       setCurrentPage(1);
       setToastUndoAction(null);
@@ -337,7 +375,12 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
         ids.forEach(id => onRestoreSuccess(id));
       }
     } catch (err: any) {
-      setError(err.message || "Khôi phục hàng loạt thất bại");
+      if (clearSessionIfUnauthorized(err)) {
+        setError("Phiên đăng nhập không còn hiệu lực. Vui lòng đăng nhập lại.");
+        return;
+      }
+      await fetchRecycleBin(true);
+      setError(err.response?.data?.error || err.response?.data?.message || err.message || "Khôi phục hàng loạt thất bại");
     } finally {
       setActioningId(null);
     }
@@ -369,12 +412,10 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
         throw new Error(response.data?.error || "Không thể xóa vĩnh viễn hồ sơ đã chọn");
       }
 
-      await fetchRecycleBin(true);
-      if (isEmptyingAll) {
-        setItems([]);
-      } else {
-        const remainingIds = new Set(itemsToDelete.map(item => item.id));
-        setItems(prev => prev.filter(item => !remainingIds.has(item.id)));
+      const refreshed = await fetchRecycleBin(true);
+      if (!refreshed) {
+        const removedIds = new Set(ids);
+        setItems(previous => isEmptyingAll ? [] : previous.filter(item => !removedIds.has(item.id)));
       }
       setSelectedIds([]);
       setCurrentPage(1);
@@ -382,7 +423,12 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
       setToastMessage(`Đã xóa vĩnh viễn ${ids.length} hồ sơ`);
       setTimeout(() => setToastMessage(null), 5000);
     } catch (err: any) {
-      setError(err.message || "Xóa vĩnh viễn hàng loạt thất bại");
+      if (clearSessionIfUnauthorized(err)) {
+        setError("Phiên đăng nhập không còn hiệu lực. Vui lòng đăng nhập lại.");
+        return;
+      }
+      await fetchRecycleBin(true);
+      setError(err.response?.data?.error || err.response?.data?.message || err.message || "Xóa vĩnh viễn hàng loạt thất bại");
     } finally {
       setActioningId(null);
     }
@@ -404,7 +450,9 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
         for (const item of restoredOrDeletedItems) {
           try {
             await axios.delete(`/api/trash/${item.id}`, config);
-          } catch {}
+          } catch (error) {
+            if (clearSessionIfUnauthorized(error)) throw error;
+          }
         }
         setItems(prev => [...prev, ...restoredOrDeletedItems]);
         setToastMessage(`Đã hoàn tác khôi phục. Đã chuyển hồ sơ về thùng rác.`);
@@ -413,7 +461,9 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
         for (const item of restoredOrDeletedItems) {
           try {
             await axios.post(`/api/trash/${item.id}/restore`, {}, config);
-          } catch {}
+          } catch (error) {
+            if (clearSessionIfUnauthorized(error)) throw error;
+          }
         }
         setItems(prev => [...prev, ...restoredOrDeletedItems]);
         setToastMessage(`Đã hoàn tác xóa vĩnh viễn.`);
@@ -421,7 +471,11 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
       setToastUndoAction(null);
       setTimeout(() => setToastMessage(null), 4000);
     } catch (err: any) {
-      setError("Không thể hoàn tác hành động này.");
+      setError(
+        clearSessionIfUnauthorized(err)
+          ? "Phiên đăng nhập không còn hiệu lực. Vui lòng đăng nhập lại."
+          : "Không thể hoàn tác hành động này."
+      );
     } finally {
       setActioningId(null);
     }
@@ -442,7 +496,8 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
       const client = (item.data?.client || "").toLowerCase();
       const mainAssignee = (item.data?.mainAssignee || "").toLowerCase();
       const docName = (item.data?.filename || "").toLowerCase();
-      const idMatch = item.id.toLowerCase().includes(queryStr);
+      const displayId = String(item.data?.id || "").toLowerCase();
+      const idMatch = item.id.toLowerCase().includes(queryStr) || displayId.includes(queryStr);
       
       const textMatch = !queryStr || (
         title.includes(queryStr) || 
@@ -453,7 +508,8 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
       );
 
       // Advanced chip filters
-      const chipIdMatch = !filters.id || item.id.toLowerCase().includes(filters.id.toLowerCase().trim());
+      const chipIdQuery = filters.id.toLowerCase().trim();
+      const chipIdMatch = !chipIdQuery || item.id.toLowerCase().includes(chipIdQuery) || displayId.includes(chipIdQuery);
       const chipClientMatch = !filters.client || (item.data?.client || "").toLowerCase().includes(filters.client.toLowerCase().trim());
       const chipAssigneeMatch = !filters.assignee || (item.data?.mainAssignee || "").toLowerCase().includes(filters.assignee.toLowerCase().trim());
       const chipAreaMatch = filters.area === "all" || item.data?.practice_area === filters.area;
@@ -1121,6 +1177,13 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
         </div>
       </div>
 
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
+          <span className="flex items-center gap-2"><AlertCircle size={15} className="shrink-0" />{error}</span>
+          <button type="button" onClick={() => fetchRecycleBin(true)} className="rounded-md border border-rose-300 bg-white px-3 py-1.5 font-bold hover:bg-rose-100">Thử lại</button>
+        </div>
+      )}
+
       {/* Warning Banner under Toolbar */}
       <div 
         id="local-db-banner" 
@@ -1293,7 +1356,7 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
                       <span className={`font-mono text-xs font-bold hover:underline cursor-pointer ${
                         isDarkMode ? 'text-slate-200' : 'text-slate-700'
                       }`}>
-                        {item.id}
+                        {item.data?.id && String(item.data.id) !== item.id ? `${item.data.id} · ${item.id}` : item.id}
                       </span>
                       
                       {/* Classification Badge */}

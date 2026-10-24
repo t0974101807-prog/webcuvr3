@@ -23,4 +23,15 @@ data:
   REPORT_MAX_CONCURRENCY: "2"
 
   # Port Ingress Routing Mapping
+  NODE_ENV: "production"
+  HOST: "0.0.0.0"
   PORT: "3000"
+  APP_URL: "https://legalos.vn"
+  CORS_ORIGIN: "https://legalos.vn"
+  LIVEKIT_URL: ""
+  TELEPHONY_GATEWAY_URL: ""
+  TELEPHONY_CALLBACK_URL: "https://legalos.vn/api/telephony/gateway/callback"
+  TELEPHONY_SIMULATION: "false"
+  SQLITE_DATA_DIR: "/app/data"
+  UPLOAD_DIR: "/app/uploads"
+  NAS_STORAGE_DIR: "/app/uploads/nas_storage"

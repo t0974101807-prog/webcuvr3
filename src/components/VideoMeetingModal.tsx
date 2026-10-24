@@ -58,6 +58,11 @@ import {
   Sun,
   Moon
 } from "lucide-react";
+import { fetchApi } from "../utils/api";
+import { resolveCaseIdentity } from "../utils/caseIdentity";
+import { getCanonicalCaseCode } from "../utils/formatCaseCode";
+import type { Room } from "livekit-client";
+import LiveKitParticipantGrid, { type MeetingParticipant } from "../modules/VideoMeeting/LiveKitParticipantGrid";
 
 interface VideoMeetingModalProps {
   isOpen: boolean;
@@ -65,6 +70,11 @@ interface VideoMeetingModalProps {
   language?: "vi" | "en";
   initialRoomTitle?: string;
   initialClientName?: string;
+  initialRoomName?: string;
+  meetingInviteToken?: string;
+  appointmentId?: string;
+  themeMode?: "light" | "dark";
+  onThemeModeChange?: (mode: "light" | "dark") => void;
   dossierId?: string;
   currentUser?: { name?: string; role?: string; avatar?: string };
   records?: any[];
@@ -79,7 +89,12 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
   language = "vi",
   initialRoomTitle = "Tranh chấp hợp đồng dịch vụ",
   initialClientName = "Công ty TNHH ABC",
-  dossierId = "HS-2026-001",
+  initialRoomName,
+  meetingInviteToken,
+  appointmentId,
+  themeMode,
+  onThemeModeChange,
+  dossierId = "",
   currentUser,
   records = [],
   events = [],
@@ -87,16 +102,33 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
   updateRecords
 }) => {
   const [meetingState, setMeetingState] = useState<"lobby" | "in_meeting" | "ended">("lobby");
-  const [selectedDossierId, setSelectedDossierId] = useState<string>(dossierId || "HS-2026-001");
+  const [selectedDossierId, setSelectedDossierId] = useState<string>(dossierId);
   const [roomTitle, setRoomTitle] = useState(initialRoomTitle);
   const [clientName, setClientName] = useState(initialClientName);
-  const [roomCode] = useState(() => `LEGAL-MEET-${Math.floor(100000 + Math.random() * 900000)}`);
+  const [roomCode, setRoomCode] = useState(() => initialRoomName || `LEGAL-MEET-${Math.floor(100000 + Math.random() * 900000)}`);
+  const [meetingInvite, setMeetingInvite] = useState(() => initialRoomName && meetingInviteToken
+    ? { roomName: initialRoomName, inviteToken: meetingInviteToken }
+    : null);
+  const [meetingJoinInfo, setMeetingJoinInfo] = useState<{ roomName: string; url: string; token: string } | null>(null);
+  const liveKitRoomRef = useRef<Room | null>(null);
+  const [meetingParticipants, setMeetingParticipants] = useState<MeetingParticipant[]>([]);
+  const [isJoiningMeeting, setIsJoiningMeeting] = useState(false);
+  const selectedCaseResolution = resolveCaseIdentity(records, selectedDossierId);
+  const selectedCase = selectedCaseResolution.status === "found" ? selectedCaseResolution.record : null;
+  const canonicalSelectedCaseCode = selectedCase ? getCanonicalCaseCode(selectedCase) : "";
+  const selectedCaseCode = selectedCase
+    ? canonicalSelectedCaseCode === "—" ? "Chưa cấp mã hồ sơ" : canonicalSelectedCaseCode
+    : "Họp chung";
+  const selectedSystemId = selectedCase ? String(selectedCase.systemId || selectedCase.id || "") : "";
 
   // Auto-link active record when selectedDossierId changes
   useEffect(() => {
     if (selectedDossierId && records && records.length > 0) {
-      const match = records.find((r: any) => r.id === selectedDossierId || r.systemId === selectedDossierId);
+      const result = resolveCaseIdentity(records, selectedDossierId);
+      const match = result.status === "found" ? result.record : null;
       if (match) {
+        const preferredId = String(match.systemId || match.id || "");
+        if (preferredId && preferredId !== selectedDossierId) setSelectedDossierId(preferredId);
         if (match.client || match.clientName) {
           setClientName(match.client || match.clientName);
         }
@@ -117,14 +149,14 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
   const [isVideoOn, setIsVideoOn] = useState(true);
   const [isMicOn, setIsMicOn] = useState(true);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
-  const [isRecording, setIsRecording] = useState(true);
+  const isRecording = false;
   const [copiedLink, setCopiedLink] = useState(false);
   const [layoutMode, setLayoutMode] = useState<"grid" | "speaker" | "split">("grid");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem("videomeeting_theme_mode");
+      const saved = localStorage.getItem("video_meeting_theme_mode") || localStorage.getItem("videomeeting_theme_mode");
       if (saved) return saved === "dark";
       return document.documentElement.classList.contains("dark");
     } catch {
@@ -135,11 +167,16 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
   const toggleTheme = () => {
     const nextMode = !isDarkMode;
     setIsDarkMode(nextMode);
+    onThemeModeChange?.(nextMode ? "dark" : "light");
     try {
-      localStorage.setItem("videomeeting_theme_mode", nextMode ? "dark" : "light");
+      localStorage.setItem("video_meeting_theme_mode", nextMode ? "dark" : "light");
     } catch {}
     showToast(nextMode ? "Đã chuyển sang Giao diện Tối (Dark Mode)" : "Đã chuyển sang Giao diện Sáng (Light Mode)");
   };
+
+  useEffect(() => {
+    if (themeMode) setIsDarkMode(themeMode === "dark");
+  }, [themeMode]);
 
   // Active Bottom Bar Panels & Modals Toggle
   const [activePanels, setActivePanels] = useState({
@@ -163,24 +200,7 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
   const [showAddTaskModal, setShowAddTaskModal] = useState(false);
 
   // Chat Messages
-  const [messages, setMessages] = useState<Array<{ sender: string; text: string; time: string; isAi?: boolean; attachment?: string }>>([
-    {
-      sender: "Luật sư Nguyễn Văn A",
-      text: "Mọi người xem giúp tôi hợp đồng trang 5, điều khoản thanh toán.",
-      time: "10:15"
-    },
-    {
-      sender: "Khách hàng - Chị Linh",
-      text: "Tôi đã upload thêm chứng từ thanh toán đợt 1.",
-      time: "10:16",
-      attachment: "Chung-tu-thanh-toan-dot-1.pdf"
-    },
-    {
-      sender: "Trợ lý pháp lý - Mai",
-      text: "Tôi sẽ tổng hợp lại timeline để mọi người theo dõi.",
-      time: "10:17"
-    }
-  ]);
+  const [messages, setMessages] = useState<Array<{ sender: string; text: string; time: string; isAi?: boolean; attachment?: string }>>([]);
   const [newMessage, setNewMessage] = useState("");
 
   // Tasks in Meeting
@@ -218,10 +238,10 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
   const [newWhiteboardItem, setNewWhiteboardItem] = useState("");
 
   // Meeting Timer
-  const [meetingTimer, setMeetingTimer] = useState(1518); // ~25:18
+  const [meetingTimer, setMeetingTimer] = useState(0);
   const timerRef = useRef<any>(null);
   const [aiSummaryText, setAiSummaryText] = useState("");
-  const [isGeneratingAiSummary, setIsGeneratingAiSummary] = useState(false);
+  const isGeneratingAiSummary = false;
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [isHardwareActive, setIsHardwareActive] = useState(false);
   const [mediaStatusText, setMediaStatusText] = useState("Đang kết nối luồng Video Full HD...");
@@ -244,103 +264,6 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
     if (node && streamRef.current) {
       node.srcObject = streamRef.current;
       node.play().catch(() => {});
-    }
-  };
-
-  // Generate an active live stream canvas if camera device permission is restricted
-  const generateLiveStudioStream = () => {
-    try {
-      const canvas = document.createElement("canvas");
-      canvas.width = 1280;
-      canvas.height = 720;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-
-      let frameCount = 0;
-      const drawCanvas = () => {
-        frameCount++;
-        const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-        grad.addColorStop(0, "#0F172A");
-        grad.addColorStop(0.5, "#1E1B4B");
-        grad.addColorStop(1, "#020617");
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        // Grid lines
-        ctx.strokeStyle = "rgba(99, 102, 241, 0.12)";
-        ctx.lineWidth = 1;
-        for (let x = 0; x < canvas.width; x += 40) {
-          ctx.beginPath();
-          ctx.moveTo(x, 0);
-          ctx.lineTo(x, canvas.height);
-          ctx.stroke();
-        }
-        for (let y = 0; y < canvas.height; y += 40) {
-          ctx.beginPath();
-          ctx.moveTo(0, y);
-          ctx.lineTo(canvas.width, y);
-          ctx.stroke();
-        }
-
-        const centerX = canvas.width / 2;
-        const centerY = canvas.height / 2 - 20;
-
-        // Animated pulsing halo
-        const pulse = Math.sin(frameCount * 0.05) * 15;
-        const haloGrad = ctx.createRadialGradient(centerX, centerY, 60, centerX, centerY, 160 + pulse);
-        haloGrad.addColorStop(0, "rgba(99, 102, 241, 0.35)");
-        haloGrad.addColorStop(1, "rgba(99, 102, 241, 0)");
-        ctx.fillStyle = haloGrad;
-        ctx.beginPath();
-        ctx.arc(centerX, centerY, 160 + pulse, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Legal Badge Icon
-        ctx.fillStyle = "#6366F1";
-        ctx.beginPath();
-        ctx.arc(centerX, centerY - 20, 60, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = "#FFFFFF";
-        ctx.font = "bold 40px sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("⚖️", centerX, centerY - 20);
-
-        ctx.fillStyle = "#F8FAFC";
-        ctx.font = "bold 24px sans-serif";
-        ctx.fillText("Luật sư Nguyễn Văn A", centerX, centerY + 75);
-
-        ctx.fillStyle = "#94A3B8";
-        ctx.font = "14px monospace";
-        ctx.fillText("CHỦ TRÌ PHÒNG HỌP • LIVE STUDIO FEED 1080P", centerX, centerY + 110);
-
-        // Dynamic audio bar visualization
-        ctx.fillStyle = "#34D399";
-        for (let i = 0; i < 20; i++) {
-          const barHeight = Math.abs(Math.sin(frameCount * 0.1 + i * 0.4)) * 25 + 5;
-          ctx.fillRect(centerX - 150 + i * 15, canvas.height - 40 - barHeight, 10, barHeight);
-        }
-
-        requestAnimationFrame(drawCanvas);
-      };
-
-      drawCanvas();
-
-      const canvasStream = (canvas as any).captureStream(30);
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-      }
-      streamRef.current = canvasStream;
-      setIsHardwareActive(false);
-      setMediaStatusText("Đang mở luồng Video HD Trực tiếp (Live 30FPS Studio Feed)");
-
-      if (localVideoRef.current) {
-        localVideoRef.current.srcObject = canvasStream;
-        localVideoRef.current.play().catch(() => {});
-      }
-    } catch (e) {
-      console.error("Canvas stream error", e);
     }
   };
 
@@ -458,87 +381,68 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
       }
     } catch (err: any) {
       console.warn("Hardware camera/mic access failed:", err);
-      setMediaError(
-        "Trình duyệt chưa cấp quyền Camera/Micro phần cứng. Đã tự động kích hoạt luồng Live Studio HD. Bạn có thể bấm nút 'Cấp quyền Cam/Mic' bất cứ lúc nào để thử kết nối lại."
-      );
-      generateLiveStudioStream();
+      setIsVideoOn(false);
+      setIsMicOn(false);
+      setMediaError("Trình duyệt chưa cấp quyền camera/micro. Hãy cấp quyền rồi thử vào lại phòng.");
     }
   };
 
-  // Handle real browser Screen Capture
+  // Publish screen sharing through the connected LiveKit room.
   const handleToggleScreenShare = async () => {
-    if (!isScreenSharing) {
-      try {
-        if (navigator.mediaDevices && (navigator.mediaDevices as any).getDisplayMedia) {
-          const screenStream: MediaStream = await (navigator.mediaDevices as any).getDisplayMedia({
-            video: { cursor: "always" },
-            audio: false
-          });
-          screenStreamRef.current = screenStream;
-          setIsScreenSharing(true);
-          showToast("Đã kích hoạt Chia sẻ màn hình trực tiếp!");
-
-          if (localVideoRef.current) {
-            localVideoRef.current.srcObject = screenStream;
-            localVideoRef.current.play().catch(() => {});
-          }
-
-          const videoTrack = screenStream.getVideoTracks()[0];
-          if (videoTrack) {
-            videoTrack.onended = () => {
-              setIsScreenSharing(false);
-              if (screenStreamRef.current) {
-                screenStreamRef.current.getTracks().forEach((t) => t.stop());
-                screenStreamRef.current = null;
-              }
-              if (localVideoRef.current && streamRef.current) {
-                localVideoRef.current.srcObject = streamRef.current;
-                localVideoRef.current.play().catch(() => {});
-              }
-              showToast("Đã dừng chia sẻ màn hình");
-            };
-          }
-        } else {
-          setIsScreenSharing(true);
-          showToast("Đã bật chế độ Chia sẻ màn hình");
-        }
-      } catch (err) {
-        console.warn("Screen sharing cancelled or not allowed", err);
-      }
-    } else {
-      if (screenStreamRef.current) {
-        screenStreamRef.current.getTracks().forEach((t) => t.stop());
-        screenStreamRef.current = null;
-      }
-      setIsScreenSharing(false);
-      showToast("Đã dừng chia sẻ màn hình");
-      if (localVideoRef.current && streamRef.current) {
-        localVideoRef.current.srcObject = streamRef.current;
-        localVideoRef.current.play().catch(() => {});
-      }
+    const room = liveKitRoomRef.current;
+    if (!room) return setMediaError("Bạn cần kết nối phòng họp trước khi chia sẻ màn hình.");
+    const nextValue = !isScreenSharing;
+    try {
+      await room.localParticipant.setScreenShareEnabled(nextValue);
+      setIsScreenSharing(nextValue);
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : "Không thể chia sẻ màn hình.");
     }
   };
 
-  const initializeMediaStream = async () => {
-    await requestHardwareMedia();
+  const toggleMicrophone = async () => {
+    const room = liveKitRoomRef.current;
+    if (!room) return;
+    const nextValue = !isMicOn;
+    try {
+      await room.localParticipant.setMicrophoneEnabled(nextValue);
+      setIsMicOn(nextValue);
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : "Không thể thay đổi trạng thái micro.");
+    }
+  };
+
+  const toggleCamera = async () => {
+    const room = liveKitRoomRef.current;
+    if (!room) return;
+    const nextValue = !isVideoOn;
+    try {
+      await room.localParticipant.setCameraEnabled(nextValue);
+      setIsVideoOn(nextValue);
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : "Không thể thay đổi trạng thái camera.");
+    }
   };
 
   useEffect(() => {
-    if (isOpen) {
-      initializeMediaStream();
-    } else {
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
-      }
-    }
+    if (initialRoomName) setRoomCode(initialRoomName);
+    if (initialRoomName && meetingInviteToken) setMeetingInvite({ roomName: initialRoomName, inviteToken: meetingInviteToken });
+  }, [initialRoomName, meetingInviteToken]);
+
+  useEffect(() => {
+    if (isOpen && initialRoomTitle) setRoomTitle(initialRoomTitle);
+  }, [isOpen, initialRoomTitle]);
+
+  useEffect(() => {
     return () => {
+      if (liveKitRoomRef.current) void liveKitRoomRef.current.disconnect(true);
+      liveKitRoomRef.current = null;
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
       }
     };
-  }, [isOpen]);
+  }, []);
 
   // Keep video element attached whenever isVideoOn or meetingState changes
   useEffect(() => {
@@ -580,49 +484,104 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
 
   if (!isOpen) return null;
 
-  const copyMeetingLink = () => {
-    navigator.clipboard.writeText(`${window.location.origin}/meeting?room=${roomCode}`);
-    setCopiedLink(true);
-    showToast("Đã sao chép liên kết cuộc họp an toàn!");
-    setTimeout(() => setCopiedLink(false), 2500);
+  const createMeetingInvite = async () => {
+    const response = await fetchApi("/api/meetings/invites", { method: "POST" });
+    const data = await response.json();
+    if (!response.ok || !data.success || !data.roomName || !data.inviteToken) {
+      throw new Error(data.error || "Không thể tạo link mời họp.");
+    }
+    const invite = { roomName: String(data.roomName), inviteToken: String(data.inviteToken) };
+    setMeetingInvite(invite);
+    setRoomCode(invite.roomName);
+    return { ...invite, token: data.token, url: data.url };
   };
 
-  const handleStartMeeting = () => {
-    setMeetingState("in_meeting");
-    setActiveSidebarTab("meeting");
-    showToast("Đã kết nối vào WORKSPACE họp trực tuyến!");
+  const copyMeetingLink = async () => {
+    try {
+      const invite = meetingInvite || await createMeetingInvite();
+      const query = new URLSearchParams({ room: invite.roomName, invite: invite.inviteToken });
+      await navigator.clipboard.writeText(`${window.location.origin}/meeting?${query.toString()}`);
+      setCopiedLink(true);
+      showToast("Đã sao chép link mời họp có thời hạn 6 giờ.");
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : "Không thể tạo link mời họp.");
+    }
+  };
+
+  const handleStartMeeting = async () => {
+    setIsJoiningMeeting(true);
+    setMediaError(null);
+    try {
+      let joinInfo: { roomName: string; url: string; token: string };
+      if (appointmentId) {
+        const response = await fetchApi(`/api/meetings/appointments/${encodeURIComponent(appointmentId)}/join`, {
+          method: "POST",
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error?.message || data.error || "Không thể tham gia cuộc họp đã lên lịch.");
+        joinInfo = { roomName: data.roomName, url: data.url, token: data.token };
+        setRoomTitle(data.roomTitle || roomTitle);
+      } else if (!meetingInvite) {
+        const created = await createMeetingInvite();
+        if (!created.token || !created.url) throw new Error("Server chưa cấp được quyền vào phòng họp.");
+        joinInfo = { roomName: created.roomName, url: created.url, token: created.token };
+      } else {
+        const response = await fetchApi("/api/meetings/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ roomName: meetingInvite.roomName, inviteToken: meetingInvite.inviteToken, name: currentUser?.name })
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error || "Không thể lấy quyền vào phòng họp.");
+        joinInfo = { roomName: data.roomName, url: data.url, token: data.token };
+      }
+      setMeetingJoinInfo(joinInfo);
+      setRoomCode(joinInfo.roomName);
+      setMeetingTimer(0);
+      setMessages([]);
+      setMeetingState("in_meeting");
+      setActiveSidebarTab("meeting");
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : "Không thể kết nối dịch vụ họp.");
+    } finally {
+      setIsJoiningMeeting(false);
+    }
   };
 
   const handleEndMeeting = async () => {
-    setIsGeneratingAiSummary(true);
+    if (liveKitRoomRef.current) {
+      await liveKitRoomRef.current.disconnect(true);
+      liveKitRoomRef.current = null;
+    }
     setMeetingState("ended");
-
-    setTimeout(() => {
-      setAiSummaryText(
-        `📌 BIÊN BẢN HỌP TRỰC TUYẾN & TÓM TẮT PHÁP LÝ (LEGAL AI MINUTES)\n` +
-        `• Mã vụ án: ${dossierId} | Tranh chấp hợp đồng dịch vụ\n` +
-        `• Khách hàng: ${clientName} | Thời lượng: ${Math.floor(meetingTimer / 60)} phút ${meetingTimer % 60} giây\n\n` +
-        `📝 NỘI DUNG TÓM TẮT THỐNG NHẤT:\n` +
-        `1. Cuộc họp tập trung thảo luận về tranh chấp thanh toán hợp đồng dịch vụ giữa Công ty ABC và Công ty XYZ.\n` +
-        `2. Khách hàng cung cấp thêm chứng từ thanh toán đợt 1 và xác nhận đã thực hiện đúng nghĩa vụ theo hợp đồng.\n` +
-        `3. Phía Luật sư Ánh Dương chịu trách nhiệm gửi Công văn yêu cầu thanh toán lần 2 và hoàn thiện hồ sơ khởi kiện.\n\n` +
-        `✅ CÔNG VIỆC TỰ ĐỘNG KHỞI TẠO:\n` +
-        `• Gửi công văn yêu cầu thanh toán lần 2 (NV - 22/05/2026)\n` +
-        `• Chuẩn bị hồ sơ khởi kiện (NVA - 25/05/2026)\n` +
-        `• Thu thập chứng cứ bổ sung (Mai - 23/05/2026)`
-      );
-      setIsGeneratingAiSummary(false);
-    }, 1200);
+    setAiSummaryText("Biên bản AI chưa được cấu hình cho phòng họp này. Nội dung chat không được dùng thay cho biên bản pháp lý.");
   };
 
-  const handleSendMessage = (e: React.FormEvent) => {
+  const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newMessage.trim()) return;
+    const text = newMessage.trim();
+    const room = liveKitRoomRef.current;
+    if (!text) return;
+    if (!room) {
+      setMediaError("Phòng họp chưa kết nối; chưa thể gửi tin nhắn.");
+      return;
+    }
+    const message = { text, type: "chat" };
+    try {
+      await room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(message)), {
+        reliable: true,
+        topic: "legal-meeting-chat"
+      });
+    } catch {
+      setMediaError("Không gửi được tin nhắn. Hãy kiểm tra kết nối phòng họp.");
+      return;
+    }
     setMessages((prev) => [
       ...prev,
       {
         sender: currentUser?.name || "Luật sư Nguyễn Văn A",
-        text: newMessage,
+        text,
         time: new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })
       }
     ]);
@@ -668,7 +627,7 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
   );
 
   return (
-    <div className={`fixed inset-0 z-50 flex overflow-hidden font-sans select-none animate-in fade-in duration-200 theme-independent ${
+    <div className={`video-meeting fixed inset-0 z-50 flex overflow-hidden font-sans select-none animate-in fade-in duration-200 theme-independent ${
       isDarkMode ? "theme-dark dark bg-[#0B0F19] text-slate-100" : "theme-light bg-slate-100 text-slate-900"
     }`}>
       {/* Toast Notification */}
@@ -689,13 +648,17 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
       >
         {/* Logo & Brand */}
         <div>
-          <div className="h-14 px-4 border-b border-slate-800/80 flex items-center gap-3">
+          <div className={`h-14 px-4 border-b flex items-center gap-3 ${
+            isDarkMode ? "border-slate-800/80" : "border-slate-200"
+          }`}>
             <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-blue-500 flex items-center justify-center text-white shadow-lg shadow-indigo-600/30 shrink-0">
               <Scale size={18} />
             </div>
             {!sidebarCollapsed && (
               <div>
-                <span className="font-serif font-extrabold text-sm tracking-wider text-white block leading-tight">
+                <span className={`font-serif font-extrabold text-sm tracking-wider block leading-tight ${
+                  isDarkMode ? "text-white" : "text-slate-900"
+                }`}>
                   LEGAL OS
                 </span>
                 <span className="text-[10px] text-slate-400 font-mono">Meeting HD</span>
@@ -761,7 +724,8 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
           {/* Left Case Info */}
           <div className="flex items-center gap-3 truncate">
             <span className="text-xs font-bold text-slate-200 truncate">
-              Hợp vụ án: <span className="text-amber-400 font-mono">{dossierId}</span> - {roomTitle}
+              Hợp hồ sơ: <span className={`font-mono ${isDarkMode ? "text-amber-400" : "text-amber-700"}`}>{selectedCaseCode}</span>
+              {selectedSystemId && <span className="ml-2 text-slate-400 font-mono">({selectedSystemId})</span>} - {roomTitle}
             </span>
 
             {meetingState === "in_meeting" && (
@@ -773,14 +737,14 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                   </span>
                 ) : (
                   <span className="px-2 py-0.5 rounded-md bg-slate-800 text-slate-400 border border-slate-700 flex items-center gap-1 font-bold">
-                    PAUSED {formatTime(meetingTimer)}
+                    LIVE {formatTime(meetingTimer)}
                   </span>
                 )}
                 <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700 items-center gap-1">
-                  <Zap size={11} className="text-emerald-400" /> 6 Thành viên
+                  <Zap size={11} className="text-emerald-400" /> {meetingParticipants.length} Thành viên
                 </span>
                 <span className="hidden md:inline-flex px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700 items-center gap-1">
-                  1080p Full HD
+                  LiveKit WebRTC
                 </span>
                 <span className="hidden lg:inline-flex px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 items-center gap-1">
                   <Lock size={11} /> Mã hóa AES-256
@@ -822,11 +786,13 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
               className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 activePanels.ai_copilot
                   ? "bg-indigo-600 text-white shadow-lg shadow-indigo-600/30"
-                  : "bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700"
+                  : isDarkMode
+                    ? "bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700"
+                    : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
               }`}
             >
               <Sparkles size={14} className="text-amber-300" />
-              <span>AI Copilot</span>
+              <span className={activePanels.ai_copilot ? "text-white" : isDarkMode ? "text-slate-300" : "text-slate-700"}>AI Copilot</span>
             </button>
 
             <button
@@ -836,34 +802,44 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                 setLayoutMode(nextMode);
                 showToast(`Đã đổi bố cục sang: ${nextMode === "grid" ? "Lưới 6 ô" : nextMode === "speaker" ? "Tập trung Diễn giả" : "Chia đôi Tài liệu"}`);
               }}
-              className="hidden sm:flex px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium border border-slate-700 items-center gap-1 cursor-pointer"
+              className={`hidden sm:flex px-2.5 py-1.5 rounded-xl text-xs font-medium border items-center gap-1 cursor-pointer ${
+                isDarkMode
+                  ? "bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700"
+                  : "bg-white hover:bg-slate-100 text-slate-700 border-slate-200"
+              }`}
             >
               <Layout size={14} /> Bố cục ({layoutMode.toUpperCase()})
             </button>
 
             <button
-              onClick={() => showToast(`Đã lưu bố cục tùy chỉnh cho vụ án ${dossierId}`)}
-              className="hidden md:flex px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium border border-slate-700 items-center gap-1 cursor-pointer"
+              onClick={() => showToast(`Đã lưu bố cục tùy chỉnh cho hồ sơ ${selectedCaseCode}`)}
+              className={`hidden md:flex px-2.5 py-1.5 rounded-xl text-xs font-medium border items-center gap-1 cursor-pointer ${
+                isDarkMode
+                  ? "bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700"
+                  : "bg-white hover:bg-slate-100 text-slate-700 border-slate-200"
+              }`}
             >
               Lưu bố cục
             </button>
 
             {/* User Avatar */}
-            <div className="flex items-center gap-2 pl-2 border-l border-slate-800">
+            <div className={`flex items-center gap-2 pl-2 border-l ${isDarkMode ? "border-slate-800" : "border-slate-200"}`}>
               <img
                 src={currentUser?.avatar || "https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&q=80&w=400"}
                 alt="User"
-                className="w-8 h-8 rounded-xl object-cover border border-slate-700"
+                className={`w-8 h-8 rounded-xl object-cover border ${isDarkMode ? "border-slate-700" : "border-slate-200"}`}
               />
               <div className="hidden xl:block text-left">
-                <span className="text-xs font-bold text-slate-200 block leading-tight">{currentUser?.name || "Luật sư Nguyễn Văn A"}</span>
+                <span className={`text-xs font-bold block leading-tight ${isDarkMode ? "text-slate-200" : "text-slate-800"}`}>{currentUser?.name || "Luật sư Nguyễn Văn A"}</span>
                 <span className="text-[10px] text-slate-400 font-mono">Senior Partner</span>
               </div>
             </div>
 
             <button
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-all cursor-pointer ml-1"
+              className={`p-1.5 rounded-lg transition-all cursor-pointer ml-1 ${
+                isDarkMode ? "text-slate-400 hover:text-white hover:bg-slate-800" : "text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+              }`}
               title="Đóng cửa sổ"
             >
               <X size={18} />
@@ -892,54 +868,11 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
               </div>
 
               {/* Camera Preview Box */}
-              <div className="relative w-full h-56 sm:h-64 bg-slate-950 rounded-2xl border border-slate-800 overflow-hidden flex items-center justify-center shadow-inner">
-                {isVideoOn ? (
-                  <video
-                    ref={setVideoRef}
-                    autoPlay
-                    playsInline
-                    muted
-                    className="w-full h-full object-cover transform -scale-x-100"
-                  />
-                ) : (
-                  <div className="text-center space-y-2 p-4">
-                    <div className="w-16 h-16 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-400 mx-auto text-xl font-bold">
-                      {currentUser?.name?.charAt(0) || "L"}
-                    </div>
-                    <p className="text-xs text-slate-400 font-medium">Camera đang tắt</p>
-                  </div>
-                )}
-
-                <div className="absolute bottom-3 left-3 px-3 py-1 bg-slate-950/80 backdrop-blur text-xs font-medium text-slate-200 rounded-lg border border-slate-800 flex items-center gap-2">
-                  <span className={`w-2 h-2 rounded-full ${isHardwareActive ? "bg-emerald-400 animate-pulse" : "bg-indigo-400"}`}></span>
-                  <span className="text-[11px] font-semibold">{mediaStatusText}</span>
-                </div>
-
-                <div className="absolute bottom-3 right-3 flex items-center gap-2">
-                  <button
-                    onClick={requestHardwareMedia}
-                    className="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold shadow flex items-center gap-1 cursor-pointer"
-                    title="Cấp quyền Camera phần cứng"
-                  >
-                    <Video size={13} />
-                    <span>Thử bật Webcam</span>
-                  </button>
-                  <button
-                    onClick={() => setIsMicOn(!isMicOn)}
-                    className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
-                      isMicOn ? "bg-slate-800/90 text-slate-200 border-slate-700 hover:bg-slate-700" : "bg-rose-600 text-white border-rose-500"
-                    }`}
-                  >
-                    {isMicOn ? <Mic size={16} /> : <MicOff size={16} />}
-                  </button>
-                  <button
-                    onClick={() => setIsVideoOn(!isVideoOn)}
-                    className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
-                      isVideoOn ? "bg-slate-800/90 text-slate-200 border-slate-700 hover:bg-slate-700" : "bg-rose-600 text-white border-rose-500"
-                    }`}
-                  >
-                    {isVideoOn ? <Video size={16} /> : <VideoOff size={16} />}
-                  </button>
+              <div className="meeting-camera-preview relative w-full h-56 sm:h-64 bg-slate-950 rounded-2xl border border-slate-800 overflow-hidden flex items-center justify-center shadow-inner">
+                <div className="max-w-sm px-6 text-center">
+                  <Video size={28} className="mx-auto mb-3 text-[#94a3b8]" />
+                  <p className="meeting-camera-copy text-sm font-semibold text-slate-200">Camera và micro chưa bật</p>
+                  <p className="mt-1 text-xs text-[#94a3b8]">Trình duyệt sẽ hỏi quyền thiết bị khi bạn tham gia phòng.</p>
                 </div>
               </div>
 
@@ -953,34 +886,56 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
               {/* Form inputs */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1 flex items-center justify-between">
-                    <span>Mã Vụ án / Dossier ID hệ thống</span>
-                    <span className="text-[10px] text-emerald-400 font-semibold">🟢 Live System Data</span>
+                  <label className={`block font-bold mb-1 flex items-center justify-between ${isDarkMode ? "text-slate-300" : "text-slate-700"}`}>
+                    <span>Mã hồ sơ / mã hệ thống</span>
+                    <span className={`text-[10px] font-semibold ${isDarkMode ? "text-emerald-400" : "text-emerald-700"}`}>🟢 Live System Data</span>
                   </label>
-                  <select
+                  <input
+                    list="meeting-case-identifiers"
                     value={selectedDossierId}
                     onChange={(e) => {
                       const val = e.target.value;
                       setSelectedDossierId(val);
-                      const match = records.find((r: any) => r.id === val || r.systemId === val);
+                      const resolution = resolveCaseIdentity(records, val);
+                      const match = resolution.status === "found" ? resolution.record : null;
                       if (match) {
+                        const preferredId = String(match.systemId || match.id || val);
+                        setSelectedDossierId(preferredId);
                         setClientName(match.client || match.clientName || clientName);
                         setRoomTitle(match.title || roomTitle);
-                        showToast(`⚡ Đã tự động cập nhật thông tin Live Hồ sơ ${val} (${match.client || 'Khách hàng'})!`);
+                        showToast(`⚡ Đã liên kết mã hồ sơ ${getCanonicalCaseCode(match)} (${match.client || 'Khách hàng'})!`);
+                      } else if (!val) {
+                        showToast("Cuộc họp chưa liên kết hồ sơ.");
                       }
                     }}
-                    className="w-full px-3 py-2 bg-slate-950 border border-indigo-500/50 rounded-xl font-mono text-amber-400 font-bold focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                  >
-                    <option value="HS-2026-001">HS-2026-001 - Tranh chấp hợp đồng dịch vụ (Công ty TNHH ABC)</option>
+                    placeholder="Mã hồ sơ/hệ thống (tùy chọn)"
+                    className={`w-full px-3 py-2 border rounded-xl font-mono font-bold focus:outline-none focus:ring-2 focus:ring-offset-1 ${
+                      isDarkMode
+                        ? "bg-slate-950 border-indigo-500/50 text-amber-300 placeholder-slate-500 focus:ring-indigo-500 focus:ring-offset-slate-900"
+                        : "bg-white border-slate-300 text-slate-900 placeholder-slate-500 focus:ring-[#0D5B66] focus:ring-offset-white"
+                    }`}
+                  />
+                  <datalist id="meeting-case-identifiers">
                     {records && records.length > 0 && records.map((r: any) => (
-                      <option key={r.id} value={r.id}>
-                        {r.id} - {r.title || r.category} ({r.client || r.clientName || 'Khách hàng'})
-                      </option>
+                      <React.Fragment key={r.systemId || r.id}>
+                        <option value={r.systemId || r.id} />
+                        {getCanonicalCaseCode(r) !== "—" && <option value={getCanonicalCaseCode(r)} />}
+                      </React.Fragment>
                     ))}
-                  </select>
+                  </datalist>
+                  <p className={`mt-1 ${selectedCase
+                    ? isDarkMode ? "text-emerald-400" : "text-emerald-700"
+                    : isDarkMode ? "text-amber-300" : "text-amber-800"
+                  }`} role="status">
+                    {selectedCase
+                      ? `Đã xác minh: ${selectedCaseCode} · Mã hệ thống ${selectedSystemId}`
+                      : selectedDossierId
+                        ? "Chưa tìm thấy hồ sơ; giá trị này chỉ được lưu như ghi chú tham chiếu."
+                        : "Họp chung, chưa liên kết hồ sơ."}
+                  </p>
                 </div>
                 <div>
-                  <label className="block text-slate-300 font-bold mb-1 flex items-center justify-between">
+                  <label className={`block font-bold mb-1 flex items-center justify-between ${isDarkMode ? "text-slate-300" : "text-slate-700"}`}>
                     <span>Tên Khách hàng / Đối tác</span>
                     <span className="text-[10px] text-indigo-400 font-normal">Tự động đồng bộ</span>
                   </label>
@@ -988,7 +943,12 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                     type="text"
                     value={clientName}
                     onChange={(e) => setClientName(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 font-bold focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    placeholder="Tên khách hàng hoặc đối tác"
+                    className={`w-full px-3 py-2 border rounded-xl font-bold focus:outline-none focus:ring-2 focus:ring-offset-1 ${
+                      isDarkMode
+                        ? "bg-slate-950 border-slate-700 text-slate-100 placeholder-slate-500 focus:ring-indigo-500 focus:ring-offset-slate-900"
+                        : "bg-white border-slate-300 text-slate-900 placeholder-slate-500 focus:ring-[#0D5B66] focus:ring-offset-white"
+                    }`}
                   />
                 </div>
               </div>
@@ -997,16 +957,21 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
               <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
                 <button
                   onClick={onClose}
-                  className="w-full sm:w-auto px-5 py-3 rounded-xl border border-slate-800 hover:bg-slate-800 text-slate-300 text-xs font-semibold transition-all cursor-pointer"
+                  className={`w-full sm:w-auto px-5 py-3 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                    isDarkMode
+                      ? "border-slate-700 hover:bg-slate-800 text-slate-300"
+                      : "border-slate-300 hover:bg-slate-100 text-slate-700"
+                  }`}
                 >
                   Hủy thao tác
                 </button>
                 <button
                   onClick={handleStartMeeting}
-                  className="w-full sm:w-auto px-8 py-3.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95"
+                  disabled={isJoiningMeeting}
+                  className="w-full sm:w-auto px-8 py-3.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95"
                 >
                   <Video size={16} />
-                  <span>Tham gia WORKSPACE HỌP NGAY</span>
+                  <span className="text-white">{isJoiningMeeting ? "Đang kết nối..." : "Tham gia phòng họp"}</span>
                 </button>
               </div>
             </div>
@@ -1028,7 +993,7 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                       Bạn đang chia sẻ toàn bộ màn hình làm việc
                     </span>
                     <button
-                      onClick={() => setIsScreenSharing(false)}
+                      onClick={() => void handleToggleScreenShare()}
                       className="px-2 py-0.5 bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] rounded font-bold"
                     >
                       Dừng chia sẻ
@@ -1036,104 +1001,22 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-3 grid-rows-2 gap-2 flex-1">
-                  {/* Tile 1: Luật sư Nguyễn Văn A */}
-                  <div className="relative bg-slate-950 rounded-xl overflow-hidden border border-slate-800 group">
-                    {isVideoOn ? (
-                      <video
-                        ref={setVideoRef}
-                        autoPlay
-                        playsInline
-                        muted
-                        className="w-full h-full object-cover transform -scale-x-100"
-                      />
-                    ) : (
-                      <img
-                        src="https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&q=80&w=400"
-                        alt="Luật sư Nguyễn Văn A"
-                        className="w-full h-full object-cover"
-                      />
-                    )}
-                    <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 bg-slate-950/80 backdrop-blur rounded text-[10px] font-semibold text-slate-200 border border-slate-800 flex items-center gap-1.5 z-10">
-                      <span className={`w-1.5 h-1.5 rounded-full ${isHardwareActive ? "bg-emerald-400" : "bg-amber-400 animate-pulse"}`}></span>
-                      <span className="truncate">Luật sư Nguyễn Văn A {isHardwareActive ? "(Hardware Cam)" : "(Live Studio)"}</span>
-                    </div>
-
-                    {!isHardwareActive && isVideoOn && (
-                      <button
-                        onClick={requestHardwareMedia}
-                        className="absolute top-1.5 left-1.5 px-2 py-0.5 bg-indigo-600/90 hover:bg-indigo-500 text-white text-[9px] font-bold rounded border border-indigo-400/50 shadow flex items-center gap-1 z-10 cursor-pointer"
-                        title="Bấm để cấp quyền camera phần cứng"
-                      >
-                        <Video size={10} /> Cấp quyền Cam/Mic
-                      </button>
-                    )}
-
-                    <div className="absolute top-1.5 right-1.5 p-1 rounded bg-slate-900/80 text-emerald-400 border border-slate-800 z-10">
-                      {isMicOn ? <Mic size={11} /> : <MicOff size={11} className="text-rose-400" />}
-                    </div>
-                  </div>
-
-                  {/* Tile 2: Khách hàng - Chị Linh */}
-                  <div className="relative bg-slate-950 rounded-xl overflow-hidden border border-slate-800 group">
-                    <img
-                      src="https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=400"
-                      alt="Khách hàng"
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 bg-slate-950/80 backdrop-blur rounded text-[10px] font-semibold text-slate-200 border border-slate-800 flex items-center gap-1.5">
-                      <span className="truncate">Khách hàng - Chị Linh</span>
-                    </div>
-                  </div>
-
-                  {/* Tile 3: Luật sư Trần Minh B */}
-                  <div className="relative bg-slate-950 rounded-xl overflow-hidden border border-slate-800 group">
-                    <img
-                      src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=400"
-                      alt="Luật sư Trần Minh B"
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 bg-slate-950/80 backdrop-blur rounded text-[10px] font-semibold text-slate-200 border border-slate-800 flex items-center gap-1.5">
-                      <span className="truncate">Luật sư Trần Minh B</span>
-                    </div>
-                  </div>
-
-                  {/* Tile 4: Luật sư Phạm Hoàng C */}
-                  <div className="relative bg-slate-950 rounded-xl overflow-hidden border border-slate-800 group">
-                    <img
-                      src="https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=400"
-                      alt="Luật sư Phạm Hoàng C"
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 bg-slate-950/80 backdrop-blur rounded text-[10px] font-semibold text-slate-200 border border-slate-800 flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                      <span className="truncate">Luật sư Phạm Hoàng C</span>
-                    </div>
-                  </div>
-
-                  {/* Tile 5: Trợ lý pháp lý - Mai */}
-                  <div className="relative bg-slate-950 rounded-xl overflow-hidden border border-slate-800 group">
-                    <img
-                      src="https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&q=80&w=400"
-                      alt="Trợ lý pháp lý Mai"
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 bg-slate-950/80 backdrop-blur rounded text-[10px] font-semibold text-slate-200 border border-slate-800 flex items-center gap-1.5">
-                      <span className="truncate">Trợ lý pháp lý - Mai</span>
-                    </div>
-                  </div>
-
-                  {/* Tile 6: AI Assistant */}
-                  <div className="relative bg-slate-950 rounded-xl overflow-hidden border border-indigo-500/30 flex flex-col items-center justify-center p-2 bg-gradient-to-b from-slate-900 to-indigo-950/40">
-                    <div className="w-10 h-10 rounded-full bg-slate-800 border-2 border-indigo-500/60 flex items-center justify-center text-white mb-1 shadow-md shadow-indigo-500/20">
-                      <Bot size={22} className="text-indigo-400" />
-                    </div>
-                    <span className="text-[11px] font-bold text-white">AI Assistant</span>
-                    <div className="absolute top-1.5 right-1.5 p-1 rounded bg-rose-950/60 text-rose-400 border border-rose-800/60">
-                      <MicOff size={11} />
-                    </div>
-                  </div>
-                </div>
+                {meetingJoinInfo && (
+                  <LiveKitParticipantGrid
+                    url={meetingJoinInfo.url}
+                    token={meetingJoinInfo.token}
+                    onRoomReady={(room) => { liveKitRoomRef.current = room; }}
+                    onParticipantsChange={(participants) => {
+                      setMeetingParticipants(participants);
+                      const localParticipant = participants.find((participant) => participant.isLocal);
+                      if (localParticipant) {
+                        setIsMicOn(!localParticipant.isMicMuted);
+                        setIsVideoOn(localParticipant.isCameraOn);
+                      }
+                    }}
+                    onMessage={(message) => setMessages((previous) => [...previous, message])}
+                  />
+                )}
               </div>
 
               {/* HỒ SƠ VỤ ÁN PANEL */}
@@ -1159,7 +1042,8 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                   <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px]">
                     <div>
                       <span className="text-slate-400 block mb-0.5">Mã hồ sơ</span>
-                      <span className="font-mono font-bold text-white block">{dossierId}</span>
+                      <span className="font-mono font-bold text-white block">{selectedCaseCode}</span>
+                      {selectedSystemId && <span className="font-mono text-slate-400 text-xs">Mã hệ thống: {selectedSystemId}</span>}
                     </div>
                     <div>
                       <span className="text-slate-400 block mb-0.5">TIMELINE VỤ ÁN</span>
@@ -1595,7 +1479,8 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
           <div className="flex-1 p-6 overflow-y-auto bg-[#0B0F19] space-y-6 animate-in fade-in">
             <div className="flex items-center justify-between border-b border-slate-800 pb-4">
               <div>
-                <span className="text-xs font-mono text-amber-400 font-bold block">{dossierId}</span>
+                <span className="text-xs font-mono text-amber-400 font-bold block">{selectedCaseCode}</span>
+                {selectedSystemId && <span className="text-[10px] font-mono text-slate-400">Mã hệ thống: {selectedSystemId}</span>}
                 <h2 className="text-2xl font-serif font-bold text-white">{roomTitle}</h2>
                 <p className="text-xs text-slate-400">Khách hàng: {clientName} | TAND Quận 1, TP.HCM</p>
               </div>
@@ -1663,7 +1548,7 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
               <div className="bg-[#0F172A] border border-slate-800 rounded-2xl p-4 space-y-2">
                 <h3 className="font-bold text-sm text-indigo-400">Lịch sử giao dịch</h3>
                 <p>• Hợp đồng dịch vụ tư vấn thường xuyên (2025)</p>
-                <p>• Vụ án tranh chấp hợp đồng dịch vụ (HS-2026-001)</p>
+                <p>• Hồ sơ đang liên kết: {selectedCaseCode}</p>
                 <p>• Tổng thanh toán đã hoàn tất: 120.000.000 VNĐ</p>
               </div>
             </div>
@@ -1815,7 +1700,7 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
             {/* Left Hardware & Core Controls */}
             <div className="flex items-center gap-1.5">
               <button
-                onClick={() => setIsMicOn(!isMicOn)}
+                onClick={() => void toggleMicrophone()}
                 className={`p-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
                   isMicOn ? "bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700" : "bg-rose-600 text-white"
                 }`}
@@ -1826,7 +1711,7 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
               </button>
 
               <button
-                onClick={() => setIsVideoOn(!isVideoOn)}
+                onClick={() => void toggleCamera()}
                 className={`p-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
                   isVideoOn ? "bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700" : "bg-rose-600 text-white"
                 }`}
@@ -1842,7 +1727,7 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
               >
                 <Users size={16} />
                 <span className="hidden md:inline">Thành viên</span>
-                <span className="px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[10px] font-bold">6</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[10px] font-bold">{meetingParticipants.length}</span>
               </button>
 
               <button
@@ -1921,16 +1806,12 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
               </button>
 
               <button
-                onClick={() => {
-                  setIsRecording(!isRecording);
-                  showToast(isRecording ? "Đã tạm dừng ghi hình cuộc họp" : "Đã tiếp tục ghi hình HD");
-                }}
-                className={`p-2 rounded-xl text-xs border items-center gap-1 cursor-pointer ${
-                  isRecording ? "bg-rose-950/40 text-rose-400 border-rose-800/60" : "bg-slate-800 text-slate-400 border-slate-700"
-                }`}
+                onClick={() => showToast("Ghi hình chưa sẵn sàng: cần cấu hình LiveKit Egress.")}
+                title="Ghi hình cần cấu hình LiveKit Egress"
+                className="p-2 rounded-xl text-xs border items-center gap-1 cursor-not-allowed bg-slate-800 text-slate-400 border-slate-700"
               >
-                <Radio size={16} className={isRecording ? "animate-pulse" : ""} />
-                <span>{isRecording ? "Ghi hình ON" : "Ghi hình Off"}</span>
+                <Radio size={16} />
+                <span>Ghi hình chưa cấu hình</span>
               </button>
 
               <button
@@ -1961,22 +1842,15 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                 <div className="w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center mx-auto">
                   <CheckCircle2 size={32} />
                 </div>
-                <h3 className="text-2xl font-serif font-bold text-white">Đã Kết Thúc Cuộc Họp Trực Tuyến</h3>
+                <h3 className="text-2xl font-serif font-bold text-white">Đã kết thúc cuộc họp</h3>
                 <p className="text-xs text-slate-400">
-                  Hệ thống AI đang tự động tổng hợp biên bản, trích xuất công việc và đồng bộ vào Hệ thống Hồ sơ ERP Ánh Dương Law.
+                  Biên bản AI và ghi hình server chưa được cấu hình; cuộc họp không tự tạo nội dung pháp lý.
                 </p>
               </div>
 
               {/* AI Generated Minutes Output */}
               <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800 font-mono text-xs text-slate-300 leading-relaxed max-h-64 overflow-y-auto whitespace-pre-wrap">
-                {isGeneratingAiSummary ? (
-                  <div className="flex items-center justify-center py-8 gap-3 text-indigo-400">
-                    <RefreshCw size={20} className="animate-spin" />
-                    <span>AI đang phân tích âm thanh và tạo Biên bản cuộc họp...</span>
-                  </div>
-                ) : (
-                  aiSummaryText
-                )}
+                {aiSummaryText}
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-2">
@@ -1998,36 +1872,25 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
               <div className="flex justify-between items-center border-b border-slate-800 pb-2">
                 <h4 className="font-bold text-sm text-white flex items-center gap-2">
                   <Users size={16} className="text-indigo-400" />
-                  Danh sách Thành viên Cuộc họp (6)
+                  Danh sách Thành viên Cuộc họp ({meetingParticipants.length})
                 </h4>
                 <button onClick={() => setShowParticipantsModal(false)} className="text-slate-400 hover:text-white">
                   <X size={16} />
                 </button>
               </div>
               <div className="space-y-2 text-xs">
-                {[
-                  { name: "Luật sư Nguyễn Văn A", role: "Chủ trì cuộc họp", mic: true, avatar: "https://images.unsplash.com/photo-1560250097-0b93528c311a?auto=format&fit=crop&q=80&w=400" },
-                  { name: "Khách hàng - Chị Linh", role: "Khách hàng", mic: true, avatar: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&q=80&w=400" },
-                  { name: "Luật sư Trần Minh B", role: "Luật sư thành viên", mic: false, avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=400" },
-                  { name: "Luật sư Phạm Hoàng C", role: "Luật sư tố tụng", mic: true, avatar: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=400" },
-                  { name: "Trợ lý pháp lý - Mai", role: "Ghi biên bản", mic: true, avatar: "https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&q=80&w=400" },
-                  { name: "Legal AI Assistant", role: "Trợ lý Trí tuệ nhân tạo", mic: false, isAi: true }
-                ].map((p, i) => (
-                  <div key={i} className="p-2 bg-slate-950 rounded-xl border border-slate-800 flex items-center justify-between">
+                {meetingParticipants.map((participant) => (
+                  <div key={participant.identity} className="p-2 bg-slate-950 rounded-xl border border-slate-800 flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      {p.isAi ? (
-                        <div className="w-7 h-7 rounded-lg bg-indigo-600 flex items-center justify-center text-white font-bold">
-                          <Bot size={14} />
-                        </div>
-                      ) : (
-                        <img src={p.avatar} alt={p.name} className="w-7 h-7 rounded-lg object-cover" />
-                      )}
+                      <div className="w-7 h-7 rounded-lg bg-slate-800 flex items-center justify-center text-slate-100 font-bold">
+                        {(participant.name.trim()[0] || "?").toUpperCase()}
+                      </div>
                       <div>
-                        <span className="font-bold text-white block">{p.name}</span>
-                        <span className="text-[10px] text-slate-400">{p.role}</span>
+                        <span className="font-bold text-white block">{participant.name}</span>
+                        <span className="text-[10px] text-slate-400">{participant.isLocal ? "Bạn" : "Người tham gia"}</span>
                       </div>
                     </div>
-                    {p.mic ? <Mic size={14} className="text-emerald-400" /> : <MicOff size={14} className="text-rose-400" />}
+                    {participant.isMicMuted ? <MicOff size={14} className="text-rose-400" /> : <Mic size={14} className="text-emerald-400" />}
                   </div>
                 ))}
               </div>
@@ -2109,7 +1972,9 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                       
                       const newLog = {
                         id: `call-meet-${Date.now()}`,
-                        dossierId: selectedDossierId,
+                        dossierId: selectedSystemId,
+                        caseCode: selectedCase && canonicalSelectedCaseCode !== "—" ? canonicalSelectedCaseCode : "",
+                        dossierReference: selectedCase ? "" : selectedDossierId,
                         dossierTitle: roomTitle,
                         name: clientName,
                         phone: "0903123456",
@@ -2121,7 +1986,7 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                         status: "connected",
                         category: "Tư vấn Trực tuyến Video Meeting",
                         consultationNote: liveNotes,
-                        transcript: `Luật sư: Biên bản họp trực tuyến ngày ${new Date().toLocaleDateString('vi-VN')} cho Hồ sơ ${selectedDossierId} (${clientName}).\nNội dung ghi nhận: ${liveNotes}`,
+                        transcript: `Luật sư: Biên bản họp trực tuyến ngày ${new Date().toLocaleDateString('vi-VN')} cho ${selectedCase ? `Mã hồ sơ ${selectedCaseCode} (Mã hệ thống ${selectedSystemId})` : selectedDossierId ? `tham chiếu chưa xác minh "${selectedDossierId}"` : "cuộc họp chung"} (${clientName}).\nNội dung ghi nhận: ${liveNotes}`,
                         qcRating: "5",
                         qcEvaluator: "System Auto Sync"
                       };
@@ -2130,7 +1995,9 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                       localStorage.setItem("yeastar_call_logs_v2", JSON.stringify(updated));
                       window.dispatchEvent(new Event('storage'));
 
-                      showToast(`⚡ Đã đồng bộ Biên bản họp vào Hồ sơ ${selectedDossierId} theo thời gian thực!`);
+                      showToast(selectedCase
+                        ? `⚡ Đã đồng bộ Biên bản họp vào Hồ sơ ${selectedCaseCode} theo mã hệ thống ${selectedSystemId}!`
+                        : "Đã lưu ghi chú họp; chưa liên kết với hồ sơ đã xác minh.");
                     } else {
                       showToast("Đã lưu ghi chú cuộc họp thành công!");
                     }
@@ -2152,7 +2019,7 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
               <div className="flex justify-between items-center border-b border-slate-800 pb-2">
                 <h4 className="font-bold text-sm text-white flex items-center gap-2">
                   <CheckSquare size={16} className="text-indigo-400" />
-                  Giao Task Mới Từ Cuộc Họp ({selectedDossierId})
+                  Giao Task Mới Từ Cuộc Họp ({selectedCaseCode})
                 </h4>
                 <button onClick={() => setShowAddTaskModal(false)} className="text-slate-400 hover:text-white">
                   <X size={16} />
@@ -2210,7 +2077,7 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                         if (setEvents) {
                           const calEvt = {
                             id: "evt-task-" + Date.now(),
-                            title: `[Nhiệm vụ Hồ sơ ${selectedDossierId}] ${newTaskTitle}`,
+                            title: `[Nhiệm vụ ${selectedCase ? `Hồ sơ ${selectedCaseCode}` : "họp chung"}] ${newTaskTitle}`,
                             date: new Date().toISOString().split("T")[0],
                             startDate: new Date().toISOString().split("T")[0],
                             start: "09:00",
@@ -2222,8 +2089,10 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                             priority: "Cao",
                             allDay: false,
                             reminder: "15_min",
-                            notes: `Công việc giao từ phiên họp Hồ sơ ${selectedDossierId}. Khách hàng: ${clientName}. Người phụ trách: ${newTaskAssignee}.`,
-                            dossierId: selectedDossierId,
+                            notes: `Công việc giao từ phiên họp ${selectedCase ? `Hồ sơ ${selectedCaseCode} (Mã hệ thống ${selectedSystemId})` : selectedDossierId ? `với tham chiếu chưa xác minh "${selectedDossierId}"` : "chung"}. Khách hàng: ${clientName}. Người phụ trách: ${newTaskAssignee}.`,
+                            dossierId: selectedSystemId,
+                            caseCode: selectedCase && canonicalSelectedCaseCode !== "—" ? canonicalSelectedCaseCode : "",
+                            dossierReference: selectedCase ? "" : selectedDossierId,
                             clientName: clientName,
                             color: "emerald"
                           };
@@ -2236,7 +2105,9 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                         try { apptList = existingAppts ? JSON.parse(existingAppts) : []; } catch (e) { apptList = []; }
                         const newApptItem = {
                           id: `appt-task-${Date.now()}`,
-                          dossierId: selectedDossierId,
+                          dossierId: selectedSystemId,
+                          caseCode: selectedCase && canonicalSelectedCaseCode !== "—" ? canonicalSelectedCaseCode : "",
+                          dossierReference: selectedCase ? "" : selectedDossierId,
                           clientName: clientName,
                           phone: "0903123456",
                           category: "Lịch làm việc / Nhiệm vụ vụ án",
@@ -2251,7 +2122,9 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
 
                         setNewTaskTitle("");
                         setShowAddTaskModal(false);
-                        showToast(`⚡ Đã tự động ghi nhận công việc & đồng bộ Lịch làm việc cho Hồ sơ ${selectedDossierId} theo thời gian thực!`);
+                        showToast(selectedCase
+                          ? `⚡ Đã ghi nhận công việc cho Hồ sơ ${selectedCaseCode} · Mã hệ thống ${selectedSystemId}.`
+                          : "Đã ghi nhận công việc; chưa liên kết với hồ sơ đã xác minh.");
                       }
                     }}
                     className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl shadow cursor-pointer"

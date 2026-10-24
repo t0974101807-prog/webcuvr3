@@ -1,15 +1,7 @@
-# Runbook: High Memory Saturation (P2)
+# High Memory Saturation (P2)
 
-## Symptoms
-- Container working set bytes > 80% of limit.
-- Garbage collection frequency spikes.
-
-## Investigation
-```bash
-kubectl top pod -n legal-os
-kubectl exec -it deployment/legal-os-backend -n legal-os -- node -e "console.log(process.memoryUsage())"
-```
-
-## Mitigation
-- In-memory event loop throttle triggers automatically to shed non-essential background tasks.
-- If memory leak suspected, generate heap snapshot and restart pod sequentially.
+The current API Deployment is `legal-os-api` in namespace `legal-os-prod`, with
+one replica. An authorized operator may inspect pod metrics and logs using the
+cluster's approved read-only diagnostics. Do not assume an AI or worker pod can
+be restarted independently. Coordinate restarts with the cluster owner because
+the SQLite database is persistent state attached to the API pod.

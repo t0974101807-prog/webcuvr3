@@ -8,6 +8,7 @@ const ERPContractDetailsModal = ({
   viewingRecord,
   handleCloseContractDetails,
   handleContractDetailsChange,
+  onUploadAttachments,
 }: {
   formData: any;
   language: "vi" | "en";
@@ -15,7 +16,9 @@ const ERPContractDetailsModal = ({
   viewingRecord: any;
   handleCloseContractDetails: () => void;
   handleContractDetailsChange: (field: string, value: any) => void;
+  onUploadAttachments: (files: File[]) => Promise<any[]>;
 }) => {
+  const [isUploadingAttachments, setIsUploadingAttachments] = React.useState(false);
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
@@ -304,23 +307,26 @@ const ERPContractDetailsModal = ({
                 {language === "vi" ? "Tài liệu đính kèm" : "Attachments"}
               </h3>
               <label className="inline-flex items-center gap-2 px-3 py-1.5 bg-[var(--color-primary)] text-white rounded-lg text-sm font-medium cursor-pointer transition-all duration-300 hover:opacity-90 active:scale-95 shadow-sm">
-                <UploadCloud size={16} /> {language === "vi" ? "Tải tài liệu lên" : "Upload Document"}
+                <UploadCloud size={16} /> {isUploadingAttachments ? (language === "vi" ? "Đang tải lên..." : "Uploading...") : (language === "vi" ? "Tải tài liệu lên" : "Upload Document")}
                 <input
                   type="file"
                   className="hidden"
                   multiple
                   onChange={async (e: any) => {
                     if (e.target.files && e.target.files.length > 0) {
-                      const files = Array.from(e.target.files);
-                      const uploadedAttachments = files.map((file: any) => ({
-                        name: file.name,
-                        originalName: file.name,
-                        url: URL.createObjectURL(file),
-                      }));
-                      handleContractDetailsChange(
-                        "attachments",
-                        [...(formData.contractDetails?.attachments || []), ...uploadedAttachments],
-                      );
+                      setIsUploadingAttachments(true);
+                      try {
+                        const uploadedAttachments = await onUploadAttachments(Array.from(e.target.files));
+                        handleContractDetailsChange(
+                          "attachments",
+                          [...(formData.contractDetails?.attachments || []), ...uploadedAttachments],
+                        );
+                      } catch (error: any) {
+                        alert(error?.message || (language === "vi" ? "Không thể tải tài liệu lên máy chủ." : "Unable to upload files to the server."));
+                      } finally {
+                        setIsUploadingAttachments(false);
+                        e.target.value = "";
+                      }
                     }
                   }}
                 />

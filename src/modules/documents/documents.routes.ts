@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { GoogleGenAI } from "@google/genai";
-import { auth, checkResourceAccess, requirePermission, requireResourceAccess } from "../../middleware/auth";
+import { auth, checkResourceAccess, getAccountType, requirePermission, requireResourceAccess } from "../../middleware/auth";
+import { getConfiguredGeminiProvider } from "../ai/ai.routes";
 import { mapRoleToDb } from "../../utils/role";
 import { upload } from "../../middleware/upload";
 import db from "../../db/database";
@@ -14,10 +15,18 @@ const router = Router();
 router.get("/signed-documents", auth, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
-    const isClient = String(user?.role || "").toLowerCase() === "client";
+    const isExternal = getAccountType(user) !== "INTERNAL";
     const requestedClientId = String(req.query.clientId || "");
     const ownClientId = String(user?.username || `client_${user?.id || ""}`);
-    const clientId = isClient ? ownClientId : requestedClientId;
+    const clientId = isExternal ? ownClientId : requestedClientId;
+
+    if (!isExternal) {
+      const role = mapRoleToDb(user?.role);
+      const permission = db.prepare("SELECT manageLegalDocs FROM role_permissions WHERE role = ?").get(role) as { manageLegalDocs?: number } | undefined;
+      if (!permission?.manageLegalDocs && !["admin", "director", "deputyDirector"].includes(role)) {
+        return res.status(403).json({ error: "document management permission required" });
+      }
+    }
 
     if (!clientId) return res.json([]);
 
@@ -41,9 +50,17 @@ router.post("/signed-documents", auth, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
     const payload = req.body || {};
-    const isClient = String(user?.role || "").toLowerCase() === "client";
+    const isExternal = getAccountType(user) !== "INTERNAL";
     const ownClientId = String(user?.username || `client_${user?.id || ""}`);
-    const clientId = isClient ? ownClientId : String(payload.clientId || "");
+    const clientId = isExternal ? ownClientId : String(payload.clientId || "");
+
+    if (!isExternal) {
+      const role = mapRoleToDb(user?.role);
+      const permission = db.prepare("SELECT manageLegalDocs FROM role_permissions WHERE role = ?").get(role) as { manageLegalDocs?: number } | undefined;
+      if (!permission?.manageLegalDocs && !["admin", "director", "deputyDirector"].includes(role)) {
+        return res.status(403).json({ error: "document management permission required" });
+      }
+    }
 
     if (!clientId || !payload.id || !payload.signedUrl) {
       return res.status(400).json({ error: "Missing signed document data" });
@@ -100,7 +117,7 @@ router.post("/upload", auth, upload.any(), async (req: any, res: any) => {
       return res.status(403).json({ error: "Bạn không có quyền tải tệp hệ thống." });
     }
     // Generic CMS/Image Upload Logic
-    const uploadDir = process.env.NODE_ENV === "production" ? path.join("/tmp", "uploads") : path.join(process.cwd(), "uploads");
+    const uploadDir = process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads");
     if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
     
     // Create unique filename from either multer's random or originalname
@@ -186,7 +203,10 @@ router.delete("/files/:id", auth, requirePermission("manageLegalDocs"), async (r
 
 router.get("/files/download/:id", auth, (req: any, res: any) => {
   try {
-    const fileRow = db.prepare(`SELECT * FROM files WHERE id = ?`).get(req.params.id) as any;
+    const fileRow = db.prepare(`
+      SELECT * FROM files
+      WHERE id = ? AND (is_deleted = 0 OR is_deleted IS NULL)
+    `).get(req.params.id) as any;
     if (!fileRow) {
       return res.status(404).json({ error: "File not found" });
     }
@@ -194,7 +214,7 @@ router.get("/files/download/:id", auth, (req: any, res: any) => {
     req.params.caseId = fileRow.case_id;
     return recordAccess(req, res, () => {
       if (!fs.existsSync(fileRow.path)) {
-        return res.status(404).json({ error: "File path on disk not found: " + fileRow.path });
+        return res.status(404).json({ error: "File not found" });
       }
     const ext = path.extname(fileRow.filename).toLowerCase();
     let contentType = "application/octet-stream";
@@ -219,8 +239,13 @@ router.get("/files/download/:id", auth, (req: any, res: any) => {
 
 router.get("/files/text/:id", auth, (req: any, res: any) => {
   try {
-    const row = db.prepare(`SELECT ct.content, f.case_id FROM case_text ct JOIN files f ON f.id = ct.file_id WHERE ct.file_id = ?`).get(req.params.id) as any;
-    if (!row) return res.status(404).json({ error: "File text not found" });
+    const row = db.prepare(`
+      SELECT ct.content, f.case_id
+      FROM case_text ct
+      JOIN files f ON f.id = ct.file_id
+      WHERE ct.file_id = ? AND (f.is_deleted = 0 OR f.is_deleted IS NULL)
+    `).get(req.params.id) as any;
+    if (!row) return res.status(404).json({ error: "File not found" });
     req.params.caseId = row.case_id;
     return requireResourceAccess("record", "caseId")(req, res, () => {
     res.json({ text: row ? row.content : "" });
@@ -245,7 +270,7 @@ router.post("/documents/ai/ask", auth, async (req: any, res: any) => {
     let context = "";
     rows.forEach(r => context += (r.content || "") + "\n");
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = getConfiguredGeminiProvider()?.api_key || process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return res.status(500).json({ error: "Chưa cấu hình GEMINI_API_KEY trên máy chủ." });
     }
@@ -269,16 +294,31 @@ router.post("/documents/ai/ask", auth, async (req: any, res: any) => {
 router.post("/ai/summary", auth, async (req: any, res: any) => {
   try {
     const { caseId } = req.body;
+    if (
+      (typeof caseId !== "string" && typeof caseId !== "number")
+      || !String(caseId).trim()
+      || String(caseId).length > 128
+    ) {
+      return res.status(422).json({ error: "Mã hồ sơ không hợp lệ." });
+    }
+    if (!checkResourceAccess(req.user || req.session?.user, "record", String(caseId).trim())) {
+      return res.status(403).json({ error: "Bạn không có quyền truy cập hồ sơ này." });
+    }
+
     const rows: any[] = db.prepare(`
       SELECT content FROM case_text
       JOIN files ON case_text.file_id = files.id
       WHERE files.case_id = ? AND (files.is_deleted = 0 OR files.is_deleted IS NULL)
-    `).all(caseId);
+    `).all(String(caseId).trim());
+
+    if (rows.length === 0) {
+      return res.status(404).json({ error: "Hồ sơ chưa có tài liệu được trích xuất để tóm tắt." });
+    }
 
     let context = "";
     rows.forEach(r => context += (r.content || "") + "\n");
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = getConfiguredGeminiProvider()?.api_key || process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return res.status(500).json({ error: "Chưa cấu hình GEMINI_API_KEY trên máy chủ." });
     }

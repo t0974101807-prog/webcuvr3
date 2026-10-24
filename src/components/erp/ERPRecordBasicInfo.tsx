@@ -1,6 +1,8 @@
 import React from "react";
 import DatePickerInput from "../DatePickerInput";
 import { Combobox } from "../erp/ERPFormControls";
+import { getCanonicalCaseCode } from "../../utils/formatCaseCode";
+import { fetchApi } from "../../utils/api";
 
 type ComboboxOption = string | { label: string; value: string };
 
@@ -18,6 +20,7 @@ export type ERPRecordBasicInfoProps = {
   GENDER_OPTIONS: string[];
   records: any[];
   editingRecord: any;
+  isLitigationModule?: boolean;
 };
 
 export default function ERPRecordBasicInfo({
@@ -34,6 +37,7 @@ export default function ERPRecordBasicInfo({
   GENDER_OPTIONS,
   records,
   editingRecord,
+  isLitigationModule = false,
 }: ERPRecordBasicInfoProps) {
   return (
     <>
@@ -56,7 +60,7 @@ export default function ERPRecordBasicInfo({
             <label className="text-sm font-medium text-slate-700">Mã hồ sơ (Tự động)</label>
             <input
               type="text"
-              value={formData.id}
+              value={formData.code || getCanonicalCaseCode(formData)}
               readOnly
               disabled
               className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-slate-100 text-slate-500 cursor-not-allowed"
@@ -77,7 +81,7 @@ export default function ERPRecordBasicInfo({
             <label className="text-sm font-medium text-slate-700">Loại hồ sơ</label>
             <Combobox
               value={formData.category}
-              onChange={(val) => {
+              onChange={async (val) => {
                 const getCategoryPrefix = (cat: string) => {
                   if (globalRecordTypes && globalRecordTypes.length > 0) {
                     const match = globalRecordTypes.find((rt) => rt.type_name === cat);
@@ -113,18 +117,30 @@ export default function ERPRecordBasicInfo({
                 };
 
                 const prefix = getCategoryPrefix(val);
-                if (!editingRecord) {
+                if (!editingRecord && isLitigationModule) {
+                  try {
+                    const response = await fetchApi(`/api/cases/next-code?module=tranh_tung&caseType=${encodeURIComponent(val)}`, { credentials: "include" });
+                    if (!response.ok) throw new Error("Không thể lấy mã hồ sơ từ máy chủ.");
+                    const payload = await response.json();
+                    const code = payload.caseCode || payload.data?.generatedCode;
+                    if (!code) throw new Error(payload.error || "Máy chủ không trả về mã hồ sơ.");
+                    setFormData({ ...formData, category: val, code });
+                  } catch (error) {
+                    console.error("Không thể khởi tạo mã hồ sơ:", error);
+                    alert(error instanceof Error ? error.message : "Không thể lấy mã hồ sơ từ máy chủ.");
+                  }
+                } else if (!editingRecord) {
                   const year = new Date().getFullYear();
                   const stt = String(records.length + 1).padStart(3, "0");
-                  setFormData({ ...formData, category: val, id: `${prefix}-${year}-${stt}` });
+                  setFormData({ ...formData, category: val, code: `${prefix}-${year}-${stt}` });
                 } else {
-                  const parts = formData.id?.split("-");
-                  let newId = `${prefix}-${new Date().getFullYear()}-001`;
-                  if (parts && parts.length >= 2) {
+                  const parts = String(formData.code || getCanonicalCaseCode(formData)).split("-");
+                  let newCode = formData.code || getCanonicalCaseCode(formData);
+                  if (parts.length >= 3 && /^\d{4}$/.test(parts[1]) && /^\d+$/.test(parts[2])) {
                     parts[0] = prefix;
-                    newId = parts.join("-");
+                    newCode = parts.join("-");
                   }
-                  setFormData({ ...formData, category: val, id: newId });
+                  setFormData({ ...formData, category: val, code: newCode });
                 }
               }}
               options={globalRecordTypes && globalRecordTypes.length > 0 ? globalRecordTypes.map((rt) => rt.type_name) : ["Hình sự", "Dân sự", "Tư vấn", "Doanh nghiệp", "Đất đai", "Hành chính", "Lao động"]}

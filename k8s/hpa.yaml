@@ -10,8 +10,9 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: legal-os-api
-  minReplicas: 3
-  maxReplicas: 10
+  # SQLite is process-local; do not scale the API beyond one pod.
+  minReplicas: 1
+  maxReplicas: 1
   metrics:
     - type: Resource
       resource:

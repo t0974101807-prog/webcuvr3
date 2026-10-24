@@ -1,16 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { Edit2, QrCode, User, Briefcase, Activity, FileText, CheckCircle2, X, Copy, ExternalLink, Download, Printer, Settings, RefreshCw } from 'lucide-react';
 import QRCode from 'qrcode';
 import { fetchApi } from '../utils/api';
+import { getCanonicalCaseCode } from '../utils/formatCaseCode';
+import { dedupeRecordsById, filterLitigationRecords } from './erp/recordHelpers';
 
 interface QRProfileManagerProps {
   records: any[];
+  isLoadingRecords?: boolean;
+  recordsLoadError?: string | null;
   updateRecords: (records: any[]) => void;
   myPermissions?: any;
   user?: any;
 }
 
-export default function QRProfileManager({ records = [], updateRecords, myPermissions, user }: QRProfileManagerProps) {
+export default function QRProfileManager({ records = [], isLoadingRecords = false, recordsLoadError, updateRecords, myPermissions, user }: QRProfileManagerProps) {
   const canEdit = myPermissions ? myPermissions.editAllRecords : ['admin', 'director', 'deputyDirector', 'deputy_director', 'manager', 'manage', 'head_of_department'].includes(user?.role || '');
   const [showModal, setShowModal] = useState(false);
   const [editingProfile, setEditingProfile] = useState<any>(null);
@@ -19,10 +23,12 @@ export default function QRProfileManager({ records = [], updateRecords, myPermis
     status: '',
     workStatus: ''
   });
-  const [qrPreviewData, setQrPreviewData] = useState<{ id: string; name: string; qrUrl: string; url: string } | null>(null);
-  const [litigationRecords, setLitigationRecords] = useState<any[]>(records);
+  const [qrPreviewData, setQrPreviewData] = useState<{ id: string; caseCode: string; name: string; qrUrl: string; url: string } | null>(null);
+  const litigationRecords = useMemo(
+    () => dedupeRecordsById(filterLitigationRecords(records)),
+    [records]
+  );
   const [caseQrTokens, setCaseQrTokens] = useState<Record<string, string>>({});
-  const [loadingRecords, setLoadingRecords] = useState(false);
   const [copied, setCopied] = useState(false);
 
   // QR Style configuration states (persisted in localStorage)
@@ -84,26 +90,6 @@ export default function QRProfileManager({ records = [], updateRecords, myPermis
 
   useEffect(() => {
     let cancelled = false;
-    const loadLitigationRecords = async () => {
-      setLoadingRecords(true);
-      try {
-        const response = await fetchApi('/api/erp-records?activeTab=litigation&limit=100');
-        const payload = await response.json();
-        const fetched = Array.isArray(payload) ? payload : payload.data;
-        if (!cancelled && Array.isArray(fetched)) setLitigationRecords(fetched);
-      } catch (error) {
-        console.error('Không thể tải hồ sơ Tranh tụng cho QR:', error);
-        if (!cancelled) setLitigationRecords(records);
-      } finally {
-        if (!cancelled) setLoadingRecords(false);
-      }
-    };
-    loadLitigationRecords();
-    return () => { cancelled = true; };
-  }, [records]);
-
-  useEffect(() => {
-    let cancelled = false;
     const loadPaymentTokens = async () => {
       const entries = await Promise.all(litigationRecords.map(async (record) => {
         try {
@@ -137,10 +123,10 @@ export default function QRProfileManager({ records = [], updateRecords, myPermis
     return { qrUrl, url };
   };
 
-  const handleShowQR = async (id: string, name: string) => {
+  const handleShowQR = async (id: string, caseCode: string, name: string) => {
     try {
       const { qrUrl, url } = await generateQRUrl(id, qrSize, qrMargin, qrColor);
-      setQrPreviewData({ id, name, qrUrl, url });
+      setQrPreviewData({ id, caseCode, name, qrUrl, url });
     } catch (error) {
       console.error(error);
     }
@@ -213,7 +199,7 @@ export default function QRProfileManager({ records = [], updateRecords, myPermis
       doc.write(`
         <html>
           <head>
-            <title>In mã QR Tra cứu - ${qrPreviewData.id}</title>
+            <title>In mã QR Tra cứu - ${qrPreviewData.caseCode}</title>
             <style>
               body {
                 display: flex;
@@ -274,7 +260,7 @@ export default function QRProfileManager({ records = [], updateRecords, myPermis
           </head>
           <body>
             <div class="container">
-              <div class="id">MÃ HỒ SƠ: ${qrPreviewData.id}</div>
+              <div class="id">MÃ HỒ SƠ: ${qrPreviewData.caseCode}</div>
               <h2>${qrPreviewData.name}</h2>
               <p>Quét mã QR để tra cứu tiến độ hồ sơ</p>
               <img src="${qrPreviewData.qrUrl}" />
@@ -348,8 +334,10 @@ export default function QRProfileManager({ records = [], updateRecords, myPermis
             </tr>
           </thead>
           <tbody>
-            {loadingRecords ? (
+            {isLoadingRecords ? (
               <tr><td colSpan={6} className="p-6 text-center text-slate-500 dark:text-slate-400">Đang đồng bộ hồ sơ Tranh tụng...</td></tr>
+            ) : recordsLoadError ? (
+              <tr><td colSpan={6} role="alert" className="p-6 text-center text-rose-600 dark:text-rose-400">{recordsLoadError}</td></tr>
             ) : litigationRecords.length === 0 && (
               <tr><td colSpan={6} className="p-6 text-center text-slate-500 dark:text-slate-400">Chưa có hồ sơ nào trong hệ thống.</td></tr>
             )}
@@ -357,7 +345,8 @@ export default function QRProfileManager({ records = [], updateRecords, myPermis
               <tr key={p.id} className="border-b border-slate-100 dark:border-slate-850 hover:bg-slate-50 dark:hover:bg-slate-950/45 transition-colors">
                 <td className="p-4 text-slate-500 dark:text-slate-400 font-mono text-sm">{index + 1}</td>
                 <td className="p-4">
-                  <div className="font-bold text-slate-700 dark:text-slate-300">{p.id}</div>
+                  <div className="font-bold text-slate-700 dark:text-slate-300">{getCanonicalCaseCode(p)}</div>
+                  <div className="text-xs font-mono text-slate-500 dark:text-slate-400">Mã hệ thống: {p.systemId || p.id || "—"}</div>
                   <div className="text-xs text-slate-400 dark:text-slate-500">{p.date}</div>
                 </td>
                 <td className="p-4">
@@ -386,7 +375,7 @@ export default function QRProfileManager({ records = [], updateRecords, myPermis
                 </td>
                 <td className="p-4 text-right">
                   <div className="flex justify-end gap-2">
-                    <button onClick={() => handleShowQR(p.id, p.client || p.id)} className="p-2 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg tooltip-btn" title="QR Code">
+                    <button onClick={() => handleShowQR(String(p.id || ""), getCanonicalCaseCode(p), p.client || "Hồ sơ chưa cấp mã")} className="p-2 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg tooltip-btn" title="QR Code">
                       <QrCode size={18} />
                     </button>
                     {canEdit && (
@@ -407,7 +396,7 @@ export default function QRProfileManager({ records = [], updateRecords, myPermis
         <div className="fixed inset-0 bg-slate-900/50 dark:bg-slate-950/70 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
           <div className="bg-white dark:bg-slate-900 rounded-xl shadow-xl w-full max-w-xl overflow-hidden flex flex-col max-h-[90vh] border border-slate-200 dark:border-slate-800 transition-all animate-in zoom-in-95 duration-200">
             <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center bg-slate-50 dark:bg-slate-950">
-              <h3 className="font-bold text-lg text-slate-800 dark:text-slate-200">Cập nhật Tiến độ cho {editingProfile.id}</h3>
+              <h3 className="font-bold text-lg text-slate-800 dark:text-slate-200">Cập nhật Tiến độ cho {getCanonicalCaseCode(editingProfile)}</h3>
               <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 font-bold text-xl">&times;</button>
             </div>
             
@@ -499,7 +488,7 @@ export default function QRProfileManager({ records = [], updateRecords, myPermis
               {/* Left Side: Real-time QR Preview Frame */}
               <div className="md:col-span-6 flex flex-col items-center text-center p-6 bg-slate-50 dark:bg-slate-950 rounded-2xl border border-slate-100 dark:border-slate-850 shadow-inner">
                 <div className="bg-white/80 dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-200/60 dark:border-slate-800 mb-4 font-mono text-xs text-slate-500 dark:text-slate-400 tracking-wider">
-                  MÃ HỒ SƠ: <span className="font-bold text-slate-800 dark:text-slate-200">{qrPreviewData.id}</span>
+                  MÃ HỒ SƠ: <span className="font-bold text-slate-800 dark:text-slate-200">{qrPreviewData.caseCode}</span>
                 </div>
                 <h4 className="font-bold text-slate-800 dark:text-slate-100 text-base mb-1 truncate max-w-xs">{qrPreviewData.name}</h4>
                 <p className="text-xs text-slate-400 dark:text-slate-500 max-w-xs mb-6">Khách quét mã này để nhận diện và tra cứu tiến độ</p>

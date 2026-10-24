@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { jsPDF } from "jspdf";
 import html2canvas from "html2canvas";
+import DOMPurify from "dompurify";
 import DocumentExporter from "./DocumentExporter";
 
 interface LegalDoc {
@@ -690,7 +691,7 @@ export default function LegalDocumentsManager({
         const uploadData = new FormData();
         uploadData.append("file", file);
 
-        const response = await fetch("/api/legal_documents/parse-file", {
+        const response = await fetchApi("/api/legal_documents/parse-file", {
           method: "POST",
           body: uploadData,
         });
@@ -967,7 +968,7 @@ export default function LegalDocumentsManager({
     setIsExporting(true);
     try {
       const element = document.createElement("div");
-      element.innerHTML = `
+      element.innerHTML = DOMPurify.sanitize(`
         <div style="padding: 40px; font-family: 'Times New Roman', serif; width: 800px; background: white; color: black;">
           <div style="text-align: center; border-bottom: 2px solid #1e3a8a; padding-bottom: 20px; margin-bottom: 30px;">
             <h1 style="color: #1e3a8a; font-size: 28px; font-weight: bold; margin: 0; text-transform: uppercase;">CÔNG TY LUẬT ÁNH DƯƠNG</h1>
@@ -1013,7 +1014,7 @@ export default function LegalDocumentsManager({
             <p style="margin: 60px 0 0 0; font-weight: bold;">${user?.name || user?.username || "Quản trị viên"}</p>
           </div>
         </div>
-      `;
+      `);
 
       element.style.position = "absolute";
       element.style.left = "-9999px";
@@ -1057,7 +1058,7 @@ export default function LegalDocumentsManager({
     setIsExporting(true);
     try {
       const element = document.createElement("div");
-      element.innerHTML = `
+      element.innerHTML = DOMPurify.sanitize(`
         <div style="padding: 40px; font-family: 'Times New Roman', serif; width: 800px; background: white; color: black;">
           <div style="text-align: center; border-bottom: 2px solid #1e3a8a; padding-bottom: 20px; margin-bottom: 30px;">
             <h1 style="color: #1e3a8a; font-size: 28px; font-weight: bold; margin: 0; text-transform: uppercase;">CÔNG TY LUẬT ÁNH DƯƠNG</h1>
@@ -1096,7 +1097,7 @@ export default function LegalDocumentsManager({
             <p style="margin: 60px 0 0 0; font-weight: bold;">${user?.name || user?.username || "Quản trị viên"}</p>
           </div>
         </div>
-      `;
+      `);
 
       element.style.position = "absolute";
       element.style.left = "-9999px";

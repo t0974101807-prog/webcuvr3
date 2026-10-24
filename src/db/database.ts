@@ -1,10 +1,14 @@
 import Database from "better-sqlite3";
 import fs from "fs";
+import path from "path";
 import bcrypt from "bcrypt";
 import { findUniqueQaStaff } from "../utils/qualityAssurance";
+import { requireInitialAdminPassword } from "../utils/initialCredentials";
+import { initializeDocumentRegistrySchema } from "../modules/document_registry/documentRegistrySchema";
 
-// In Cloud Run or production environments without a writable volume, we must write to /tmp
-const dbPath = process.env.NODE_ENV === "production" ? "/tmp/lawfirm.db" : "lawfirm.db";
+const sqliteDataDir = process.env.SQLITE_DATA_DIR || (process.env.NODE_ENV === "production" ? "/tmp/data" : process.cwd());
+fs.mkdirSync(sqliteDataDir, { recursive: true });
+const dbPath = process.env.SQLITE_DB_PATH || path.join(sqliteDataDir, "lawfirm.db");
 
 let db: Database.Database;
 try {
@@ -43,6 +47,41 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS evaluations(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, month INTEGER, year INTEGER, rating TEXT, bonus_amount INTEGER, notes TEXT);
   CREATE TABLE IF NOT EXISTS files(id TEXT, case_id TEXT, filename TEXT, path TEXT);
   CREATE TABLE IF NOT EXISTS case_text(file_id TEXT, content TEXT);
+  CREATE TABLE IF NOT EXISTS meeting_minutes(
+    id TEXT PRIMARY KEY,
+    case_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    source_filename TEXT NOT NULL,
+    created_by INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_meeting_minutes_case_created
+    ON meeting_minutes(case_id, created_at DESC);
+  CREATE TABLE IF NOT EXISTS meeting_appointments (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    room_name TEXT NOT NULL UNIQUE,
+    starts_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'scheduled',
+    created_by INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_meeting_appointments_due
+    ON meeting_appointments(status, starts_at);
+  CREATE TABLE IF NOT EXISTS meeting_appointment_participants (
+    appointment_id TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    PRIMARY KEY (appointment_id, user_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_meeting_appointment_participants_user
+    ON meeting_appointment_participants(user_id, appointment_id);
+  CREATE TABLE IF NOT EXISTS meeting_appointment_notification_deliveries (
+    appointment_id TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    notification_id TEXT NOT NULL UNIQUE,
+    PRIMARY KEY (appointment_id, user_id)
+  );
   CREATE TABLE IF NOT EXISTS court_schedule(id TEXT, case_id TEXT, date TEXT, location TEXT, note TEXT);
   CREATE TABLE IF NOT EXISTS tasks(id TEXT, employee_id TEXT, title TEXT, deadline TEXT, status TEXT);
   CREATE TABLE IF NOT EXISTS invoices(id TEXT, client_id TEXT, case_id TEXT, amount INTEGER, status TEXT, created TEXT);
@@ -100,6 +139,11 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS visitor_stats(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT UNIQUE, visitors INTEGER DEFAULT 0, page_views INTEGER DEFAULT 0, chats INTEGER DEFAULT 0);
   CREATE TABLE IF NOT EXISTS record_types(id INTEGER PRIMARY KEY AUTOINCREMENT, type_code TEXT, type_name TEXT, description TEXT, display_color TEXT, active INTEGER DEFAULT 1);
   CREATE TABLE IF NOT EXISTS erp_records(id TEXT PRIMARY KEY, data TEXT);
+  CREATE TRIGGER IF NOT EXISTS cleanup_meeting_minutes_after_case_delete
+  AFTER DELETE ON erp_records
+  BEGIN
+    DELETE FROM meeting_minutes WHERE case_id = OLD.id;
+  END;
   CREATE TABLE IF NOT EXISTS recycle_bin (id TEXT PRIMARY KEY, master_id TEXT, masterId TEXT, systemId TEXT, originalId TEXT, original_table TEXT, data TEXT, deleted_at TEXT, deleted_by TEXT, reason TEXT, previous_status TEXT);
   CREATE TABLE IF NOT EXISTS gmail_accounts (email TEXT PRIMARY KEY, pass TEXT, recovery TEXT, proxy TEXT, phone TEXT, status TEXT, created_at TEXT);
   CREATE TABLE IF NOT EXISTS system_events (
@@ -120,6 +164,10 @@ db.exec(`
     color TEXT,
     icon TEXT,
     created_by TEXT,
+    created_by_id TEXT,
+    participants TEXT DEFAULT '[]',
+    case_id TEXT,
+    case_code TEXT,
     updated_at TEXT
   );
   CREATE TABLE IF NOT EXISTS system_notifications (
@@ -136,6 +184,21 @@ db.exec(`
     displaySendTo TEXT,
     created_at TEXT
   );
+  CREATE TABLE IF NOT EXISTS system_notification_user_state (
+    item_type TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    read_at TEXT,
+    dismissed_at TEXT,
+    PRIMARY KEY (item_type, item_id, user_id)
+  );
+  CREATE TABLE IF NOT EXISTS system_event_reminder_deliveries (
+    event_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    reminder_at TEXT NOT NULL,
+    notification_id TEXT NOT NULL UNIQUE,
+    PRIMARY KEY (event_id, user_id)
+  );
   CREATE TABLE IF NOT EXISTS legal_documents_history (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT, doc_name TEXT, user TEXT, time TEXT);
   CREATE TABLE IF NOT EXISTS role_permissions (
     role TEXT PRIMARY KEY,
@@ -150,7 +213,9 @@ db.exec(`
     editPersonalRecords INTEGER DEFAULT 0,
     manageEvents INTEGER DEFAULT 0,
     manageLegalDocs INTEGER DEFAULT 0,
-    viewEventHistory INTEGER DEFAULT 0
+    viewEventHistory INTEGER DEFAULT 0,
+    manageHR INTEGER DEFAULT 0,
+    createUserAccounts INTEGER DEFAULT 0
   );
 
   CREATE TABLE IF NOT EXISTS firestore_sync_outbox(
@@ -177,7 +242,15 @@ db.exec(`
     created_at TEXT, 
     is_read INTEGER DEFAULT 0
   );
-  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, password TEXT, name TEXT, role TEXT, title TEXT, staff_code TEXT, branch TEXT, start_date TEXT, contract_type TEXT, contract_sign_date TEXT, salary TEXT, bonus TEXT, avatar TEXT, phone TEXT, email TEXT, dob TEXT, gender TEXT, address TEXT, case_id TEXT, manager_id TEXT, practice_areas TEXT, account_type TEXT DEFAULT 'INTERNAL');
+  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, password TEXT, name TEXT, role TEXT, title TEXT, staff_code TEXT, branch TEXT, start_date TEXT, contract_type TEXT, contract_sign_date TEXT, salary TEXT, bonus TEXT, avatar TEXT, phone TEXT, email TEXT, dob TEXT, gender TEXT, address TEXT, case_id TEXT, manager_id TEXT, practice_areas TEXT, account_type TEXT DEFAULT 'INTERNAL', password_reset_required INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS app_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+  CREATE TABLE IF NOT EXISTS account_login_sessions (
+    user_id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL UNIQUE,
+    expires_at INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_account_login_sessions_expiry ON account_login_sessions(expires_at);
   CREATE TABLE IF NOT EXISTS legal_documents(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT,
@@ -213,7 +286,8 @@ db.exec(`
     type TEXT,
     notes TEXT,
     status TEXT DEFAULT 'pending',
-    created_at TEXT
+    created_at TEXT,
+    client_user_id INTEGER
   );
 
   CREATE TABLE IF NOT EXISTS offices (
@@ -358,10 +432,12 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS hr_shifts (
     id TEXT PRIMARY KEY,
+    code TEXT,
     shift_name TEXT,
     start_time TEXT,
     end_time TEXT,
     break_time TEXT,
+    sort_order INTEGER DEFAULT 0,
     late_allowance INTEGER DEFAULT 15,
     early_allowance INTEGER DEFAULT 15,
     working_days TEXT DEFAULT 'Mon-Fri'
@@ -616,6 +692,39 @@ db.exec(`
     description TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS finance_credit_accounts (
+    id TEXT PRIMARY KEY,
+    counterparty_id TEXT,
+    counterparty_name TEXT NOT NULL,
+    credit_type TEXT NOT NULL,
+    credit_limit INTEGER NOT NULL DEFAULT 0,
+    utilized_amount INTEGER NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT 'VND',
+    status TEXT NOT NULL DEFAULT 'active',
+    approved_by TEXT,
+    approved_at TEXT,
+    expires_at TEXT,
+    notes TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS finance_credit_transactions (
+    id TEXT PRIMARY KEY,
+    credit_account_id TEXT NOT NULL,
+    transaction_type TEXT NOT NULL,
+    amount INTEGER NOT NULL DEFAULT 0,
+    reference_id TEXT,
+    status TEXT NOT NULL DEFAULT 'posted',
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (credit_account_id) REFERENCES finance_credit_accounts(id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_credit_accounts_status ON finance_credit_accounts(status);
+  CREATE INDEX IF NOT EXISTS idx_credit_transactions_account ON finance_credit_transactions(credit_account_id);
+
   CREATE TABLE IF NOT EXISTS tax_reports (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     period TEXT,
@@ -695,6 +804,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS quality_assurance_evaluations (
     id TEXT PRIMARY KEY,
     call_id TEXT,
+    staff_user_id TEXT,
     staff_name TEXT,
     score TEXT,
     has_violation INTEGER DEFAULT 0,
@@ -814,6 +924,28 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_cost_approvals_status ON cost_approvals(status);
 `);
 
+initializeDocumentRegistrySchema(db);
+
+const appointmentColumns = db.pragma("table_info(appointments)") as { name: string }[];
+if (!appointmentColumns.some(column => column.name === "client_user_id")) {
+  db.exec("ALTER TABLE appointments ADD COLUMN client_user_id INTEGER");
+}
+db.exec("CREATE INDEX IF NOT EXISTS idx_appointments_client_user_id ON appointments(client_user_id)");
+
+const systemEventColumns = db.pragma("table_info(system_events)") as { name: string }[];
+if (!systemEventColumns.some(column => column.name === "created_by_id")) {
+  db.exec("ALTER TABLE system_events ADD COLUMN created_by_id TEXT");
+}
+if (!systemEventColumns.some(column => column.name === "participants")) {
+  db.exec("ALTER TABLE system_events ADD COLUMN participants TEXT DEFAULT '[]'");
+}
+if (!systemEventColumns.some(column => column.name === "case_id")) {
+  db.exec("ALTER TABLE system_events ADD COLUMN case_id TEXT");
+}
+if (!systemEventColumns.some(column => column.name === "case_code")) {
+  db.exec("ALTER TABLE system_events ADD COLUMN case_code TEXT");
+}
+
 // Add custom commission rate columns to users table
 try {
   db.prepare("ALTER TABLE users ADD COLUMN commission_percent INTEGER DEFAULT 5").run();
@@ -825,6 +957,35 @@ try {
   db.prepare("ALTER TABLE users ADD COLUMN bonus_completion_percent INTEGER DEFAULT 10").run();
 } catch (e) {
   // Column might already exist
+}
+
+const hasCaseTextFts = Boolean(
+  db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'case_text_fts'").get(),
+);
+db.exec(`
+  CREATE VIRTUAL TABLE IF NOT EXISTS case_text_fts
+  USING fts5(content, content='case_text', content_rowid='rowid');
+
+  CREATE TRIGGER IF NOT EXISTS trg_case_text_fts_insert
+  AFTER INSERT ON case_text BEGIN
+    INSERT INTO case_text_fts(rowid, content) VALUES (new.rowid, new.content);
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS trg_case_text_fts_delete
+  AFTER DELETE ON case_text BEGIN
+    INSERT INTO case_text_fts(case_text_fts, rowid, content)
+    VALUES ('delete', old.rowid, old.content);
+  END;
+
+  CREATE TRIGGER IF NOT EXISTS trg_case_text_fts_update
+  AFTER UPDATE ON case_text BEGIN
+    INSERT INTO case_text_fts(case_text_fts, rowid, content)
+    VALUES ('delete', old.rowid, old.content);
+    INSERT INTO case_text_fts(rowid, content) VALUES (new.rowid, new.content);
+  END;
+`);
+if (!hasCaseTextFts) {
+  db.exec("INSERT INTO case_text_fts(case_text_fts) VALUES ('rebuild')");
 }
 
 // Add contract_sign_date column if it doesn't exist
@@ -867,6 +1028,11 @@ try {
 } catch (e) {
   // Column might already exist
 }
+try {
+  db.prepare("ALTER TABLE users ADD COLUMN password_reset_required INTEGER NOT NULL DEFAULT 0").run();
+} catch (e) {
+  // Column might already exist
+}
 
 // Add practice_areas column if it doesn't exist
 try {
@@ -898,13 +1064,21 @@ const unlinkedQaEvaluations = db.prepare(`
   SELECT id, staff_name FROM quality_assurance_evaluations
   WHERE staff_user_id IS NULL AND staff_name IS NOT NULL
 `).all() as { id: string; staff_name: string }[];
-const linkQaEvaluationToStaff = db.prepare(
-  "UPDATE quality_assurance_evaluations SET staff_user_id = ? WHERE id = ? AND staff_user_id IS NULL",
-);
+const linkQaEvaluationToStaff = db.prepare(`
+  UPDATE quality_assurance_evaluations SET staff_user_id = ? WHERE id = ? AND staff_user_id IS NULL
+`);
 for (const evaluation of unlinkedQaEvaluations) {
   const staff = findUniqueQaStaff(evaluation.staff_name, qaStaff);
   if (staff) linkQaEvaluationToStaff.run(String(staff.id), evaluation.id);
 }
+
+try {
+  db.prepare("ALTER TABLE hr_shifts ADD COLUMN code TEXT").run();
+} catch (e) {}
+try {
+  db.prepare("ALTER TABLE hr_shifts ADD COLUMN sort_order INTEGER DEFAULT 0").run();
+} catch (e) {}
+db.prepare("UPDATE hr_shifts SET code = id WHERE code IS NULL OR code = ''").run();
 
 // Database-level guard: the canonical admin account cannot be deleted or demoted.
 db.exec(`
@@ -1096,7 +1270,8 @@ const casesColumns = [
   'deleted_by TEXT',
   'delete_reason TEXT',
   'domain_type TEXT',
-  'domain_name TEXT'
+  'domain_name TEXT',
+  'code TEXT'
 ];
 for (const colDef of casesColumns) {
   try {
@@ -1132,7 +1307,18 @@ const permColumns = [
   'editPersonalRecords',
   'manageEvents',
   'manageLegalDocs',
-  'viewEventHistory'
+  'viewEventHistory',
+  'manageHR',
+  'createUserAccounts',
+  'readDocumentRegistry',
+  'createDocumentRegistryDraft',
+  'registerDocument',
+  'exportDocumentRegistry',
+  'manageDocumentTypes',
+  'requestDocumentEdit',
+  'approveDocumentEdit',
+  'editAuthorizedDocument',
+  'cancelRegisteredDocument'
 ];
 for (const col of permColumns) {
   try {
@@ -1585,18 +1771,28 @@ const seedData = () => {
     insertOffice.run("Chi nhánh Hải Phòng", "Hải Phòng", "north", "Số 30 Đường Trần Nguyên Hãn, Phường Lê Chân, TP. Hải Phòng", "1900 3330", "info@anhduonglaw.vn", "https://maps.google.com/?q=30+Tran+Nguyen+Han+Le+Chan+Hai+Phong", 0, 20.8449, 106.6881);
   }
 
-  const adminPassword = process.env.ADMIN_INITIAL_PASSWORD || "Abcd@12345";
-  const adminPasswordHash = bcrypt.hashSync(adminPassword, 12);
   const adminExists = db.prepare("SELECT id, password FROM users WHERE username = 'admin' OR role = 'admin' ORDER BY CASE WHEN username = 'admin' THEN 0 ELSE 1 END, id LIMIT 1").get() as { id?: number; password?: string } | undefined;
-  if (!adminExists) {
-    db.prepare("INSERT INTO users (username, password, name, role, staff_code, title, branch, salary, practice_areas, account_type, known_devices, login_failures, locked_until) VALUES (?, ?, 'Quản trị viên', 'admin', 'QTV001', '', 'Trụ sở chính', '0', 'ban_giam_doc', 'INTERNAL', '[]', 0, NULL)").run('admin', adminPasswordHash);
+  const hasValidAdminPassword = Boolean(adminExists?.password && /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(adminExists.password));
+  if (!adminExists || !hasValidAdminPassword) {
+    const adminPassword = requireInitialAdminPassword(process.env.ADMIN_INITIAL_PASSWORD);
+    const adminPasswordHash = bcrypt.hashSync(adminPassword, 12);
+    if (adminExists) {
+      db.prepare("UPDATE users SET username = 'admin', name = 'Quản trị viên', role = 'admin', password = ?, title = '', practice_areas = 'ban_giam_doc', salary = '0', branch = 'Trụ sở chính', account_type = 'INTERNAL' WHERE id = ?").run(adminPasswordHash, adminExists.id);
+    } else {
+      db.prepare("INSERT INTO users (username, password, name, role, staff_code, title, branch, salary, practice_areas, account_type, known_devices, login_failures, locked_until) VALUES (?, ?, 'Quản trị viên', 'admin', 'QTV001', '', 'Trụ sở chính', '0', 'ban_giam_doc', 'INTERNAL', '[]', 0, NULL)").run('admin', adminPasswordHash);
+    }
   } else {
-    // Keep the protected account canonical without resetting its password on every restart.
-    const passwordUpdate = adminExists.password && /^\$2[aby]\$/.test(adminExists.password)
-      ? adminExists.password
-      : adminPasswordHash;
-    db.prepare("UPDATE users SET username = 'admin', name = 'Quản trị viên', role = 'admin', password = ?, title = '', practice_areas = 'ban_giam_doc', salary = '0', branch = 'Trụ sở chính', account_type = 'INTERNAL' WHERE id = ?").run(passwordUpdate, adminExists.id);
+    db.prepare("UPDATE users SET username = 'admin', name = 'Quản trị viên', role = 'admin', title = '', practice_areas = 'ban_giam_doc', salary = '0', branch = 'Trụ sở chính', account_type = 'INTERNAL' WHERE id = ?").run(adminExists.id);
   }
+  const adminPasswordRotation = "force-existing-admin-password-reset-v1";
+  const rotationAlreadyApplied = db.prepare("SELECT 1 FROM app_migrations WHERE id = ?").get(adminPasswordRotation);
+  if (!rotationAlreadyApplied) {
+    if (adminExists) {
+      db.prepare("UPDATE users SET password_reset_required = 1 WHERE username = 'admin' OR role = 'admin'").run();
+    }
+    db.prepare("INSERT INTO app_migrations (id) VALUES (?)").run(adminPasswordRotation);
+  }
+  delete process.env.ADMIN_INITIAL_PASSWORD;
 
   // Khôi phục đồng bộ lập tức cho dữ liệu hiện có trong CSDL thực tế
   try {
@@ -1608,15 +1804,6 @@ const seedData = () => {
     `).run();
   } catch (e) {
     console.error("Lỗi đồng bộ lương Quản trị viên:", e);
-  }
-
-  // Luôn đảm bảo có các tài khoản nhân sự / luật sư thực tế
-  const staffUsersCount = db.prepare("SELECT COUNT(*) as count FROM users WHERE role != 'client'").get() as { count: number };
-  if (staffUsersCount.count <= 1) {
-    const insertStaff = db.prepare("INSERT OR IGNORE INTO users (username, password, name, role, staff_code, title, branch, salary) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-    insertStaff.run("ls_tranvanbao", "Abcd@12345", "Luật sư Trần Văn Bảo", "staff", "NV002", "Luật sư", "Hội sở", "25000000");
-    insertStaff.run("cv_nguyenhainguyet", "Abcd@12345", "Chuyên viên Nguyễn Hải Nguyệt", "staff", "NV003", "Chuyên viên pháp lý", "Chi nhánh Hà Nội", "18000000");
-    insertStaff.run("ls_phamhoanglong", "Abcd@12345", "Luật sư Phạm Hoàng Long", "staff", "NV004", "Luật sư", "Chi nhánh TP.HCM", "22000000");
   }
 
   // Khôi phục, cập nhật chức vụ của nhân viên theo đúng danh mục chức vụ hệ thống
@@ -1645,13 +1832,6 @@ const seedData = () => {
     insertType.run("DN", "Doanh nghiệp & Đầu tư", "Tư vấn thành lập, sáp nhập, giải thể doanh nghiệp, xin giấy phép con, dự án đầu tư...", "bg-indigo-500", 1);
     insertType.run("TV", "Tư vấn pháp luật", "Cung cấp dịch vụ tư vấn pháp lý thường xuyên, soạn thảo hợp đồng, di chúc, rà soát văn bản...", "bg-blue-500", 1);
     insertType.run("K", "Khác", "Các dịch vụ pháp lý và vụ việc khác không thuộc các phân loại trên...", "bg-gray-500", 1);
-  }
-
-  const gmailAccountsCount = db.prepare("SELECT COUNT(*) as count FROM gmail_accounts").get() as { count: number };
-  if (gmailAccountsCount.count === 0) {
-    const insertGmail = db.prepare("INSERT INTO gmail_accounts (email, pass, recovery, proxy, phone, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
-    insertGmail.run("anhduong.legal.01@gmail.com", "AdL@2026_x89", "recovery.ad01@anhduonglaw.vn", "103.142.14.88:1080", "+84918239401", "Active", "2026-08-14 14:20");
-    insertGmail.run("anhduong.legal.02@gmail.com", "Sec#Lawyer2026", "recovery.ad02@anhduonglaw.vn", "194.28.112.44:8080", "+84988776655", "Active", "2026-08-14 16:45");
   }
 
   const chatChannelsCount = db.prepare("SELECT COUNT(*) as count FROM chat_channels").get() as { count: number };
@@ -1692,17 +1872,7 @@ const seedData = () => {
     console.warn("Cleanup of mock records error:", e);
   }
 
-  // Clear simulated finance data as requested
-  try {
-    db.prepare("DELETE FROM finance_transactions").run();
-    db.prepare("DELETE FROM company_assets").run();
-    db.prepare("DELETE FROM company_debts").run();
-    db.prepare("DELETE FROM tax_reports").run();
-    db.prepare("DELETE FROM budget_plans").run();
-    db.prepare("DELETE FROM salary_payment_orders").run();
-  } catch (err) {
-    console.warn("Clearing finance tables error:", err);
-  }
+  // Financial tables may contain live records; startup must not clear them wholesale.
 
   // Do not seed evaluations and monthly payrolls for deleted simulated users
 
@@ -1888,8 +2058,8 @@ const seedData = () => {
   }
 
   const insertPerm = db.prepare(`
-    INSERT OR IGNORE INTO role_permissions (role, manageUsers, viewAllRecords, editAllRecords, deleteRecords, viewReports, manageWeb, manageFinance, viewPersonalRecords, editPersonalRecords, manageEvents, manageLegalDocs, viewEventHistory)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT OR IGNORE INTO role_permissions (role, manageUsers, viewAllRecords, editAllRecords, deleteRecords, viewReports, manageWeb, manageFinance, viewPersonalRecords, editPersonalRecords, manageEvents, manageLegalDocs, viewEventHistory, manageHR, createUserAccounts)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   
   const initialPermissions: Record<string, any> = {
@@ -1910,10 +2080,11 @@ const seedData = () => {
     consultant: { manageUsers: 0, viewAllRecords: 1, editAllRecords: 0, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 0, manageLegalDocs: 0, viewEventHistory: 0 },
     uploader: { manageUsers: 0, viewAllRecords: 1, editAllRecords: 1, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 0, manageLegalDocs: 0, viewEventHistory: 0 },
     user: { manageUsers: 0, viewAllRecords: 0, editAllRecords: 0, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 0, manageLegalDocs: 0, viewEventHistory: 0 },
+    hr_admin: { manageUsers: 0, viewAllRecords: 0, editAllRecords: 0, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 0, editPersonalRecords: 0, manageEvents: 0, manageLegalDocs: 0, viewEventHistory: 0, manageHR: 1, createUserAccounts: 1 },
   };
 
   for (const [role, perms] of Object.entries(initialPermissions)) {
-    insertPerm.run(role, perms.manageUsers, perms.viewAllRecords, perms.editAllRecords, perms.deleteRecords, perms.viewReports, perms.manageWeb, perms.manageFinance, perms.viewPersonalRecords, perms.editPersonalRecords, perms.manageEvents, perms.manageLegalDocs, perms.viewEventHistory);
+    insertPerm.run(role, perms.manageUsers, perms.viewAllRecords, perms.editAllRecords, perms.deleteRecords, perms.viewReports, perms.manageWeb, perms.manageFinance, perms.viewPersonalRecords, perms.editPersonalRecords, perms.manageEvents, perms.manageLegalDocs, perms.viewEventHistory, perms.manageHR || 0, perms.createUserAccounts || 0);
   }
 
   // Forced check to guarantee controller role has full permissions set to 1
@@ -2163,6 +2334,22 @@ const seedData = () => {
 };
 
 seedData();
+
+// Migrate legacy plaintext account passwords once while preserving login behavior.
+try {
+  const legacyUsers = db.prepare("SELECT id, password FROM users WHERE password IS NOT NULL AND password <> ''").all() as { id: number; password: string }[];
+  const migratePasswords = db.transaction(() => {
+    for (const account of legacyUsers) {
+      if (!/^\$2[aby]\$\d{2}\$/.test(account.password)) {
+        db.prepare("UPDATE users SET password = ?, password_reset_required = 1 WHERE id = ?")
+          .run(bcrypt.hashSync(account.password, 12), account.id);
+      }
+    }
+  });
+  migratePasswords();
+} catch (err) {
+  console.error("Failed to migrate legacy account password hashes:", err);
+}
 
 // We no longer clean up or delete non-admin users on startup to ensure full login and session persistence.
 // Try to preserve all registered or synced users in both local SQLite and Firestore.

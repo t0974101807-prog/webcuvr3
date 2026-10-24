@@ -50,8 +50,8 @@ React UI
 | Browser back/forward | `popstate` calls `handleRoute` | No server API | None | View state follows path after browser navigation | `WORKING` | `src/App.tsx` |
 | Unknown path | Falls through to `landing` | None | None | Unknown route renders landing view | `WORKING` | `src/App.tsx` |
 | QR route | `/qr/...` sets `qrId` from path segment | `QRProfileViewer` owns subsequent data loading | Route itself does not require `currentUser` | QR viewer renders without login gate | `PARTIAL` | `src/App.tsx` |
-| Direct `/admin` access | If no `currentUser`, login prompt is rendered; if any user exists, `AdminDashboard` is rendered | Admin APIs perform their own checks selectively | App-level branch checks login, not admin role | A logged-in non-admin can reach the AdminDashboard component; backend enforcement must be checked per action | `PARTIAL` | `src/App.tsx`, `src/components/AdminDashboard.tsx`, `src/middleware/auth.ts` |
-| Direct `/erp` access | If no `currentUser`, login prompt is rendered; otherwise `ERP` is rendered | ERP performs many API calls | App-level branch checks login, not role compatibility | A client user can be routed to ERP by manually opening `/erp`; no App-level client-role redirect is visible | `PARTIAL` | `src/App.tsx` |
+| Direct `/admin` access | If no user is restored, login prompt is rendered; otherwise the router checks the existing admin-role allowlist before rendering `AdminDashboard` | Admin APIs perform their own checks selectively | App-level role guard redirects external users to Client Portal and other non-admin users to ERP | The direct route no longer renders the AdminDashboard for a non-admin; backend enforcement must still be checked per action | `PARTIAL` | `src/App.tsx`, `src/components/AdminDashboard.tsx`, `src/middleware/auth.ts` |
+| Direct `/erp` access | If no user is restored, login prompt is rendered; otherwise the router checks the account type and normalized role before rendering `ERP` | ERP performs many API calls | App-level role guard redirects external users to Client Portal | A client account cannot render ERP through a manually opened `/erp` route; server-side data authorization remains a separate boundary | `PARTIAL` | `src/App.tsx` |
 | Direct `/client-portal` access | If no `currentUser`, login prompt is rendered; otherwise `ClientPortal` is rendered | ClientPortal checks `user.role` internally and falls back to `ClientManagement` for non-client users | App-level branch checks login, component checks role | Portal has a component-level role guard, but route ownership is split between App and ClientPortal | `PARTIAL` | `src/App.tsx`, `src/components/ClientPortal.tsx` |
 
 ### Route ownership note
@@ -274,7 +274,7 @@ The `require is not defined` failure did not recur. Firestore quota warnings rem
 
 | Group | Status | Next evidence required |
 |---|---|---|
-| App/auth/routing | Partial audit complete | Verify direct-route role enforcement and admin API boundaries |
+| App/auth/routing | Partial audit complete | Verify server-side admin API boundaries and role compatibility for the direct-route guard |
 | Client Portal | Partial audit complete | Signing and appointments now use authenticated SQLite/API ownership; audit remaining Firestore collections next; HTTP message-history, authenticated upload, and sensitive Socket.IO boundaries repaired; public visitor compatibility remains to verify |
 | ERP records and filters | Pending | Trace ERP handlers, filters, pagination, record response contracts |
 | Shared identity/branch/personnel | Pending | Trace canonical user/client/office contracts and all selectors |

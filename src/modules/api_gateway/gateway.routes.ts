@@ -4,6 +4,8 @@ import db from "../../db/database";
 import { TrashService } from "../../services/trash.service";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
 import { auth, requireRoles } from "../../middleware/auth";
+import { requireInternalRoleAccess } from "../cases/auditLogAccess";
+import { mqttTransport, MqttTransportError } from "../iot/mqttTransport";
 
 // Ensure the api_audit_logs and gateway config table exists
 try {
@@ -36,8 +38,6 @@ try {
   db.prepare("INSERT OR IGNORE INTO api_gateway_config (key, value) VALUES ('rate_limiting', 'enabled')").run();
   db.prepare("INSERT OR IGNORE INTO api_gateway_config (key, value) VALUES ('waf_protection', 'enabled')").run();
   db.prepare("INSERT OR IGNORE INTO api_gateway_config (key, value) VALUES ('rbac_checking', 'enabled')").run();
-  db.prepare("INSERT OR IGNORE INTO api_gateway_config (key, value) VALUES ('jwt_secret', 'legal_os_super_secret_key')").run();
-  db.prepare("INSERT OR IGNORE INTO api_gateway_config (key, value) VALUES ('webhook_secret', 'legal_os_webhook_hmac_secret')").run();
 } catch (err) {
   console.error("Error creating API Gateway tables:", err);
 }
@@ -61,6 +61,8 @@ const setGatewayConfig = (key: string, value: string) => {
     console.error("Error updating gateway config", err);
   }
 };
+
+const getWebhookSecret = (): string => process.env.API_GATEWAY_WEBHOOK_SECRET?.trim() || "";
 
 // Rate limiter state in-memory (per client IP)
 const ipRateLimitMap = new Map<string, { count: number; windowStart: number }>();
@@ -208,11 +210,100 @@ const saveIdempotencyResponse = (key: string, response: any) => {
   }
 };
 
+const handleInboundWebhook = (req: Request, res: Response) => {
+  const ctx = (req as any).gatewayContext;
+  const receivedSignature = req.headers["x-webhook-signature"] as string;
+  const timestamp = req.headers["x-webhook-timestamp"] as string;
+  const payload = req.body;
+
+  if (!receivedSignature || !timestamp) {
+    logGatewayAudit("System External", "POST /api/v1/webhooks/inbound", "WEBHOOK", 400, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, "Missing signature/timestamp");
+    return res.status(400).json({
+      success: false,
+      message: "Yêu cầu không hợp lệ. Thiếu chữ ký xác thực Webhook (X-Webhook-Signature) hoặc nhãn thời gian.",
+      error: { code: "WEBHOOK_MISSING_CREDENTIALS" }
+    });
+  }
+
+  const webhookSecret = getWebhookSecret();
+  if (!webhookSecret) {
+    logGatewayAudit("System External", "POST /api/v1/webhooks/inbound", "WEBHOOK", 503, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, "Webhook secret is not configured");
+    return res.status(503).json({
+      success: false,
+      message: "Webhook chưa được cấu hình an toàn.",
+      error: { code: "WEBHOOK_NOT_CONFIGURED" }
+    });
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const webhookTime = Number(timestamp);
+  if (!/^\d+$/.test(timestamp) || !Number.isSafeInteger(webhookTime) || Math.abs(now - webhookTime) > 300) {
+    logGatewayAudit("System External", "POST /api/v1/webhooks/inbound", "WEBHOOK", 401, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, "Signature Replay Attack Prevention");
+    return res.status(401).json({
+      success: false,
+      message: "Chữ ký hết hạn bảo mật (Replay Attack block). Vui lòng đồng bộ đồng hồ máy chủ phát.",
+      error: { code: "TIMESTAMP_EXPIRED" }
+    });
+  }
+
+  const computedSignature = crypto
+    .createHmac("sha256", webhookSecret)
+    .update(`${timestamp}.${JSON.stringify(payload)}`)
+    .digest("hex");
+  const hasValidSignatureFormat = /^[a-f\d]{64}$/i.test(receivedSignature);
+  const signatureMatches = hasValidSignatureFormat
+    && crypto.timingSafeEqual(Buffer.from(computedSignature, "hex"), Buffer.from(receivedSignature, "hex"));
+
+  if (!signatureMatches) {
+    logGatewayAudit("System External", "POST /api/v1/webhooks/inbound", "WEBHOOK", 401, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, "Invalid signature validation");
+    return res.status(401).json({
+      success: false,
+      message: "Chữ ký bảo mật không khớp. Kiểm tra Webhook Secret của bạn.",
+      error: { code: "INVALID_SIGNATURE" }
+    });
+  }
+
+  const nowMs = Date.now();
+  db.prepare("DELETE FROM api_idempotency_keys WHERE key LIKE 'webhook:%' AND timestamp < ?")
+    .run(nowMs - 11 * 60 * 1000);
+  const replayKey = `webhook:${crypto.createHash("sha256").update(receivedSignature).digest("hex")}`;
+  const replayReservation = db.prepare(`
+    INSERT OR IGNORE INTO api_idempotency_keys (key, response_json, timestamp)
+    VALUES (?, '{}', ?)
+  `).run(replayKey, nowMs);
+  if (replayReservation.changes === 0) {
+    logGatewayAudit("System External", "POST /api/v1/webhooks/inbound", "WEBHOOK", 409, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, "Duplicate signed webhook rejected");
+    return res.status(409).json({
+      success: false,
+      message: "Webhook đã được tiếp nhận trước đó.",
+      error: { code: "WEBHOOK_REPLAY" }
+    });
+  }
+
+  logGatewayAudit("System External", `Webhook Received: ${payload?.event}`, "WEBHOOK", 200, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, `Event: ${payload?.event}, Entity: ${payload?.data?.id}`);
+
+  return res.status(200).json({
+    success: true,
+    message: "Đã tiếp nhận Webhook sự kiện và xác thực HMAC thành công.",
+    meta: {
+      receivedAt: new Date().toISOString(),
+      requestId: ctx.requestId
+    }
+  });
+};
+
+router.post("/api/v1/webhooks/inbound", apiGatewayMiddleware, handleInboundWebhook);
+
 // Gateway Management System API
 router.get("/api/v1/gateway/dashboard", requireRoles("admin", "director", "controller"), (req, res) => {
   try {
     const logs = db.prepare("SELECT * FROM api_audit_logs ORDER BY timestamp DESC LIMIT 60").all() as any[];
-    const configs = db.prepare("SELECT * FROM api_gateway_config").all() as any[];
+    const configs = (db.prepare("SELECT * FROM api_gateway_config").all() as any[]).map(config => {
+      if (/(secret|token|key)/i.test(String(config.key))) {
+        return { ...config, value: "[REDACTED]", configured: Boolean(config.value) };
+      }
+      return config;
+    });
     
     // Calculate telemetry stats
     const totalRequests = db.prepare("SELECT COUNT(*) as count FROM api_audit_logs").get() as { count: number };
@@ -224,6 +315,8 @@ router.get("/api/v1/gateway/dashboard", requireRoles("admin", "director", "contr
 
     // Extract recent webhook delivery statuses
     const webhooksCount = db.prepare("SELECT COUNT(*) as count FROM api_audit_logs WHERE protocol = 'WEBHOOK'").get() as { count: number };
+    const mqttMessagesCount = db.prepare("SELECT COUNT(*) as count FROM api_audit_logs WHERE protocol = 'MQTT'").get() as { count: number };
+    const io = req.app.get("io") as any;
 
     res.json({
       success: true,
@@ -234,16 +327,16 @@ router.get("/api/v1/gateway/dashboard", requireRoles("admin", "director", "contr
           rbacChecking: getGatewayConfig("rbac_checking") === "enabled"
         },
         metrics: {
-          totalRequests: (totalRequests?.count || 0) + 1240, // pad existing
-          errorRequests: (errorRequests?.count || 0) + 12,
-          blockedRequests: (blockedRequests?.count || 0) + 8,
-          activeSockets: 4,
-          mqttMessages: 85
+          totalRequests: totalRequests?.count || 0,
+          errorRequests: errorRequests?.count || 0,
+          blockedRequests: blockedRequests?.count || 0,
+          activeSockets: Number(io?.engine?.clientsCount || 0),
+          mqttMessages: mqttMessagesCount?.count || 0
         },
         protocols: protocolsCount.reduce((acc, curr) => {
           acc[curr.protocol] = curr.count;
           return acc;
-        }, { REST: 110, GraphQL: 24, gRPC: 18, SOAP: 9, WEBSOCKET: 35, SSE: 14, WEBHOOK: 19, MQTT: 42 } as Record<string, number>),
+        }, {} as Record<string, number>),
         recentLogs: logs,
         configurations: configs
       },
@@ -257,7 +350,8 @@ router.get("/api/v1/gateway/dashboard", requireRoles("admin", "director", "contr
 router.post("/api/v1/gateway/toggle-rule", requireRoles("admin", "director"), (req, res) => {
   try {
     const { rule, status } = req.body;
-    if (!rule || typeof status !== "boolean") {
+    const allowedRules = ["rate_limiting", "waf_protection", "rbac_checking"];
+    if (!allowedRules.includes(rule) || typeof status !== "boolean") {
       return res.status(400).json({ success: false, message: "Invalid parameters" });
     }
     const val = status ? "enabled" : "disabled";
@@ -940,63 +1034,6 @@ router.get("/api/v1/sse", (req, res) => {
 /* ========================================================================= */
 /* 6. WEBHOOKS LAYER                                                         */
 /* ========================================================================= */
-// INBOUND WEBHOOK (External System -> Legal OS)
-router.post("/api/v1/webhooks/inbound", (req, res) => {
-  const ctx = (req as any).gatewayContext;
-  const receivedSignature = req.headers["x-webhook-signature"] as string;
-  const timestamp = req.headers["x-webhook-timestamp"] as string;
-  const payload = req.body;
-
-  if (!receivedSignature || !timestamp) {
-    logGatewayAudit("System External", "POST /api/v1/webhooks/inbound", "WEBHOOK", 400, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, "Missing signature/timestamp");
-    return res.status(400).json({
-      success: false,
-      message: "Yêu cầu không hợp lệ. Thiếu chữ ký xác thực Webhook (X-Webhook-Signature) hoặc nhãn thời gian.",
-      error: { code: "WEBHOOK_MISSING_CREDENTIALS" }
-    });
-  }
-
-  // Prevent Replay Attacks: Check if webhook is older than 5 minutes
-  const now = Math.floor(Date.now() / 1000);
-  const webhookTime = parseInt(timestamp);
-  if (isNaN(webhookTime) || Math.abs(now - webhookTime) > 300) {
-    logGatewayAudit("System External", "POST /api/v1/webhooks/inbound", "WEBHOOK", 401, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, "Signature Replay Attack Prevention");
-    return res.status(401).json({
-      success: false,
-      message: "Chữ ký hết hạn bảo mật (Replay Attack block). Vui lòng đồng bộ đồng hồ máy chủ phát.",
-      error: { code: "TIMESTAMP_EXPIRED" }
-    });
-  }
-
-  // Validate HMAC Signature
-  const webhookSecret = getGatewayConfig("webhook_secret", "legal_os_webhook_hmac_secret");
-  const computedSignature = crypto
-    .createHmac("sha256", webhookSecret)
-    .update(`${timestamp}.${JSON.stringify(payload)}`)
-    .digest("hex");
-
-  if (computedSignature !== receivedSignature) {
-    logGatewayAudit("System External", "POST /api/v1/webhooks/inbound", "WEBHOOK", 401, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, "Invalid signature validation");
-    return res.status(401).json({
-      success: false,
-      message: "Chữ ký bảo mật không khớp. Kiểm tra Webhook Secret của bạn.",
-      error: { code: "INVALID_SIGNATURE" }
-    });
-  }
-
-  // Process the inbound action safely (e.g., bank transfer payment received, document scan completed)
-  logGatewayAudit("System External", `Webhook Received: ${payload?.event}`, "WEBHOOK", 200, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, `Event: ${payload?.event}, Entity: ${payload?.data?.id}`);
-
-  res.status(200).json({
-    success: true,
-    message: "Đã tiếp nhận Webhook sự kiện và xác thực HMAC thành công.",
-    meta: {
-      receivedAt: new Date().toISOString(),
-      requestId: ctx.requestId
-    }
-  });
-});
-
 // OUTBOUND WEBHOOK SIMULATOR
 // Keeps a log of triggered outbounds and simulates delivery retry + DLH
 let webhookRegistrations: { id: string; url: string; events: string[] }[] = [];
@@ -1008,7 +1045,7 @@ router.get("/api/v1/webhooks/config", (req, res) => {
     data: {
       registrations: webhookRegistrations,
       logs: webhookDeliveryLogs,
-      secret: getGatewayConfig("webhook_secret", "legal_os_webhook_hmac_secret")
+      secretConfigured: Boolean(getWebhookSecret())
     }
   });
 });
@@ -1042,6 +1079,14 @@ router.post("/api/v1/webhooks/trigger-test", async (req, res) => {
   if (!event || !endpointUrl) {
     return res.status(400).json({ success: false, message: "Thiếu thông tin sự kiện hoặc URL đích" });
   }
+  const secret = getWebhookSecret();
+  if (!secret) {
+    return res.status(503).json({
+      success: false,
+      error: { code: "WEBHOOK_NOT_CONFIGURED" },
+      message: "Webhook chưa được cấu hình an toàn."
+    });
+  }
 
   const payload = {
     event,
@@ -1053,9 +1098,7 @@ router.post("/api/v1/webhooks/trigger-test", async (req, res) => {
       client: "Cơ quan Doanh nghiệp A"
     }
   };
-
   const timestamp = Math.floor(Date.now() / 1000).toString();
-  const secret = getGatewayConfig("webhook_secret", "legal_os_webhook_hmac_secret");
   const signature = crypto
     .createHmac("sha256", secret)
     .update(`${timestamp}.${JSON.stringify(payload)}`)
@@ -1124,60 +1167,125 @@ router.post("/api/v1/webhooks/trigger-test", async (req, res) => {
 
 
 /* ========================================================================= */
-/* 7. MQTT / IoT SIMULATOR                                                   */
+/* 7. MQTT STATUS                                                            */
 /* ========================================================================= */
-let iotBrokerState: { topic: string; payload: any; qos: number; timestamp: string }[] = [
-  { topic: "legalos/device/esp32_gate_01/status", payload: { online: true, signal_strength: -64 }, qos: 1, timestamp: new Date().toISOString() },
-  { topic: "legalos/device/rfid_reader_01/telemetry", payload: { scan_id: "TAG-RFID-8827", card_holder: "Nguyễn Văn Luật Sư", department: "Sở hữu trí tuệ", gate: "Cổng ra vào số 1" }, qos: 1, timestamp: new Date(Date.now() - 30000).toISOString() },
-  { topic: "legalos/device/camera_ocr_02/telemetry", payload: { license_plate: "30A-999.99", confidence: 98.4, timestamp: "2026-08-14 07:31:00" }, qos: 0, timestamp: new Date(Date.now() - 60000).toISOString() }
-];
+const gatewayMqttTopics = ["system/heartbeat", "system/alerts"] as const;
 
 router.get("/api/v1/mqtt/topics", (req, res) => {
+  const mqtt = mqttTransport.getStatus();
   res.json({
     success: true,
-    data: iotBrokerState,
-    message: "Lấy danh sách bản tin MQTT thành công"
+    status: mqtt.state,
+    configured: mqtt.configured,
+    data: gatewayMqttTopics.map((topic) => ({ topic, allowed: true })),
+    message: mqtt.configured
+      ? `Trạng thái kết nối broker: ${mqtt.state}.`
+      : "MQTT chưa được cấu hình bằng biến môi trường."
   });
 });
 
-router.post("/api/v1/mqtt/publish", (req, res) => {
-  const { topic, payload, qos } = req.body;
-  if (!topic || !payload) {
-    return res.status(400).json({ success: false, message: "Topic and payload are required." });
+router.post("/api/v1/mqtt/publish", requireRoles("admin", "director"), async (req, res) => {
+  const { topic, payload } = req.body || {};
+  const allowedTopic = typeof topic === "string" && gatewayMqttTopics.some((allowed) => allowed === topic);
+  if (!allowedTopic) {
+    return res.status(422).json({
+      success: false,
+      status: "MQTT_TOPIC_NOT_ALLOWED",
+      message: "Chỉ cho phép các topic sự kiện system/heartbeat và system/alerts."
+    });
+  }
+  if (!isValidGatewayMqttPayload(topic, payload)) {
+    return res.status(422).json({
+      success: false,
+      status: "MQTT_PAYLOAD_INVALID",
+      message: "Payload không đúng cấu trúc cho topic sự kiện đã chọn."
+    });
   }
 
-  const item = {
-    topic,
-    payload,
-    qos: qos || 0,
-    timestamp: new Date().toISOString()
-  };
-
-  iotBrokerState.unshift(item);
-  if (iotBrokerState.length > 50) iotBrokerState.pop();
-
-  const ctx = (req as any).gatewayContext || { user: "ESP32", requestId: "mqtt_req", traceId: "mqtt_trace", clientIp: "127.0.0.1", userAgent: "IoT Gateway" };
-  logGatewayAudit(ctx.user, `MQTT PUBLISH to ${topic}`, "MQTT", 200, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, `Payload: ${JSON.stringify(payload)}`);
-
-  res.json({
-    success: true,
-    message: `Đã Publish thành công bản tin MQTT tới Topic ${topic}`,
-    data: item
-  });
+  const ctx = (req as any).gatewayContext || {};
+  const actor = (req as any).user || (req as any).session?.user;
+  try {
+    await mqttTransport.publishApplicationEvent(topic, payload);
+    logGatewayAudit(
+      ctx.user || actor?.email || actor?.username || "authenticated",
+      `MQTT publish ${topic}`,
+      "MQTT",
+      200,
+      ctx.requestId || "",
+      ctx.traceId || "",
+      String(ctx.clientIp || ""),
+      String(ctx.userAgent || ""),
+      "Broker acknowledged event publish (QoS 1)."
+    );
+    return res.status(200).json({
+      success: true,
+      status: "BROKER_ACKNOWLEDGED",
+      topic,
+      message: "Broker đã xác nhận nhận bản tin QoS 1; trạng thái này không xác nhận thiết bị đã xử lý sự kiện."
+    });
+  } catch (error) {
+    if (!(error instanceof MqttTransportError)) {
+      console.error("[API Gateway] MQTT event publish failed:", error);
+      return res.status(500).json({ success: false, status: "MQTT_PUBLISH_FAILED", message: "Không thể gửi sự kiện MQTT." });
+    }
+    const statusCode = error.code === "MQTT_INVALID_COMMAND" ? 422
+      : error.code === "MQTT_PUBLISH_FAILED" ? 502
+        : 503;
+    logGatewayAudit(
+      ctx.user || actor?.email || actor?.username || "authenticated",
+      `MQTT publish ${topic}`,
+      "MQTT",
+      statusCode,
+      ctx.requestId || "",
+      ctx.traceId || "",
+      String(ctx.clientIp || ""),
+      String(ctx.userAgent || ""),
+      error.code
+    );
+    return res.status(statusCode).json({
+      success: false,
+      status: error.code === "MQTT_NOT_CONFIGURED" ? "MQTT_NOT_CONFIGURED" : error.code,
+      message: error.message
+    });
+  }
 });
+
+function isValidGatewayMqttPayload(topic: string, payload: unknown): boolean {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const value = payload as Record<string, unknown>;
+  if (topic === "system/heartbeat") {
+    return Object.keys(value).every((key) => ["service", "status", "timestamp"].includes(key))
+      && typeof value.service === "string"
+      && value.service.length > 0
+      && value.service.length <= 64
+      && typeof value.status === "string"
+      && value.status.length > 0
+      && value.status.length <= 64
+      && (value.timestamp === undefined || (typeof value.timestamp === "string" && !Number.isNaN(Date.parse(value.timestamp))));
+  }
+  return Object.keys(value).every((key) => ["level", "message", "deviceId"].includes(key))
+    && ["info", "warning", "critical"].includes(String(value.level))
+    && typeof value.message === "string"
+    && value.message.trim().length > 0
+    && value.message.length <= 500
+    && (value.deviceId === undefined || (typeof value.deviceId === "string" && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(value.deviceId)));
+}
 
 /* ========================================================================= */
 /* 8. MODEL CONTEXT PROTOCOL (MCP) ADAPTER ENDPOINTS                         */
 /* ========================================================================= */
-import { unifiedMcpRegistry, executeUnifiedMcpTool } from "../mcp/unified.registry";
+import { unifiedMcpRegistry, executeUnifiedMcpTool, requestUnifiedMcpConfirmation } from "../mcp/unified.registry";
+import { checkMcpPermission } from "../iot/mcp.server";
 
-router.get("/api/v1/mcp/tools", (req, res) => {
-  const ctx = (req as any).gatewayContext || { user: "Unknown", requestId: "mcp_req", traceId: "mcp_trace", clientIp: "127.0.0.1", userAgent: "Client" };
+router.get("/api/v1/mcp/tools", auth, (req, res) => {
+  const ctx = (req as any).gatewayContext || {};
+  const actor = (req as any).user || (req as any).session?.user;
+  if (!actor?.role) return res.status(401).json({ success: false, error: "Authentication required." });
   try {
     const domainFilter = req.query.domain as string;
     const riskFilter = req.query.riskLevel as string;
     
-    let tools = Object.values(unifiedMcpRegistry);
+    let tools = Object.values(unifiedMcpRegistry).filter((tool) => checkMcpPermission(actor.role, tool.requiredPermission));
     
     if (domainFilter) {
       tools = tools.filter(t => t.domain.toUpperCase() === domainFilter.toUpperCase());
@@ -1186,7 +1294,7 @@ router.get("/api/v1/mcp/tools", (req, res) => {
       tools = tools.filter(t => t.riskLevel.toUpperCase() === riskFilter.toUpperCase());
     }
     
-    logGatewayAudit(ctx.user, "GET /api/v1/mcp/tools", "REST", 200, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, `Listed ${tools.length} MCP tools`);
+    logGatewayAudit(ctx.user || actor.email || actor.username || "authenticated", "GET /api/v1/mcp/tools", "REST", 200, ctx.requestId || "", ctx.traceId || "", ctx.clientIp || "", ctx.userAgent || "", `Listed ${tools.length} MCP tools`);
     
     res.json({
       success: true,
@@ -1207,34 +1315,37 @@ router.get("/api/v1/mcp/tools", (req, res) => {
   }
 });
 
-router.post("/api/v1/mcp/execute", async (req, res) => {
-  const ctx = (req as any).gatewayContext || { user: "Chuyên viên Khách hàng", role: "LAWYER", requestId: "mcp_req", traceId: "mcp_trace", clientIp: "127.0.0.1", userAgent: "Client" };
+router.post("/api/v1/mcp/execute", auth, async (req, res) => {
+  const ctx = (req as any).gatewayContext || {};
+  const actor = (req as any).user || (req as any).session?.user;
+  if (!actor?.role) return res.status(401).json({ success: false, error: "Authentication required." });
   const { toolName, args } = req.body;
   
   if (!toolName) {
     return res.status(400).json({ success: false, message: "Yêu cầu cung cấp tên công cụ 'toolName'." });
   }
+  const userEmail = actor.email || actor.username || String(actor.id || "authenticated-user");
   
   try {
-    const userRole = ctx.role || "LAWYER";
-    const userEmail = (req.headers["x-test-user-email"] as string) || "levantai28072000@gmail.com";
+    const userRole = actor.role;
     
     const result = await executeUnifiedMcpTool(toolName, args || {}, {
       userEmail,
-      userRole
+      userRole,
+      actor
     });
     
     const status = (result?.success === false && result?.error) ? 400 : 200;
     
     logGatewayAudit(
-      ctx.user,
+      ctx.user || userEmail,
       `POST /api/v1/mcp/execute (${toolName})`,
       "REST",
       status,
-      ctx.requestId,
-      ctx.traceId,
-      ctx.clientIp,
-      ctx.userAgent,
+      ctx.requestId || "",
+      ctx.traceId || "",
+      ctx.clientIp || "",
+      ctx.userAgent || "",
       `Executed tool ${toolName}. Success: ${result?.success !== false}`
     );
     
@@ -1249,26 +1360,38 @@ router.post("/api/v1/mcp/execute", async (req, res) => {
     });
   } catch (err: any) {
     logGatewayAudit(
-      ctx.user,
+      ctx.user || userEmail,
       `POST /api/v1/mcp/execute (${toolName})`,
       "REST",
       500,
-      ctx.requestId,
-      ctx.traceId,
-      ctx.clientIp,
-      ctx.userAgent,
+      ctx.requestId || "",
+      ctx.traceId || "",
+      ctx.clientIp || "",
+      ctx.userAgent || "",
       `Execution failed: ${err.message}`
     );
     res.status(500).json({ success: false, error: err.message });
   }
 });
 
-router.get("/api/v1/mcp/audit-logs", (req, res) => {
-  const ctx = (req as any).gatewayContext || { user: "Unknown", requestId: "mcp_req", traceId: "mcp_trace", clientIp: "127.0.0.1", userAgent: "Client" };
+router.post("/api/v1/mcp/confirm", auth, (req, res) => {
+  const actor = (req as any).user || (req as any).session?.user;
+  if (!actor?.role) return res.status(401).json({ success: false, error: "Authentication required." });
+  const { toolName, args } = req.body || {};
+  if (!toolName || !args || typeof args !== "object" || Array.isArray(args)) {
+    return res.status(400).json({ success: false, error: "toolName and object args are required." });
+  }
+  const userEmail = actor.email || actor.username || String(actor.id || "authenticated-user");
+  const result = requestUnifiedMcpConfirmation(toolName, args, { userEmail, userRole: actor.role, actor });
+  return res.status(result.success ? 200 : result.error?.code === "FORBIDDEN" ? 403 : 400).json(result);
+});
+
+router.get("/api/v1/mcp/audit-logs", requireInternalRoleAccess("admin", "director", "controller"), (req, res) => {
+  const ctx = (req as any).gatewayContext || {};
   try {
     const logs = db.prepare("SELECT * FROM mcp_audit_logs ORDER BY timestamp DESC LIMIT 100").all();
     
-    logGatewayAudit(ctx.user, "GET /api/v1/mcp/audit-logs", "REST", 200, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, `Fetched ${logs.length} MCP audit logs`);
+    logGatewayAudit(ctx.user || (req as any).user?.email || "admin", "GET /api/v1/mcp/audit-logs", "REST", 200, ctx.requestId || "", ctx.traceId || "", ctx.clientIp || "", ctx.userAgent || "", `Fetched ${logs.length} MCP audit logs`);
     
     res.json({
       success: true,

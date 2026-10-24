@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   Check,
   Download,
@@ -8,6 +8,60 @@ import {
 } from "lucide-react";
 import DatePickerInput from "../DatePickerInput";
 import { Combobox, DOMAIN_OPTIONS } from "./ERPFormControls";
+import { mapRoleToDb } from "../../utils/role";
+import { fetchApi } from "../../utils/api";
+
+function CaseRegisteredDocuments({ caseId }: { caseId: string }) {
+  const [documents, setDocuments] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      setLoading(true);
+      setError("");
+      try {
+        const response = await fetchApi(`/api/document-registry/cases/${encodeURIComponent(caseId)}`);
+        const result = await response.json();
+        if (!response.ok || result?.success !== true || !Array.isArray(result.data)) {
+          throw new Error(result?.error || "Không thể tải văn bản đã đăng ký của hồ sơ.");
+        }
+        if (active) setDocuments(result.data);
+      } catch (loadError) {
+        if (active) setError(loadError instanceof Error ? loadError.message : "Không thể tải văn bản đã đăng ký của hồ sơ.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, [caseId]);
+
+  return (
+    <section className="mt-8 space-y-3" aria-labelledby="case-registered-documents-title">
+      <h3 id="case-registered-documents-title" className="border-b border-slate-300 pb-2 font-serif text-lg font-bold uppercase text-[var(--color-primary)]">
+        Văn bản trong sổ đăng ký
+      </h3>
+      {loading && <p role="status" className="text-sm text-slate-500">Đang tải văn bản liên kết…</p>}
+      {error && <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
+      {!loading && !error && documents.length === 0 && <p className="text-sm text-slate-500">Chưa có văn bản đăng ký liên kết với hồ sơ này.</p>}
+      {!loading && !error && documents.length > 0 && (
+        <ul className="divide-y divide-slate-100 rounded-md border border-slate-200 bg-white">
+          {documents.map(document => (
+            <li key={document.id} className="flex flex-col gap-1 px-3 py-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0">
+                <p className="font-semibold text-slate-800">{document.registrationNumber || "Bản nháp"} · {document.title}</p>
+                <p className="mt-1 text-sm text-slate-600">{document.typeName} · {document.documentDate}</p>
+              </div>
+              <span className="shrink-0 text-sm text-slate-500">{document.status === "ISSUED" ? "Đã phát hành" : document.status === "CANCELLED" ? "Đã hủy" : document.status === "REGISTERED" ? "Đã đăng ký" : "Bản nháp"}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 
 const ERPRecordDocumentSections = ({
   formData,
@@ -19,6 +73,7 @@ const ERPRecordDocumentSections = ({
   unlockRequests,
   fetchUnlockRequests,
   api,
+  onUploadAttachments,
   handleUpdateReport,
   handleDownloadAttachment,
   isDossierReportLocked,
@@ -32,6 +87,7 @@ const ERPRecordDocumentSections = ({
   unlockRequests: any[];
   fetchUnlockRequests: () => void;
   api: any;
+  onUploadAttachments: (files: File[]) => Promise<any[]>;
   handleUpdateReport: () => void;
   handleDownloadAttachment: (attachment: { name: string; url: string }) => void;
   isDossierReportLocked: (record: any) => boolean;
@@ -52,15 +108,17 @@ const ERPRecordDocumentSections = ({
               onChange={async (e) => {
                 if (e.target.files && e.target.files.length > 0) {
                   const files = Array.from(e.target.files);
-                  const uploadedAttachments = files.map((file) => ({
-                    name: file.name,
-                    originalName: file.name,
-                    url: URL.createObjectURL(file),
-                  }));
-                  setFormData((prev: any) => ({
-                    ...prev,
-                    attachments: [...(prev.attachments || []), ...uploadedAttachments],
-                  }));
+                  try {
+                    const uploadedAttachments = await onUploadAttachments(files);
+                    setFormData((prev: any) => ({
+                      ...prev,
+                      attachments: [...(prev.attachments || []), ...uploadedAttachments],
+                    }));
+                  } catch (error: any) {
+                    alert(error?.message || "Không thể tải tài liệu lên máy chủ.");
+                  } finally {
+                    e.target.value = "";
+                  }
                 }
               }}
             />
@@ -106,6 +164,10 @@ const ERPRecordDocumentSections = ({
           })()}
         </div>
       </div>
+
+      {viewingRecord?.id
+        && (myPermissions?.readDocumentRegistry || ["admin", "director"].includes(mapRoleToDb(user?.role)))
+        && <CaseRegisteredDocuments caseId={String(viewingRecord.id)} />}
 
       <div className="space-y-4 mt-8">
         <h3 className="text-lg font-serif font-bold text-[var(--color-primary)] border-b border-slate-300 pb-2 uppercase">
@@ -204,9 +266,9 @@ const ERPRecordDocumentSections = ({
                             ...formData,
                             reportFiles: [...(formData.reportFiles || []), ...files],
                             reportFileName: files[0].name,
-                            reportFileUrl: URL.createObjectURL(files[0]),
                           });
                         }
+                        e.target.value = "";
                       }}
                     />
                     <label
@@ -293,7 +355,7 @@ const ERPRecordDocumentSections = ({
 
         {formData.reportHistory &&
           formData.reportHistory.length > 0 &&
-          (user?.role === "admin" || myPermissions?.viewReports || myPermissions?.viewAllRecords || myPermissions?.editAllRecords) && (
+          (mapRoleToDb(user?.role) === "admin" || myPermissions?.viewReports || myPermissions?.viewAllRecords || myPermissions?.editAllRecords) && (
             <div className="mt-6 border-t pt-4">
               <h4 className="text-sm font-bold text-slate-800 mb-3 uppercase">Lịch sử báo cáo</h4>
               <div className="space-y-3">

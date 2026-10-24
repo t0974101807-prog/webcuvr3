@@ -3,6 +3,7 @@ import { paymentScheduleEngine } from "./payment.schedule";
 import { qrEngine } from "./payment.qr";
 import { paymentEventBus, PaymentEventType } from "./payment.event";
 import { SystemDataAccess } from "../../system/data-access/SystemDataAccess";
+import { toPublicCaseQrPaymentEvaluation, toPublicCaseQrRecord } from "./publicCaseQr";
 
 export class PaymentService {
   /**
@@ -81,20 +82,12 @@ export class PaymentService {
   public processPublicCaseQrScan(token: string, baseUrl: string = "") {
     const caseId = paymentRepository.findCaseByQrToken(token);
     if (!caseId) {
-      // Fallback: try looking up case directly by token or systemId
-      const parsed = SystemDataAccess.findRecordByToken(token);
-      if (parsed) {
-        return {
-          found: true,
-          caseDetails: parsed,
-          paymentEval: qrEngine.evaluateCaseQrScan(parsed.id || token, baseUrl)
-        };
-      }
       return { found: false, message: "Mã QR không tồn tại hoặc đã hết hạn" };
     }
 
-    const caseDetails = SystemDataAccess.getRecordById(caseId) || { id: caseId, title: "Hồ sơ vụ việc" };
-    const paymentEval = qrEngine.evaluateCaseQrScan(caseId, baseUrl);
+    const caseRecord = SystemDataAccess.getRecordById(caseId) || { id: caseId, title: "Hồ sơ vụ việc" };
+    const caseDetails = toPublicCaseQrRecord(caseRecord);
+    const paymentEval = toPublicCaseQrPaymentEvaluation(qrEngine.evaluateCaseQrScan(caseId, baseUrl));
 
     // Event log
     paymentEventBus.publish({

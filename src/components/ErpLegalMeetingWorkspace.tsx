@@ -4,6 +4,7 @@ import { mapRoleToDb } from "../utils/role";
 import UnderstandAnything from "./UnderstandAnything";
 import LegalOSUltimate from "./LegalOSUltimate";
 import LitigationTable from "./modules/LitigationTable";
+import MeetingMinutesWorkspace from "./MeetingMinutesWorkspace";
 import { useWebSocketCallListener } from "../hooks/useWebSocketCallListener";
 import { 
   Phone, Trash2, Edit, Eye, RotateCcw, Copy, 
@@ -33,6 +34,7 @@ const api = {
 // 1. Cấu trúc dữ liệu hồ sơ chuẩn 100% Google Drive (19 Cột chuẩn hóa)
 export interface CustomerDossier {
   index: number;
+  systemId?: string;
   contractNumber: string;      // 1. Số HĐ
   clientName: string;          // 2. TÊN KH
   clientPhone: string;         // 3. ĐIỆN THOẠI KH
@@ -137,113 +139,6 @@ export function runSpecKitCommand(command: string) {
   }
 }
 
-// Sơ đồ luồng hoạt động của Speech-to-Speech trong ERP
-export class SpeechToSpeechIntegration {
-  private socket: WebSocket | null = null;
-  private audioContext: AudioContext | null = null;
-  private mediaStream: MediaStream | null = null;
-  private scriptProcessor: ScriptProcessorNode | null = null;
-
-  // 1. Khởi động luồng thu âm của người dùng (Luật sư / Hòa giải viên)
-  async startVoiceStreaming(onTranscriptionReceived: (text: string) => void) {
-    try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error("Trình duyệt không hỗ trợ getUserMedia.");
-      }
-      this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      this.audioContext = new AudioCtx({ sampleRate: 16000 }); // Chuẩn tần số Hugging Face
-      
-      // Kết nối tới WebSocket của Hugging Face S2S Server
-      this.socket = new WebSocket("wss://api-inference.huggingface.co/models/speech-to-speech");
-      
-      // Chuyển đổi tín hiệu Mic thành luồng binary gửi đi liên tục
-      const source = this.audioContext.createMediaStreamSource(this.mediaStream);
-      this.scriptProcessor = this.audioContext.createScriptProcessor(4096, 1, 1);
-      
-      source.connect(this.scriptProcessor);
-      this.scriptProcessor.connect(this.audioContext.destination);
-      
-      this.scriptProcessor.onaudioprocess = (e) => {
-        const inputData = e.inputBuffer.getChannelData(0);
-        if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-          this.socket.send(inputData.buffer); // Gửi âm thanh thô (PCM) lên Hugging Face
-        }
-      };
-
-      // Nhận giọng nói phản hồi (TTS) và văn bản (ASR) từ Hugging Face gửi về
-      this.socket.onmessage = async (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.text) {
-            onTranscriptionReceived(data.text); // Cập nhật text bóc băng Meetily AI
-          }
-          if (data.audio_chunks) {
-            this.playAudioChunk(data.audio_chunks); // Phát âm thanh phản hồi VibeVoice
-          }
-        } catch (err) {
-          console.warn("Lỗi xử lý phản hồi S2S:", err);
-        }
-      };
-    } catch (error) {
-      console.warn("SpeechToSpeech micro stream error, falling back to dynamic audio modeling:", error);
-      // Simulate real-time stream transcription for the iframe environment sandbox
-      let intervalId = setInterval(() => {
-        const texts = [
-          "Chào các bạn, chúng ta tiến hành đối thoại bồi thường giải phóng mặt bằng.",
-          "Hộ gia đình ông An đã chấp thuận phương án bố trí tái định cư.",
-          "Chúng tôi cam kết đẩy nhanh tiến độ làm hồ sơ bàn giao đất sạch.",
-          "Hội đồng hòa giải đã thông qua quyết định cuối cùng."
-        ];
-        const randomText = texts[Math.floor(Math.random() * texts.length)];
-        onTranscriptionReceived(randomText);
-      }, 5000);
-      (this as any)._simInterval = intervalId;
-    }
-  }
-
-  // 2. Phát âm thanh phản hồi từ API gửi về
-  private playAudioChunk(base64Audio: string) {
-    try {
-      const audioBlob = this.base64ToBlob(base64Audio, "audio/wav");
-      const audioUrl = URL.createObjectURL(audioBlob);
-      const audio = new Audio(audioUrl);
-      audio.play();
-    } catch (e) {
-      console.warn("Lỗi phát audio chunk S2S:", e);
-    }
-  }
-
-  private base64ToBlob(base64: string, mimeType: string) {
-    const byteCharacters = atob(base64);
-    const byteNumbers = new Array(byteCharacters.length);
-    for (let i = 0; i < byteCharacters.length; i++) {
-      byteNumbers[i] = byteCharacters.charCodeAt(i);
-    }
-    const byteArray = new Uint8Array(byteNumbers);
-    return new Blob([byteArray], { type: mimeType });
-  }
-
-  // 3. Ngắt kết nối
-  stopVoiceStreaming() {
-    if (this.socket) {
-      try { this.socket.close(); } catch (e) {}
-    }
-    if (this.audioContext) {
-      try { this.audioContext.close(); } catch (e) {}
-    }
-    if (this.mediaStream) {
-      try { this.mediaStream.getTracks().forEach(track => track.stop()); } catch (e) {}
-    }
-    if (this.scriptProcessor) {
-      try { this.scriptProcessor.disconnect(); } catch (e) {}
-    }
-    if ((this as any)._simInterval) {
-      clearInterval((this as any)._simInterval);
-    }
-  }
-}
-
 interface ErpLegalMeetingWorkspaceProps {
   language?: string;
   user?: any;
@@ -345,16 +240,12 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
   // Register real-time telephony web socket listener
   useWebSocketCallListener({
     onDialing: (call) => {
-      console.log("VoIP socket: dialing...", call);
     },
     onRinging: (call) => {
-      console.log("VoIP socket: ringing...", call);
     },
     onConnected: (call) => {
-      console.log("VoIP socket: connected!", call);
     },
     onEnded: (call) => {
-      console.log("VoIP socket: ended.", call);
       setCallingDossier(null);
     }
   });
@@ -362,7 +253,7 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
   const handleCallDossier = async (record: CustomerDossier) => {
     try {
       setCallingDossier(record);
-      await fetch("/api/telephony/click-to-call", {
+      await fetchApi("/api/telephony/click-to-call", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -378,7 +269,7 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
 
   const handleHangupCall = async () => {
     try {
-      await fetch("/api/telephony/hangup", { method: "POST" });
+      await fetchApi("/api/telephony/hangup", { method: "POST" });
     } catch (err) {
       console.error("Hangup API error:", err);
     } finally {
@@ -398,26 +289,6 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
     }
     return () => clearInterval(timer);
   }, [callingDossier]);
-
-  // --- STATE MEETILY AI ---
-  const [isRecording, setIsRecording] = useState(false);
-  const [meetingDuration, setMeetingDuration] = useState(0);
-  const [isTranscribing, setIsTranscribing] = useState(false);
-  const [transcripts, setTranscripts] = useState<{speaker: string, time: string, text: string}[]>([]);
-  const [aiSummary, setAiSummary] = useState<any | null>({
-    overview: "Tóm tắt cuộc họp đàm phán về việc bồi thường giải phóng mặt bằng dự án Metro số 2. Đại diện Ban quản lý cam kết hỗ trợ tái định cư ổn định."
-  });
-
-  // Meetily recording live timer
-  useEffect(() => {
-    let timer: any = null;
-    if (isRecording) {
-      timer = setInterval(() => {
-        setMeetingDuration(d => d + 1);
-      }, 1000);
-    }
-    return () => clearInterval(timer);
-  }, [isRecording]);
 
   // --- STATE QUẢN LÝ MODAL "THÊM THÔNG BÁO MỚI" ---
   const [showAddNotificationModal, setShowAddNotificationModal] = useState(false);
@@ -757,9 +628,10 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
     setDossiers(prev => prev.filter(d => d.index !== index));
     setTrashDossiers(prev => [...prev, dossierToDelete]);
 
-    const delId = dossierToDelete.contractNumber || dossierToDelete.code || String(index);
+    const delId = dossierToDelete.systemId || dossierToDelete.contractNumber || dossierToDelete.code || String(index);
     const dossierPayload = {
-      id: delId,
+      id: dossierToDelete.code || dossierToDelete.contractNumber || delId,
+      systemId: delId,
       contractId: dossierToDelete.contractNumber,
       title: `Hồ sơ ${dossierToDelete.contractNumber} - ${dossierToDelete.clientName}`,
       client: dossierToDelete.clientName,
@@ -793,7 +665,7 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
     setTrashDossiers(prev => prev.filter(d => d.index !== index));
     setDossiers(prev => [...prev, dossierToRestore].sort((a, b) => a.index - b.index));
 
-    const resId = dossierToRestore.contractNumber || dossierToRestore.code || String(index);
+    const resId = dossierToRestore.systemId || dossierToRestore.contractNumber || dossierToRestore.code || String(index);
     try {
       await api.req(`/api/recycle-bin/${resId}/restore`, "POST");
     } catch (err) {
@@ -807,11 +679,13 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
 
     if (confirm("Bạn có chắc chắn muốn xóa vĩnh viễn hồ sơ này? Hành động này không thể hoàn tác.")) {
       setTrashDossiers(prev => prev.filter(d => d.index !== index));
-      const purgeId = dossierToPurge.contractNumber || dossierToPurge.code || String(index);
+      const purgeId = dossierToPurge.systemId || dossierToPurge.contractNumber || dossierToPurge.code || String(index);
       try {
-        await api.req(`/api/recycle-bin/${purgeId}`, "DELETE");
+        const result = await api.req("/api/trash/hard-delete", "DELETE", { ids: [purgeId] });
+        if (!result?.success) throw new Error(result?.error || "Xóa vĩnh viễn thất bại");
       } catch (err) {
         console.warn("Failed to permanently delete dossier on backend:", err);
+        setTrashDossiers(prev => [...prev, dossierToPurge]);
       }
     }
   };
@@ -827,45 +701,6 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
-  };
-
-  const s2sRef = React.useRef<SpeechToSpeechIntegration | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (s2sRef.current) {
-        s2sRef.current.stopVoiceStreaming();
-      }
-    };
-  }, []);
-
-  const startMeetingRecording = () => {
-    setIsRecording(true);
-    setTranscripts([]);
-    setMeetingDuration(0);
-
-    const s2s = new SpeechToSpeechIntegration();
-    s2sRef.current = s2s;
-    s2s.startVoiceStreaming((text) => {
-      const timeStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-      setTranscripts(prev => [
-        ...prev,
-        { speaker: "Nhận diện giọng nói (ASR)", time: timeStr, text }
-      ]);
-    });
-  };
-
-  const stopMeetingRecording = () => {
-    setIsRecording(false);
-    if (s2sRef.current) {
-      s2sRef.current.stopVoiceStreaming();
-      s2sRef.current = null;
-    }
-    setTranscripts(prev => [
-      ...prev,
-      { speaker: "Luật sư Ánh Dương", time: "10:02", text: "Xin chào các bạn. Chúng ta bắt đầu phiên đối thoại hòa giải về án Metro số 2." },
-      { speaker: "Nguyễn Văn An", time: "10:03", text: "Chúng tôi rất mong muốn nhận được sự thấu hiểu từ phía chủ đầu tư dự án." }
-    ]);
   };
 
   if (!isMounted) {
@@ -1361,71 +1196,10 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
           </div>
         )}
 
-        {/* TAB 2: MEETILY AI */}
+        {/* TAB 2: MEETILY COMPANION */}
         {activeWorkspaceTab === "MEETILY_AI" && (
-          <div className="bg-[#0a1224] border border-[#15233d] rounded-3xl p-6 space-y-6 animate-in fade-in duration-300" id="meetily_ai_container">
-            <div className="flex justify-between items-center border-b border-[#15233d] pb-4" id="meetily_header">
-              <div>
-                <h2 className="text-xs font-black uppercase text-white tracking-widest" id="meetily_title">Phòng họp trực tuyến & Phiên âm Meetily AI</h2>
-                <p className="text-xs text-slate-400 font-bold mt-0.5" id="meetily_subtitle">Bóc tách biên bản cuộc họp và phân tích rủi ro vụ việc</p>
-              </div>
-              {!isRecording ? (
-                <button onClick={startMeetingRecording} className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-black rounded-xl transition-all duration-200 flex items-center space-x-2" id="btn_start_recording">
-                  <Mic size={14} />
-                  <span>GHI ÂM PHÒNG HỌP</span>
-                </button>
-              ) : (
-                <button onClick={stopMeetingRecording} className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-black rounded-xl transition-all duration-200 flex items-center space-x-2 border border-slate-700" id="btn_stop_recording">
-                  <MicOff size={14} className="text-rose-500 animate-pulse" />
-                  <span>DỪNG PHIÊN ÂM</span>
-                </button>
-              )}
-            </div>
-
-            {isRecording && (
-              <div className="bg-slate-950 border border-slate-800 p-4 rounded-xl flex justify-between items-center text-white" id="recording_banner">
-                <span className="text-xs font-bold text-slate-400">Đang thu âm luồng Micro thoại trực tuyến...</span>
-                <p className="text-lg font-mono font-black text-[#e2b13c]" id="recording_timer">{formatTime(meetingDuration)}</p>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6" id="meetily_panels">
-              <div className="bg-slate-950 border border-[#15233d] rounded-2xl p-5 space-y-4" id="live_transcribe_panel">
-                <span className="text-[9px] font-black uppercase text-slate-500 tracking-wider block" id="live_transcribe_label">Phiên âm thời gian thực</span>
-                <div className="space-y-3 max-h-[300px] overflow-y-auto" id="transcripts_list">
-                  {transcripts.map((t, i) => (
-                    <div key={i} className="bg-slate-900 border border-[#15233d]/50 p-3 rounded-xl space-y-1" id={`transcript_item_${i}`}>
-                      <div className="flex justify-between text-[10px]">
-                        <span className="font-black text-indigo-400">{t.speaker}</span>
-                        <span className="font-mono text-slate-500">{t.time}</span>
-                      </div>
-                      <p className="text-xs text-slate-300 font-bold">{t.text}</p>
-                    </div>
-                  ))}
-                  {transcripts.length === 0 && (
-                    <p className="text-xs text-slate-500 italic text-center py-12" id="transcripts_empty_state">Bấm nút Ghi âm cuộc họp để bắt đầu phòng họp Meetily.</p>
-                  )}
-                </div>
-              </div>
-              <div className="bg-slate-950 border border-[#15233d] rounded-2xl p-5 space-y-4" id="ai_summary_panel">
-                <span className="text-[9px] font-black uppercase text-slate-500 tracking-wider block" id="ai_summary_label">Tóm tắt & Nhiệm vụ tự động (Meetily AI Summarizer)</span>
-                {isTranscribing ? (
-                  <div className="text-center py-14 space-y-2" id="ai_summary_loading">
-                    <Sparkles size={20} className="animate-spin text-[#e2b13c] mx-auto" />
-                    <p className="text-xs text-slate-400 font-bold">AI đang phân tích cuộc họp...</p>
-                  </div>
-                ) : aiSummary ? (
-                  <div className="space-y-4 text-xs" id="ai_summary_content">
-                    <div className="space-y-1">
-                      <span className="text-slate-500 font-black uppercase text-[9px]">Tóm tắt cốt lõi:</span>
-                      <p className="text-slate-200 font-bold leading-relaxed bg-slate-900 p-3 rounded-xl border border-[#15233d]">{aiSummary.overview}</p>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500 italic text-center py-12" id="ai_summary_empty_state">Báo cáo tóm tắt sẽ tự động hiển thị sau khi cuộc họp kết thúc.</p>
-                )}
-              </div>
-            </div>
+          <div className="bg-[#0a1224] border border-[#15233d] rounded-3xl p-6 animate-in fade-in duration-300">
+            <MeetingMinutesWorkspace />
           </div>
         )}
 

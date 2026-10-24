@@ -5,6 +5,7 @@ import { config } from "../../config/env";
 import { validatePassword } from "../../utils/password";
 import { enrichUsersWithStaffCode } from "../../utils/staffCode";
 import { mapRoleToDb } from "../../utils/role";
+import { randomUUID } from "node:crypto";
 
 export interface AuthenticatedUser {
   id: number;
@@ -19,9 +20,96 @@ export interface AuthenticatedUser {
   avatar?: string;
   practice_areas?: string;
   account_type?: string;
+  password_reset_required?: number;
 }
 
 export class AuthService {
+  public static claimLoginSession(
+    userId: number,
+    sessionId: string,
+    expiresAt: number,
+    previousSessionId?: string
+  ): boolean {
+    if (!Number.isSafeInteger(userId) || userId <= 0 || !sessionId || !Number.isFinite(expiresAt)) {
+      throw new TypeError("A valid user, session, and expiration are required.");
+    }
+
+    return db.transaction(() => {
+      const now = Date.now();
+      db.prepare("DELETE FROM account_login_sessions WHERE expires_at <= ?").run(now);
+      const active = db.prepare("SELECT session_id FROM account_login_sessions WHERE user_id = ?")
+        .get(userId) as { session_id: string } | undefined;
+
+      if (active && active.session_id !== previousSessionId) return false;
+
+      if (active) {
+        db.prepare(`
+          UPDATE account_login_sessions
+          SET session_id = ?, expires_at = ?, created_at = CURRENT_TIMESTAMP
+          WHERE user_id = ? AND session_id = ?
+        `).run(sessionId, expiresAt, userId, active.session_id);
+      } else {
+        db.prepare(`
+          INSERT INTO account_login_sessions (user_id, session_id, expires_at)
+          VALUES (?, ?, ?)
+        `).run(userId, sessionId, expiresAt);
+      }
+      return true;
+    }).immediate();
+  }
+
+  public static isLoginSessionActive(userId: number, sessionId: string): boolean {
+    if (!Number.isSafeInteger(userId) || userId <= 0 || !sessionId) return false;
+    const active = db.prepare(`
+      SELECT 1 FROM account_login_sessions
+      WHERE user_id = ? AND session_id = ? AND expires_at > ?
+    `).get(userId, sessionId, Date.now());
+    return Boolean(active);
+  }
+
+  public static releaseLoginSession(userId: number, sessionId: string): boolean {
+    if (!Number.isSafeInteger(userId) || userId <= 0 || !sessionId) return false;
+    const result = db.prepare("DELETE FROM account_login_sessions WHERE user_id = ? AND session_id = ?")
+      .run(userId, sessionId);
+    return result.changes > 0;
+  }
+
+  public static revokeLoginSession(userId: number): boolean {
+    if (!Number.isSafeInteger(userId) || userId <= 0) return false;
+    const result = db.prepare("DELETE FROM account_login_sessions WHERE user_id = ?").run(userId);
+    return result.changes > 0;
+  }
+
+  public static revokeAllLoginSessions(userId: number, performedBy: string): boolean {
+    if (!Number.isSafeInteger(userId) || userId <= 0 || !performedBy.trim()) {
+      throw new TypeError("A valid user and audit identity are required.");
+    }
+
+    const performedAt = new Date().toISOString();
+    return db.transaction(() => {
+      const result = db.prepare("DELETE FROM account_login_sessions WHERE user_id = ?").run(userId);
+      db.prepare(`
+        INSERT INTO audit_logs (
+          id, user, action, entityType, entityId, performedBy, performedAt,
+          reason, result, time, details
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        randomUUID(),
+        performedBy,
+        "LOGOUT_ALL_LOGIN_SESSIONS",
+        "account_login_sessions",
+        String(userId),
+        performedBy,
+        performedAt,
+        "Account owner revoked all login sessions after password verification.",
+        "SUCCESS",
+        performedAt,
+        "Self-service session recovery"
+      );
+      return result.changes > 0;
+    }).immediate();
+  }
+
   private static isProtectedAdmin(user: any): boolean {
     return String(user?.username || '').toLowerCase() === 'admin' || mapRoleToDb(user?.role) === 'admin';
   }
@@ -54,7 +142,15 @@ export class AuthService {
    */
   public static findUserByUsernameOrPhone(username: string): any {
     try {
-      return db.prepare(`SELECT * FROM users WHERE username = ? OR phone = ?`).get(username, username);
+      const identifier = String(username || "").trim();
+      if (!identifier) return null;
+      const normalizedIdentifier = identifier.toLowerCase();
+      return db.prepare(`
+        SELECT * FROM users
+        WHERE LOWER(COALESCE(username, '')) = LOWER(?)
+           OR LOWER(COALESCE(phone, '')) = LOWER(?)
+           OR LOWER(COALESCE(email, '')) = LOWER(?)
+      `).get(normalizedIdentifier, normalizedIdentifier, normalizedIdentifier);
     } catch (err) {
       console.error("[AuthService] Error finding user:", err);
       return null;
@@ -70,26 +166,38 @@ export class AuthService {
       return false;
     }
 
-    let isValid = false;
-    const storedPassword = dbUser.password;
+    const storedPassword = String(dbUser.password);
 
-    if (storedPassword.startsWith('$2b$') || storedPassword.startsWith('$2a$')) {
-      isValid = bcrypt.compareSync(password, storedPassword);
-    } else {
-      // Plain text fallback (for soft migration)
-      isValid = (storedPassword === password);
-      if (isValid) {
-        try {
-          const hashed = bcrypt.hashSync(password, 10);
-          db.prepare('UPDATE users SET password = ? WHERE id = ?').run(hashed, dbUser.id);
-          console.log(`[AuthService] Successfully migrated password hash for user: ${dbUser.username}`);
-        } catch (migrationErr) {
-          console.error("[AuthService] Password migration failed:", migrationErr);
-        }
+    if (/^\$2[aby]\$\d{2}\$/.test(storedPassword)) {
+      if (bcrypt.compareSync(password, storedPassword)) {
+        return true;
       }
     }
 
-    return isValid;
+    if (storedPassword === password) {
+      const migratedHash = AuthService.hashPassword(password);
+      db.prepare('UPDATE users SET password = ?, password_reset_required = 1, login_failures = 0, locked_until = NULL WHERE id = ?').run(migratedHash, dbUser.id);
+      return true;
+    }
+
+    return false;
+  }
+
+  /**
+   * Hashes a plaintext password using bcrypt.
+   */
+  public static hashPassword(password: string): string {
+    return bcrypt.hashSync(password, 12);
+  }
+
+  /**
+   * Verifies a plaintext password against a bcrypt hash.
+   */
+  public static verifyPassword(password: string, hash: string): boolean {
+    if (!password || !hash) {
+      return false;
+    }
+    return bcrypt.compareSync(password, hash);
   }
 
   /**
@@ -106,21 +214,25 @@ export class AuthService {
       knownDevices = [];
     }
 
+    const validKnownDevices = Array.from(new Set((knownDevices as string[])
+      .map((device) => String(device).trim())
+      .filter((device) => device.length > 0)));
+
     if (!deviceId) {
-      return { isNewDevice: false, knownDevices };
+      return { isNewDevice: false, knownDevices: validKnownDevices.slice(0, 20) };
     }
 
-    const isNewDevice = !knownDevices.includes(deviceId);
-    if (isNewDevice) {
-      knownDevices.push(deviceId);
-      try {
-        db.prepare('UPDATE users SET known_devices = ? WHERE id = ?').run(JSON.stringify(knownDevices), userId);
-      } catch (err) {
-        console.error("[AuthService] Failed to update known devices:", err);
-      }
+    const normalizedDeviceId = String(deviceId).trim();
+    const isNewDevice = !validKnownDevices.includes(normalizedDeviceId);
+    const finalKnownDevices = Array.from(new Set(isNewDevice ? [...validKnownDevices, normalizedDeviceId] : validKnownDevices)).slice(0, 20);
+
+    try {
+      db.prepare('UPDATE users SET known_devices = ? WHERE id = ?').run(JSON.stringify(finalKnownDevices), userId);
+    } catch (err) {
+      console.error("[AuthService] Failed to update known devices:", err);
     }
 
-    return { isNewDevice, knownDevices };
+    return { isNewDevice, knownDevices: finalKnownDevices };
   }
 
   /**
@@ -128,7 +240,7 @@ export class AuthService {
    */
   public static getUserDetails(userId: number): AuthenticatedUser | null {
     try {
-      const allUsers = db.prepare(`SELECT id, username, name, role, title, staff_code, branch, start_date, contract_type, contract_sign_date, salary, bonus, avatar, phone, email, dob, gender, address, case_id, practice_areas, account_type FROM users`).all();
+      const allUsers = db.prepare(`SELECT id, username, name, role, title, staff_code, branch, start_date, contract_type, contract_sign_date, salary, bonus, avatar, phone, email, dob, gender, address, case_id, practice_areas, account_type, password_reset_required FROM users`).all();
       const enriched = enrichUsersWithStaffCode(allUsers);
       const user = enriched.find(u => u.id === userId);
       return user || null;
@@ -141,7 +253,7 @@ export class AuthService {
   /**
    * Changes a user's password after validating constraints and checking correctness of current password.
    */
-  public static changePassword(userId: number, currentPassword: string, newPassword: string): { success: boolean; message: string } {
+  public static changePassword(userId: number, currentPassword: string, newPassword: string, preserveSessionId?: string): { success: boolean; message: string } {
     if (!userId || !currentPassword || !newPassword) {
       return { success: false, message: "Thiếu thông tin mật khẩu" };
     }
@@ -172,8 +284,15 @@ export class AuthService {
 
     // Update with new hashed password
     try {
-      const hashedNewPassword = bcrypt.hashSync(newPassword, 10);
-      db.prepare('UPDATE users SET password = ?, known_devices = ?, login_failures = 0, locked_until = NULL WHERE id = ?').run(hashedNewPassword, '[]', userId);
+      const hashedNewPassword = bcrypt.hashSync(newPassword, 12);
+      db.transaction(() => {
+        db.prepare('UPDATE users SET password = ?, password_reset_required = 0, known_devices = ?, login_failures = 0, locked_until = NULL WHERE id = ?').run(hashedNewPassword, '[]', userId);
+        if (preserveSessionId) {
+          db.prepare('DELETE FROM account_login_sessions WHERE user_id = ? AND session_id <> ?').run(userId, preserveSessionId);
+        } else {
+          db.prepare('DELETE FROM account_login_sessions WHERE user_id = ?').run(userId);
+        }
+      })();
       return { success: true, message: "Đổi mật khẩu thành công" };
     } catch (err: any) {
       console.error("[AuthService] Error updating password in database:", err);
@@ -184,7 +303,7 @@ export class AuthService {
   /**
    * Generates a secure JSON Web Token for the user.
    */
-  public static generateJwtToken(user: AuthenticatedUser): string {
-    return jwt.sign(user as object, config.SESSION_SECRET || 'secret', { expiresIn: '24h' });
+  public static generateJwtToken(user: AuthenticatedUser, sessionId: string): string {
+    return jwt.sign({ ...user, sid: sessionId }, config.SESSION_SECRET, { expiresIn: '24h' });
   }
 }

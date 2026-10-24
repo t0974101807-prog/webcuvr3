@@ -1,4 +1,6 @@
 import db from "../../db/database";
+import bcrypt from "bcrypt";
+import { generateOneTimePassword } from "../../utils/initialCredentials";
 import type { Office, UserAccount } from "./contracts";
 
 const userDirectoryFields = `id, username, name, role, title, staff_code, branch, start_date,
@@ -162,10 +164,11 @@ export class SharedDirectoryRepository {
   }
 
   static createClient(name: string | null, phone: string | null): void {
+    const initialPasswordHash = bcrypt.hashSync(generateOneTimePassword(), 12);
     db.prepare(`
       INSERT INTO users (username, password, name, phone, role)
       VALUES (?, ?, ?, ?, 'client')
-    `).run(phone, "Abcd@12345", name, phone);
+    `).run(phone, initialPasswordHash, name, phone);
   }
 
   static createOffice(input: OfficeWriteInput): number {

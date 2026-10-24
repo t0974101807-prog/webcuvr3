@@ -1,15 +1,31 @@
 import { Router } from "express";
-import { auth, requirePermission, requireResourceAccess } from "../../middleware/auth";
+import { auth, checkResourceAccess, getAccountType, hasUniqueCustomerName, requirePermission, requireResourceAccess, requireRoles } from "../../middleware/auth";
 import db from "../../db/database";
-import { v4 as uuidv4 } from "uuid";
+import bcrypt from "bcrypt";
+import { generateOneTimePassword } from "../../utils/initialCredentials";
 import { mapRoleToDb } from "../../utils/role";
 import { paymentService } from "../payment/payment.service";
 import { syncRowToFirestore, deleteFromFirestore } from "../../db/firestore-sync";
 import { TrashService } from "../../services/trash.service";
 import { SystemDataAccess, mapCategoryToDomain } from "../../system/data-access/SystemDataAccess";
+import {
+  extractStoredCaseCodes,
+  getNextLitigationSequence,
+  persistCaseCodeIfColumnExists,
+  withLitigationCodeAllocation
+} from "./litigationCode";
 import { createActivityLog } from "../../services/activityLog.service";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
 import { matchesClientRecord } from "../../utils/clientRecordLink";
+import { canViewNotification } from "./notificationAudience";
+import { getCaseProgressSummary, isCaseCompletionStatus } from "./caseProgress";
+import { parseCaseSplitInput } from "./caseSplitInput";
+import { getCanonicalCaseCode } from "../../utils/formatCaseCode";
+import { resolveCaseIdentity } from "../../utils/caseIdentity";
+import { resolveEventCaseLink } from "../../utils/eventCaseLink";
+import { createUniqueSystemId, isCanonicalSystemId, normalizeRecordIdentity } from "../../utils/recordIdentity";
+import { summarizeAccessibleUnreadMessages } from "./unreadMessages";
+import { requireAuditLogAccess } from "./auditLogAccess";
 
 function encodeCursor(obj: any): string {
   return Buffer.from(JSON.stringify(obj)).toString("base64")
@@ -28,24 +44,14 @@ function decodeCursor(str: string): any {
 }
 
 const router = Router();
+const checkFinancePermission = requirePermission("manageFinance");
 
 function filterRecordsForUser(records: any[], currentUser: any) {
   if (!currentUser || !Array.isArray(records)) return records;
-
-  const roleName = String(currentUser.role || "").toLowerCase();
-  const mappedRole = mapRoleToDb(currentUser.role);
-  const canViewAll = ["admin", "director", "deputyDirector", "controller"].includes(mappedRole) || roleName === "admin";
-  if (canViewAll) return records;
-
-  const accountType = String(currentUser.account_type || currentUser.accountType || '').toUpperCase();
-  const isExternalUser = accountType === 'CUSTOMER' || accountType === 'PARTNER' || roleName === "client" || roleName === "customer" || roleName === "partner" || roleName === "khach hang" || roleName === "doi tac";
-  if (isExternalUser) {
-    return records.filter((record: any) => {
-      return matchesClientRecord(record, currentUser);
-    });
-  }
-
-  return records;
+  const allowNameFallback = hasUniqueCustomerName(currentUser);
+  return records.filter((record: any) =>
+    checkResourceAccess(currentUser, "record", String(record.id || ""), { allowNameFallback })
+  );
 }
 
 router.get("/internal-messages/:id", auth, requireResourceAccess("chat", "id"), (req: any, res: any) => {
@@ -59,25 +65,15 @@ router.get("/internal-messages/:id", auth, requireResourceAccess("chat", "id"), 
 
 router.get("/internal-unread", auth, (req: any, res: any) => {
   try {
-    const userRole = req.user.role;
     const userName = req.user.name || req.user.username;
     
     // We get all unread internal messages where sender is NOT the current user
     const unreadMessages = db.prepare('SELECT * FROM record_messages WHERE is_read = 0 AND sender_name != ?').all(userName) as any[];
-    
-    // Group unread messages by record_id
-    const unreadByRecord: Record<string, number> = {};
-    let totalUnread = 0;
-    
-    unreadMessages.forEach(msg => {
-      if (!unreadByRecord[msg.record_id]) {
-        unreadByRecord[msg.record_id] = 0;
-      }
-      unreadByRecord[msg.record_id]++;
-      totalUnread++;
-    });
-
-    res.json({ totalUnread, unreadByRecord });
+    const summary = summarizeAccessibleUnreadMessages(
+      unreadMessages,
+      (recordId) => checkResourceAccess(req.user, "record", recordId),
+    );
+    res.json(summary);
   } catch(e: any) {
     res.status(500).json({error: e.message});
   }
@@ -91,7 +87,7 @@ router.get("/unread-chats", auth, (req: any, res: any) => {
     // We can gather visitor_ids that this user is responsible for.
     let unreadCount = 0;
 
-    if (userRole === 'admin' || userRole === 'director') {
+    if (["admin", "director"].includes(mapRoleToDb(userRole))) {
       const q = db.prepare('SELECT COUNT(*) as count FROM live_messages WHERE sender_type = ? AND is_read = 0').get('visitor') as {count: number};
       unreadCount = q.count;
     } else {
@@ -140,11 +136,27 @@ const createCaseHandler = async (req: any, res: any) => {
   }
 
   const { name, title, client, fee, revenue } = req.body;
-  const id = req.body.id ? String(req.body.id).trim() : uuidv4();
-  const caseName = name || title || `Hồ sơ ${id}`;
+  const requestedId = req.body.id ? String(req.body.id).trim() : "";
+  const caseName = name || title || "Hồ sơ mới";
   const caseFee = Number(fee || revenue || 0);
+  const allRecords = SystemDataAccess.getAllRecords();
+  const existingRecord = requestedId ? SystemDataAccess.getRecordById(requestedId) : null;
+  const otherRecords = allRecords.filter((record: any) => String(record.id) !== requestedId);
+  const requestedSystemId = String(req.body.systemId || "").trim();
+  if (isCanonicalSystemId(requestedSystemId) && otherRecords.some((record: any) =>
+    [record.systemId, record.system_id, record.id]
+      .some((value) => String(value ?? "").trim() === requestedSystemId)
+  )) {
+    return res.status(409).json({ error: "Mã hệ thống đã tồn tại." });
+  }
+  const systemId = isCanonicalSystemId(existingRecord?.systemId)
+    ? existingRecord.systemId
+    : isCanonicalSystemId(requestedSystemId)
+      ? requestedSystemId
+      : createUniqueSystemId(otherRecords);
+  const existing = requestedId ? db.prepare("SELECT id FROM cases WHERE id = ?").get(requestedId) : null;
+  const id = requestedId && (existing || existingRecord) ? requestedId : systemId;
 
-  const existing = db.prepare("SELECT id FROM cases WHERE id = ?").get(id);
   if (existing) {
     db.prepare(`
       UPDATE cases 
@@ -167,7 +179,7 @@ const createCaseHandler = async (req: any, res: any) => {
     const todayStr = new Date().toLocaleDateString("vi-VN");
     const erpData = {
       id: id,
-      systemId: id,
+      systemId,
       masterId: id,
       contractId: req.body.contractId || `HD-${id.slice(0, 8).toUpperCase()}`,
       title: caseName,
@@ -220,10 +232,11 @@ router.get("/cases", auth, (req: any, res: any) => {
     );
 
     // Row-Level Security (RLS)
-    const isAdminGroup = userRole === 'admin' || userRole === 'director' || userRole === 'deputy_director' || userRole === 'controller';
+    const mappedUserRole = mapRoleToDb(userRole);
+    const isAdminGroup = ['admin', 'director', 'deputyDirector', 'controller'].includes(mappedUserRole);
 
     if (!isAdminGroup) {
-      if (userRole === 'client') {
+      if (mappedUserRole === 'user') {
         // Khách hàng chỉ xem hồ sơ của mình
         cases = cases.filter((c: any) => String(c.client) === userId);
       } else {
@@ -245,13 +258,24 @@ router.get("/cases", auth, (req: any, res: any) => {
   }
 });
 
-router.post("/split", auth, (req: any, res: any) => {
-  const { case_id, employee_id, percent } = req.body;
-  db.prepare(`INSERT INTO splits VALUES (?,?,?)`).run(case_id, employee_id, percent);
-  res.json({ success: true });
+router.post("/split", checkFinancePermission, (req: any, res: any) => {
+  const split = parseCaseSplitInput(req.body);
+  if (!split) {
+    return res.status(422).json({ success: false, error: "Thông tin phân bổ hồ sơ không hợp lệ." });
+  }
+  const caseExists = db.prepare("SELECT 1 FROM cases WHERE id = ?").get(split.caseId);
+  const employeeExists =
+    db.prepare("SELECT 1 FROM employees WHERE id = ?").get(split.employeeId)
+    || db.prepare("SELECT 1 FROM users WHERE CAST(id AS TEXT) = ?").get(split.employeeId);
+  if (!caseExists || !employeeExists) {
+    return res.status(404).json({ success: false, error: "Không tìm thấy hồ sơ hoặc nhân sự được phân bổ." });
+  }
+  db.prepare(`INSERT INTO splits (case_id, employee_id, percent) VALUES (?,?,?)`)
+    .run(split.caseId, split.employeeId, split.percent);
+  return res.json({ success: true });
 });
 
-router.get("/revenue", auth, (req: any, res: any) => {
+router.get("/revenue", checkFinancePermission, (req: any, res: any) => {
   const trashedIds = new Set(
     (db.prepare("SELECT id FROM recycle_bin").all() as any[]).map((r: any) => String(r.id))
   );
@@ -264,10 +288,8 @@ router.get("/revenue", auth, (req: any, res: any) => {
 });
 
 router.get("/record-types", auth, (req: any, res: any) => {
-  console.log("HIT /record-types");
   try {
     const types = db.prepare(`SELECT * FROM record_types ORDER BY active DESC, type_name ASC`).all();
-    console.log("TYPES length:", types.length);
     res.json(types);
   } catch(e) {
     console.error("Error in /record-types:", e);
@@ -310,6 +332,8 @@ router.get("/erp-records", auth, (req: any, res: any) => {
   try {
     const userRole = req.user?.role || req.session?.user?.role;
     const userName = req.user?.name || req.user?.username || req.session?.user?.name || req.session?.user?.username;
+    const currentUser = req.user || req.session?.user;
+    const isInternalUser = getAccountType(currentUser) === "INTERNAL";
     const mappedRole = mapRoleToDb(userRole);
     const p = db.prepare(`SELECT viewAllRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
     const canViewAll = p?.viewAllRecords || mappedRole === 'admin' || mappedRole === 'director' || mappedRole === 'deputyDirector' || mappedRole === 'controller';
@@ -333,13 +357,16 @@ router.get("/erp-records", auth, (req: any, res: any) => {
       priority: req.query.priority as string,
       activeTab: req.query.activeTab as string,
       includeTrashed,
-      canViewAll,
+      canViewAll: isInternalUser && canViewAll,
       userName,
+      recordAccessFilter: !isInternalUser
+        ? (record) => checkResourceAccess(currentUser, "record", String(record.id || ""))
+        : undefined,
       sortBy: (req.query.sortBy || "newest") as string,
       limit: limitVal,
       cursorPayload
     });
-    const records = filterRecordsForUser(federatedRecords, req.user || req.session?.user);
+    const records = filterRecordsForUser(federatedRecords, currentUser);
 
     res.json({
       success: true,
@@ -359,10 +386,9 @@ router.get("/erp-records", auth, (req: any, res: any) => {
 router.get("/erp-records/detail", auth, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user || null;
-    const isClient = currentUser && String(currentUser.role || "").toLowerCase() === "client";
+    const isExternalUser = currentUser && getAccountType(currentUser) !== "INTERNAL";
 
     const id = req.query.id;
-    console.log("QR Lookup for id:", id);
     if (!id) return res.status(400).json({error: "Missing id"});
     
     const defaultData: any[] = [];
@@ -373,7 +399,18 @@ router.get("/erp-records/detail", auth, (req: any, res: any) => {
     const normalize = (s: string) => s ? s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/\s/g, '').toLowerCase() : '';
     const searchId = normalize(id);
 
-    const rows = SystemDataAccess.getAllRecords().map(r => ({ data: JSON.stringify(r) }));
+    const allRecords = SystemDataAccess.getAllRecords();
+    const identityMatch = resolveCaseIdentity(allRecords, String(id));
+    if (identityMatch.status === "ambiguous") {
+      return res.status(409).json({ error: "Identifier matches multiple records." });
+    }
+    if (identityMatch.status === "found") {
+      const parsed = identityMatch.record;
+      const clientOwned = checkResourceAccess(currentUser, "record", String(parsed.id || id));
+      if (!isExternalUser || clientOwned) return res.json([parsed]);
+    }
+
+    const rows = allRecords.map(r => ({ data: JSON.stringify(r) }));
     let foundRecords: any[] = [];
     for (const row of rows) {
       if (!row.data) continue;
@@ -395,14 +432,8 @@ router.get("/erp-records/detail", auth, (req: any, res: any) => {
       );
       if (!matches) continue;
 
-      if (isClient) {
-        const clientOwned =
-          parsed.client === currentUser.name ||
-          parsed.clientIdCard === currentUser.username ||
-          parsed.clientPhone === currentUser.phone ||
-          String(parsed.id || "") === String(currentUser.case_id || "") ||
-          String(parsed.systemId || "") === String(currentUser.case_id || "") ||
-          String(parsed.contractId || "") === String(currentUser.case_id || "");
+      if (isExternalUser) {
+        const clientOwned = checkResourceAccess(currentUser, "record", String(parsed.id || id));
         if (clientOwned) foundRecords.push(parsed);
       } else {
         foundRecords.push(parsed);
@@ -410,10 +441,8 @@ router.get("/erp-records/detail", auth, (req: any, res: any) => {
     }
 
     if (foundRecords.length > 0) {
-      console.log("Records found:", foundRecords.length);
       res.json(foundRecords);
     } else {
-      console.log("Record NOT found in DB!");
       res.status(404).json({error: "Record not found"});
     }
   } catch(e) {
@@ -433,10 +462,38 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
     const canEditPersonal = p?.editPersonalRecords || false;
 
     const { id, data } = req.body;
-    const recordId = id || data?.id;
-    const recordData = { 
-      ...data, 
+    const requestedRecordId = id || data?.id;
+    const isLitigationRecord = String(data?.practice_area || data?.module || "").toLowerCase() === "tranh_tung" || String(data?.caseType || "").toLowerCase().includes("tranh tụng") || String(data?.caseType || "").toLowerCase().includes("tranh tung");
+    const existing = requestedRecordId ? SystemDataAccess.getRecordById(requestedRecordId) : null;
+    const legacyExisting = requestedRecordId ? db.prepare("SELECT id FROM erp_records WHERE id = ?").get(requestedRecordId) : null;
+    const allRecords = SystemDataAccess.getAllRecords();
+    const otherRecords = allRecords.filter((record: any) => String(record.id) !== String(requestedRecordId));
+    const normalizedData = normalizeRecordIdentity(data || {});
+    const submittedSystemId = normalizedData.systemId;
+    const currentSystemId = normalizeRecordIdentity(existing || {}).systemId;
+    const candidateSystemId = isCanonicalSystemId(currentSystemId)
+      ? currentSystemId
+      : isCanonicalSystemId(submittedSystemId)
+        ? submittedSystemId
+        : null;
+    if (candidateSystemId && otherRecords.some((record: any) =>
+      [record.systemId, record.system_id, record.id]
+        .some((value) => String(value ?? "").trim() === candidateSystemId)
+    )) {
+      return res.status(409).json({ error: "Mã hệ thống đã tồn tại. Vui lòng làm mới mã trước khi lưu." });
+    }
+    const systemId = candidateSystemId || createUniqueSystemId(otherRecords);
+    const recordId = existing || legacyExisting ? String(requestedRecordId) : systemId;
+    const savedDisplayCode = getCanonicalCaseCode(normalizedData);
+    const isNewRecord = !(existing || legacyExisting);
+    let displayCode = isLitigationRecord
+      ? (isNewRecord || savedDisplayCode === "—" ? "" : savedDisplayCode)
+      : normalizedData.code || data?.code;
+    let recordData = {
+      ...normalizedData,
       id: recordId,
+      systemId,
+      ...(displayCode ? { code: displayCode, caseCode: displayCode } : {}),
       deleted: false,
       is_deleted: false,
       deletedAt: null,
@@ -447,10 +504,6 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
       status: (data?.status === "TRASHED" ? "Đang xử lý" : data?.status) || "Đang xử lý"
     };
     
-    // Check if record exists
-    const existing = SystemDataAccess.getRecordById(recordId);
-    const legacyExisting = db.prepare("SELECT id FROM erp_records WHERE id = ?").get(recordId);
-
     if (req.body?.createOnly && (existing || legacyExisting)) {
       return res.status(409).json({ error: "Mã hồ sơ đã tồn tại. Hồ sơ mới không được ghi đè hồ sơ cũ." });
     }
@@ -465,7 +518,40 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
        }
     }
 
-    SystemDataAccess.saveRecord(recordData);
+    const hasSubmittedProgress = data && Object.prototype.hasOwnProperty.call(data, "progressSteps");
+    const progressSteps = hasSubmittedProgress ? data.progressSteps : (existing as any)?.progressSteps;
+    if (isCaseCompletionStatus(recordData.status) && !getCaseProgressSummary(progressSteps).isComplete) {
+      return res.status(422).json({ error: "Không thể đóng hồ sơ khi checklist tiến độ chưa hoàn tất." });
+    }
+
+    if (isLitigationRecord) {
+      const allocation = withLitigationCodeAllocation(
+        db,
+        () => displayCode || getNextLitigationCode(data?.category || data?.caseType),
+        (code) => {
+          displayCode = code;
+          recordData = { ...recordData, code, caseCode: code };
+          const normalizedCode = code.toLowerCase();
+          const duplicateCode = SystemDataAccess.getAllRecords(["litigation"]).some((record: any) => {
+            const sameRecord = [record.id, record.systemId]
+              .some((key) => String(key || "") === String(recordId));
+            return !sameRecord && getCanonicalCaseCode(record).toLowerCase() === normalizedCode;
+          });
+          if (duplicateCode) return false;
+
+          if (!persistCaseCodeIfColumnExists(db, String(recordId), code)) {
+            throw new Error("Không thể lưu mã hồ sơ: cột cases.code không khả dụng.");
+          }
+          SystemDataAccess.saveRecord(recordData);
+          return true;
+        }
+      );
+      if (!allocation.result) {
+        return res.status(409).json({ error: "Mã hồ sơ đã được sử dụng. Vui lòng làm mới mã trước khi lưu." });
+      }
+    } else {
+      SystemDataAccess.saveRecord(recordData);
+    }
 
     // Dynamic real-time database synchronization with cases table
     try {
@@ -478,7 +564,8 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
           // Create client user dynamically if they do not exist
           const dummyPhone = "0" + Math.floor(100000000 + Math.random() * 900000000);
           try {
-            const result = db.prepare("INSERT INTO users (username, password, name, phone, role) VALUES (?, ?, ?, ?, 'client')").run(dummyPhone, 'Abcd@12345', data.client, dummyPhone);
+            const clientPasswordHash = bcrypt.hashSync(generateOneTimePassword(), 12);
+            const result = db.prepare("INSERT INTO users (username, password, name, phone, role) VALUES (?, ?, ?, ?, 'client')").run(dummyPhone, clientPasswordHash, data.client, dummyPhone);
             clientUserId = String(result.lastInsertRowid);
           } catch (err) {
             const existingByPhone = db.prepare("SELECT id FROM users WHERE role = 'client' LIMIT 1").get() as any;
@@ -498,6 +585,10 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
       } else {
         db.prepare("INSERT INTO cases (id, name, client, fee, is_deleted, deleted_at, deleted_by, delete_reason) VALUES (?, ?, ?, ?, 0, NULL, NULL, NULL)").run(recordId, caseName, clientUserId, caseFee);
       }
+      const caseColumns = db.prepare("PRAGMA table_info(cases)").all() as Array<{ name: string }>;
+      if (caseColumns.some((column) => column.name === "code")) {
+        db.prepare("UPDATE cases SET code = ? WHERE id = ?").run(displayCode || null, recordId);
+      }
       db.prepare("DELETE FROM recycle_bin WHERE id = ? OR master_id = ?").run(recordId, recordId);
       try {
         await deleteFromFirestore("recycle_bin", recordId);
@@ -505,10 +596,10 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
 
       // Sync Payment & Payment Schedules in Payment Center
       try {
-        const caseCode = data.contractId || data.systemId || id;
+        const caseCode = displayCode || data.contractId || data.systemId || id;
         const clientName = data.client || "Khách hàng";
         const hostUrl = `${req.protocol}://${req.get("host")}`;
-        paymentService.syncCasePayment(id, caseCode, clientName, caseFee, hostUrl);
+        paymentService.syncCasePayment(recordId, caseCode, clientName, caseFee, hostUrl);
       } catch (payErr) {
         console.error("Error syncing payment center:", payErr);
       }
@@ -517,16 +608,16 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
       try {
         const isDraft = data.isOcrDraft || (data.status && typeof data.status === "string" && (data.status.toLowerCase().includes("nháp") || data.status.toLowerCase().includes("draft")));
         if (!isDraft && caseFee > 0) {
-          const existingTx = db.prepare("SELECT id FROM finance_transactions WHERE description LIKE ? OR description LIKE ?").get(`Doanh thu từ hồ sơ ${id}:%`, `Ghi nhận doanh thu từ hồ sơ quét CCCD ${id}:%`) as any;
+          const existingTx = db.prepare("SELECT id FROM finance_transactions WHERE description LIKE ? OR description LIKE ? OR description LIKE ?").get(`Doanh thu từ hồ sơ ${recordId}:%`, `Ghi nhận doanh thu từ hồ sơ quét CCCD ${recordId}:%`, `%[mã hệ thống ${recordId}]%`) as any;
           if (existingTx) {
-            db.prepare("UPDATE finance_transactions SET amount = ?, description = ? WHERE id = ?").run(caseFee, `Doanh thu từ hồ sơ ${id}: ${caseName}`, existingTx.id);
+            db.prepare("UPDATE finance_transactions SET amount = ?, description = ? WHERE id = ?").run(caseFee, `Doanh thu từ hồ sơ ${displayCode || recordId} [mã hệ thống ${recordId}]: ${caseName}`, existingTx.id);
           } else {
             db.prepare(`
               INSERT INTO finance_transactions (type, amount, category, description, date, created_by, status)
               VALUES ('thu', ?, 'Phí dịch vụ', ?, ?, ?, 'completed')
             `).run(
               caseFee,
-              `Doanh thu từ hồ sơ ${id}: ${caseName}`,
+              `Doanh thu từ hồ sơ ${displayCode || recordId} [mã hệ thống ${recordId}]: ${caseName}`,
               data.date || new Date().toISOString().split("T")[0],
               userName || data.mainAssignee || "Hệ thống"
             );
@@ -544,7 +635,7 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
       const isNew = !existing;
       const actionName = isNew ? "CREATE_RECORD" : "UPDATE_RECORD";
       const nowIso = new Date().toISOString();
-      const caseTitle = data.title || data.name || (data.contractDetails?.contractName) || `Hồ sơ ${id}`;
+      const caseTitle = data.title || data.name || (data.contractDetails?.contractName) || `Hồ sơ ${recordId}`;
       const logDetails: any = {
         title: caseTitle,
         client: data.client || "",
@@ -553,7 +644,7 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
         status: data.status || "Đang xử lý",
         mainAssignee: data.mainAssignee || userName || "Quản trị viên",
         feeAmount: Number(data.revenue || data.feeAmount || 0),
-        contractId: data.contractId || data.systemId || id,
+        contractId: data.contractId || displayCode || data.systemId || recordId,
         isNewRecord: isNew
       };
 
@@ -587,8 +678,8 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
     try {
       const io = req.app.get("io");
       if (io) {
-        io.emit("erp_record_updated", { id, data });
-        io.emit("finance_updated");
+        io.to("authenticated_users").emit("erp_record_updated");
+        io.to("authenticated_users").emit("finance_updated");
       }
     } catch (ioErr) {}
 
@@ -596,9 +687,10 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
     // The Firestore service owns quota fallback and will no-op when cloud sync is blocked.
     void (async () => {
       try {
-        await syncRowToFirestore("cases", id);
+        await syncRowToFirestore("erp_records", recordId);
+        await syncRowToFirestore("cases", recordId);
         const domain = mapCategoryToDomain(data.category || data.practice_area);
-        await syncRowToFirestore(`${domain}_cases`, id);
+        await syncRowToFirestore(`${domain}_cases`, recordId);
       } catch (fsErr) {
         console.warn("Deferred Firestore sync skipped:", fsErr);
       }
@@ -636,9 +728,9 @@ router.delete("/erp-records/:id", auth, async (req: any, res: any) => {
     try {
       const io = req.app.get("io");
       if (io) {
-        io.emit("erp_record_deleted", { id, data: trashedData, softDelete: true });
-        io.emit("recycle_bin_updated", { action: "add", id });
-        io.emit("finance_updated");
+        io.to("authenticated_users").emit("erp_record_deleted");
+        io.to("erp_users").emit("recycle_bin_updated", { action: "add", id });
+        io.to("authenticated_users").emit("finance_updated");
       }
     } catch (ioErr) {}
 
@@ -681,9 +773,9 @@ const deleteCaseHandler = async (req: any, res: any) => {
     try {
       const io = req.app.get("io");
       if (io) {
-        io.emit("erp_record_deleted", { id, data: trashedData, softDelete: true });
-        io.emit("recycle_bin_updated", { action: "add", id });
-        io.emit("finance_updated");
+        io.to("authenticated_users").emit("erp_record_deleted");
+        io.to("erp_users").emit("recycle_bin_updated", { action: "add", id });
+        io.to("authenticated_users").emit("finance_updated");
       }
     } catch (ioErr) {}
 
@@ -712,20 +804,23 @@ const getTrashHandler = async (req: any, res: any) => {
     await TrashService.syncAndBackfillTrash();
 
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 50));
+    const offset = Math.max(0, parseInt(req.query.cursor as string) || 0);
     const searchQuery = (req.query.q || req.query.search || "") as string;
 
     const allItems = await TrashService.listTrash(searchQuery);
-    const returnedItems = allItems.slice(0, limit);
+    const returnedItems = allItems.slice(offset, offset + limit);
+    const nextOffset = offset + returnedItems.length;
 
     res.json({
       success: true,
       data: returnedItems,
       items: returnedItems,
       count: returnedItems.length,
+      totalCount: allItems.length,
       pagination: {
         limit,
-        nextCursor: null,
-        hasNextPage: allItems.length > limit
+        nextCursor: nextOffset < allItems.length ? String(nextOffset) : null,
+        hasNextPage: nextOffset < allItems.length
       }
     });
   } catch (err: any) {
@@ -749,8 +844,21 @@ router.post("/trash/restore", auth, async (req: any, res: any) => {
 
     const results: any[] = [];
     for (const id of ids) {
-      results.push(await TrashService.restore(String(id), userName));
+      const restoredData = await TrashService.restore(String(id), userName);
+      results.push(restoredData);
+
+      try {
+        const io = req.app.get("io");
+        if (io) {
+          io.to("authenticated_users").emit("erp_record_restored");
+          io.to("erp_users").emit("recycle_bin_updated", { action: "restore", id: String(id) });
+        }
+      } catch (ioErr) {}
     }
+
+    try {
+      req.app.get("io")?.to("authenticated_users").emit("finance_updated");
+    } catch (ioErr) {}
 
     res.json({ success: true, data: results, message: `Khôi phục ${ids.length} mục từ thùng rác thành công.` });
   } catch (err: any) {
@@ -825,9 +933,9 @@ const restoreCaseHandler = async (req: any, res: any) => {
     try {
       const io = req.app.get("io");
       if (io) {
-        io.emit("erp_record_restored", { id, data: restoredData });
-        io.emit("recycle_bin_updated", { action: "restore", id });
-        io.emit("finance_updated");
+        io.to("authenticated_users").emit("erp_record_restored");
+        io.to("erp_users").emit("recycle_bin_updated", { action: "restore", id });
+        io.to("authenticated_users").emit("finance_updated");
       }
     } catch (ioErr) {}
 
@@ -863,9 +971,9 @@ const permanentDeleteCaseHandler = async (req: any, res: any) => {
     try {
       const io = req.app.get("io");
       if (io) {
-        io.emit("erp_record_permanently_deleted", { id });
-        io.emit("recycle_bin_updated", { action: "permanent_delete", id });
-        io.emit("finance_updated");
+        io.to("authenticated_users").emit("erp_record_permanently_deleted");
+        io.to("erp_users").emit("recycle_bin_updated", { action: "permanent_delete", id });
+        io.to("authenticated_users").emit("finance_updated");
       }
     } catch (ioErr) {}
 
@@ -874,9 +982,6 @@ const permanentDeleteCaseHandler = async (req: any, res: any) => {
     res.status(500).json({ error: err.message, success: false });
   }
 };
-
-router.delete("/recycle-bin/:id", auth, permanentDeleteCaseHandler);
-router.delete("/trash/:id", auth, permanentDeleteCaseHandler);
 
 router.delete("/trash/delete-permanent", auth, async (req: any, res: any) => {
   try {
@@ -894,8 +999,8 @@ router.delete("/trash/delete-permanent", auth, async (req: any, res: any) => {
     try {
       const io = req.app.get("io");
       if (io) {
-        io.emit("recycle_bin_updated", { action: "bulk_permanent_delete", ids });
-        io.emit("finance_updated");
+        io.to("erp_users").emit("recycle_bin_updated", { action: "bulk_permanent_delete", ids });
+        io.to("authenticated_users").emit("finance_updated");
       }
     } catch (ioErr) {}
 
@@ -922,8 +1027,8 @@ router.delete("/trash/empty-bin", auth, async (req: any, res: any) => {
     try {
       const io = req.app.get("io");
       if (io) {
-        io.emit("recycle_bin_updated", { action: "empty_all" });
-        io.emit("finance_updated");
+        io.to("erp_users").emit("recycle_bin_updated", { action: "empty_all" });
+        io.to("authenticated_users").emit("finance_updated");
       }
     } catch (ioErr) {}
 
@@ -933,6 +1038,9 @@ router.delete("/trash/empty-bin", auth, async (req: any, res: any) => {
     res.status(500).json({ error: err.message || "Không thể dọn sạch thùng rác.", success: false });
   }
 });
+
+router.delete("/recycle-bin/:id", auth, permanentDeleteCaseHandler);
+router.delete("/trash/:id", auth, permanentDeleteCaseHandler);
 
 router.delete("/recycle-bin", auth, async (req: any, res: any) => {
   try {
@@ -951,8 +1059,8 @@ router.delete("/recycle-bin", auth, async (req: any, res: any) => {
     try {
       const io = req.app.get("io");
       if (io) {
-        io.emit("recycle_bin_updated", { action: "empty_all" });
-        io.emit("finance_updated");
+        io.to("erp_users").emit("recycle_bin_updated", { action: "empty_all" });
+        io.to("authenticated_users").emit("finance_updated");
       }
     } catch (ioErr) {}
 
@@ -962,7 +1070,7 @@ router.delete("/recycle-bin", auth, async (req: any, res: any) => {
   }
 });
 
-router.get("/audit-logs", auth, (req: any, res: any) => {
+router.get("/audit-logs", requireAuditLogAccess, (req: any, res: any) => {
   try {
     const logs = db.prepare("SELECT * FROM audit_logs ORDER BY rowid DESC LIMIT 200").all();
     res.json(logs);
@@ -971,7 +1079,7 @@ router.get("/audit-logs", auth, (req: any, res: any) => {
   }
 });
 
-router.get("/activity-logs", auth, (req: any, res: any) => {
+router.get("/activity-logs", requireAuditLogAccess, (req: any, res: any) => {
   try {
     const { action, search, from, to, limit = 300 } = req.query;
     let query = "SELECT * FROM audit_logs";
@@ -1082,12 +1190,13 @@ router.get("/activity-logs", auth, (req: any, res: any) => {
 });
 
 // --- REAL-TIME EVENTS ENDPOINTS ---
-router.get("/events", (req: any, res: any) => {
+router.get("/events", auth, (req: any, res: any) => {
   try {
     const rows = db.prepare("SELECT * FROM system_events ORDER BY id DESC").all();
     const formatted = rows.map((r: any) => ({
       ...r,
-      allDay: Boolean(r.allDay)
+      allDay: Boolean(r.allDay),
+      participants: (() => { try { return JSON.parse(r.participants || "[]"); } catch { return []; } })()
     }));
     res.json(formatted);
   } catch (err: any) {
@@ -1095,20 +1204,32 @@ router.get("/events", (req: any, res: any) => {
   }
 });
 
-router.post("/events", auth, (req: any, res: any) => {
+router.post("/events", requirePermission("manageEvents"), (req: any, res: any) => {
   try {
     const event = req.body;
     const id = String(event.id || Date.now() + Math.random());
-    const userName = req.session?.user?.name || "Hệ thống";
+    const caseLink = resolveEventCaseLink(SystemDataAccess.getAllRecords(), event);
+    if (caseLink.status === "ambiguous") {
+      return res.status(409).json({ success: false, error: "Mã hồ sơ trùng khớp nhiều vụ việc; vui lòng chọn lại hồ sơ." });
+    }
+    if (caseLink.status === "invalid" || caseLink.status === "mismatch") {
+      return res.status(400).json({ success: false, error: "Liên kết hồ sơ không hợp lệ hoặc mã hồ sơ không khớp." });
+    }
+    const user = req.user || req.session?.user;
+    const userName = user?.name || user?.username || "Hệ thống";
+    const participants = Array.isArray(event.participants)
+      ? event.participants.map((participant: unknown) => String(participant).trim()).filter(Boolean).slice(0, 100)
+      : [];
 
     db.prepare(`
-      INSERT INTO system_events (id, title, date, startDate, start, startTime, end, endTime, type, location, priority, allDay, reminder, notes, color, icon, created_by, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO system_events (id, title, date, startDate, start, startTime, end, endTime, type, location, priority, allDay, reminder, notes, color, icon, created_by, created_by_id, participants, case_id, case_code, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         title=excluded.title, date=excluded.date, startDate=excluded.startDate, start=excluded.start, startTime=excluded.startTime,
         end=excluded.end, endTime=excluded.endTime, type=excluded.type, location=excluded.location, priority=excluded.priority,
         allDay=excluded.allDay, reminder=excluded.reminder, notes=excluded.notes, color=excluded.color, icon=excluded.icon,
-        created_by=excluded.created_by, updated_at=excluded.updated_at
+        created_by=excluded.created_by, created_by_id=COALESCE(system_events.created_by_id, excluded.created_by_id),
+        participants=excluded.participants, case_id=excluded.case_id, case_code=excluded.case_code, updated_at=excluded.updated_at
     `).run(
       id,
       event.title || "Sự kiện",
@@ -1127,6 +1248,10 @@ router.post("/events", auth, (req: any, res: any) => {
       event.color || "emerald",
       event.icon || "Briefcase",
       userName,
+      String(user?.id || ""),
+      JSON.stringify(participants),
+      caseLink.status === "linked" && caseLink.caseId ? caseLink.caseId : null,
+      caseLink.status === "linked" && caseLink.caseCode ? caseLink.caseCode : null,
       new Date().toISOString()
     );
 
@@ -1139,7 +1264,7 @@ router.post("/events", auth, (req: any, res: any) => {
   }
 });
 
-router.delete("/events/:id", auth, (req: any, res: any) => {
+router.delete("/events/:id", requirePermission("manageEvents"), (req: any, res: any) => {
   try {
     const { id } = req.params;
     db.prepare("DELETE FROM system_events WHERE id = ?").run(id);
@@ -1154,12 +1279,22 @@ router.delete("/events/:id", auth, (req: any, res: any) => {
 });
 
 // --- REAL-TIME NOTIFICATIONS ENDPOINTS ---
-router.get("/notifications", (req: any, res: any) => {
+router.get("/notifications", auth, (req: any, res: any) => {
   try {
-    const rows = db.prepare("SELECT * FROM system_notifications ORDER BY created_at DESC LIMIT 100").all();
-    const formatted = rows.map((r: any) => ({
+    const user = req.user || req.session?.user;
+    const role = mapRoleToDb(user?.role);
+    const permissions = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = ?").get(role) as { viewAllRecords?: number } | undefined;
+    const canViewAll = Boolean(permissions?.viewAllRecords) || ["admin", "director"].includes(role);
+    const rows = db.prepare(`
+      SELECT n.*, state.read_at AS user_read_at, state.dismissed_at AS user_dismissed_at
+      FROM system_notifications n
+      LEFT JOIN system_notification_user_state state
+        ON state.item_type = 'notification' AND state.item_id = n.id AND state.user_id = ?
+      ORDER BY n.created_at DESC LIMIT 100
+    `).all(String(user?.id || "")) as any[];
+    const formatted = rows.filter((row) => !row.user_dismissed_at && canViewNotification(user, row, canViewAll)).map((r: any) => ({
       ...r,
-      read: Boolean(r.read),
+      read: Boolean(r.user_read_at || r.read),
       selectedUsers: r.selectedUsers ? JSON.parse(r.selectedUsers) : [],
       selectedCases: r.selectedCases ? JSON.parse(r.selectedCases) : []
     }));
@@ -1169,9 +1304,10 @@ router.get("/notifications", (req: any, res: any) => {
   }
 });
 
-router.post("/notifications", auth, (req: any, res: any) => {
+router.post("/notifications", requirePermission("manageEvents"), (req: any, res: any) => {
   try {
     const notif = req.body;
+    const user = req.user || req.session?.user;
     const id = String(notif.id || Date.now() + Math.random());
     const createdAt = new Date().toISOString();
 
@@ -1187,18 +1323,31 @@ router.post("/notifications", auth, (req: any, res: any) => {
       notif.title || "Thông báo",
       notif.content || "",
       notif.time || new Date().toLocaleTimeString("vi-VN"),
-      notif.read ? 1 : 0,
+      0,
       notif.importance || "normal",
       notif.sendTo || "all",
       JSON.stringify(notif.selectedUsers || []),
       JSON.stringify(notif.selectedCases || []),
-      notif.sender || "Hệ thống",
+      user?.name || user?.username || "Hệ thống",
       notif.displaySendTo || "Tất cả",
       createdAt
     );
 
     const io = req.app.get("io");
-    if (io) io.emit("notifications_updated", { action: "upsert", id });
+    if (io) {
+      const selectedUsers = Array.isArray(notif.selectedUsers) ? notif.selectedUsers.map(String) : [];
+      if (String(notif.sendTo || "all").toLowerCase() === "specific" && selectedUsers.length > 0) {
+        const findUser = db.prepare("SELECT id FROM users WHERE CAST(id AS TEXT) = ? OR username = ? OR name = ? COLLATE NOCASE");
+        for (const recipient of selectedUsers) {
+          const target = findUser.get(recipient, recipient, recipient) as { id: number } | undefined;
+          if (target) io.to(`chat_user_${target.id}`).emit("notifications_updated", { action: "upsert", id });
+        }
+        const sender = user?.id ? String(user.id) : "";
+        if (sender) io.to(`chat_user_${sender}`).emit("notifications_updated", { action: "upsert", id });
+      } else {
+        io.emit("notifications_updated", { action: "upsert", id });
+      }
+    }
 
     res.json({ success: true, id });
   } catch (err: any) {
@@ -1208,10 +1357,65 @@ router.post("/notifications", auth, (req: any, res: any) => {
 
 router.put("/notifications/read-all", auth, (req: any, res: any) => {
   try {
-    db.prepare("UPDATE system_notifications SET read = 1").run();
+    const user = req.user || req.session?.user;
+    const role = mapRoleToDb(user?.role);
+    const permissions = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = ?").get(role) as { viewAllRecords?: number } | undefined;
+    const canViewAll = Boolean(permissions?.viewAllRecords) || ["admin", "director"].includes(role);
+    const rows = db.prepare("SELECT * FROM system_notifications").all() as any[];
+    const visibleIds = rows.filter((row) => canViewNotification(user, row, canViewAll)).map((row) => String(row.id));
+    const markRead = db.prepare(`
+      INSERT INTO system_notification_user_state (item_type, item_id, user_id, read_at, dismissed_at)
+      VALUES ('notification', ?, ?, ?, NULL)
+      ON CONFLICT(item_type, item_id, user_id) DO UPDATE SET read_at = excluded.read_at
+    `);
+    const markAllRead = db.transaction(() => {
+      const readAt = new Date().toISOString();
+      for (const id of visibleIds) markRead.run(id, String(user.id), readAt);
+    });
+    markAllRead();
     const io = req.app.get("io");
-    if (io) io.emit("notifications_updated", { action: "read_all" });
-    res.json({ success: true });
+    if (io) io.emit("notifications_updated", { action: "read_all", userId: String(user.id) });
+    res.json({ success: true, ids: visibleIds });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.put("/notifications/:id/read", auth, (req: any, res: any) => {
+  try {
+    const user = req.user || req.session?.user;
+    const role = mapRoleToDb(user?.role);
+    const permissions = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = ?").get(role) as { viewAllRecords?: number } | undefined;
+    const canViewAll = Boolean(permissions?.viewAllRecords) || ["admin", "director"].includes(role);
+    const notification = db.prepare("SELECT * FROM system_notifications WHERE id = ?").get(req.params.id) as any;
+    if (!notification) return res.status(404).json({ error: "Notification not found" });
+    if (!canViewNotification(user, notification, canViewAll)) return res.status(403).json({ error: "Access denied" });
+    db.prepare(`
+      INSERT INTO system_notification_user_state (item_type, item_id, user_id, read_at, dismissed_at)
+      VALUES ('notification', ?, ?, ?, NULL)
+      ON CONFLICT(item_type, item_id, user_id) DO UPDATE SET read_at = excluded.read_at
+    `).run(String(notification.id), String(user.id), new Date().toISOString());
+    res.json({ success: true, id: String(notification.id) });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete("/notifications/:id", auth, (req: any, res: any) => {
+  try {
+    const user = req.user || req.session?.user;
+    const role = mapRoleToDb(user?.role);
+    const permissions = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = ?").get(role) as { viewAllRecords?: number } | undefined;
+    const canViewAll = Boolean(permissions?.viewAllRecords) || ["admin", "director"].includes(role);
+    const notification = db.prepare("SELECT * FROM system_notifications WHERE id = ?").get(req.params.id) as any;
+    if (!notification) return res.status(404).json({ error: "Notification not found" });
+    if (!canViewNotification(user, notification, canViewAll)) return res.status(403).json({ error: "Access denied" });
+    db.prepare(`
+      INSERT INTO system_notification_user_state (item_type, item_id, user_id, dismissed_at)
+      VALUES ('notification', ?, ?, ?)
+      ON CONFLICT(item_type, item_id, user_id) DO UPDATE SET dismissed_at = excluded.dismissed_at
+    `).run(String(notification.id), String(user.id), new Date().toISOString());
+    res.json({ success: true, id: String(notification.id) });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -1261,55 +1465,48 @@ router.get("/cases/form-options", auth, (req: any, res: any) => {
   }
 });
 
+const getLitigationPrefix = (caseType: unknown) => {
+  const typeText = String(caseType || "").trim().toLowerCase();
+  if (typeText.includes("hình sự") || typeText.includes("hinh su")) return "HS";
+  if (typeText.includes("dân sự") || typeText.includes("dan su")) return "DS";
+  if (typeText.includes("hành chính") || typeText.includes("hanh chinh")) return "HC";
+  if (typeText.includes("tư vấn") || typeText.includes("tu van")) return "TV";
+  if (typeText.includes("doanh nghiệp") || typeText.includes("đầu tư") || typeText.includes("doanh nghiep") || typeText.includes("dau tu")) return "DN";
+  if (typeText.includes("hôn nhân") || typeText.includes("gia đình") || typeText.includes("hon nhan") || typeText.includes("gia dinh")) return "HNGĐ";
+  if (typeText.includes("thừa kế") || typeText.includes("di chúc") || typeText.includes("thua ke") || typeText.includes("di chuc")) return "TK";
+  if (typeText.includes("sở hữu trí tuệ") || typeText.includes("nhãn hiệu") || typeText.includes("so huu tri tue") || typeText.includes("nhan hieu")) return "SHTT";
+  if (typeText.includes("lao động") || typeText.includes("lao dong")) return "LĐ";
+  if (typeText.includes("thương mại") || typeText.includes("thuong mai")) return "TM";
+  if (typeText.includes("trọng tài") || typeText.includes("hòa giải") || typeText.includes("trong tai") || typeText.includes("hoa giai")) return "TA";
+  if (typeText.includes("pháp chế") || typeText.includes("nội bộ") || typeText.includes("phap che") || typeText.includes("noi bo")) return "PC";
+  if (typeText.includes("đại diện") || typeText.includes("dai dien")) return "DD";
+  return "K";
+};
+
+const getNextLitigationCode = (caseType: unknown) => {
+  const litigationRecords = SystemDataAccess.getAllRecords(["litigation"]);
+  const caseColumns = db.prepare("PRAGMA table_info(cases)").all() as Array<{ name: string }>;
+  const hasCaseCodeColumn = caseColumns.some((column) => column.name === "code");
+  const hasDomainTypeColumn = caseColumns.some((column) => column.name === "domain_type");
+  const caseCodes = hasCaseCodeColumn
+    ? (db.prepare(`SELECT code FROM cases WHERE code IS NOT NULL${hasDomainTypeColumn ? " AND (domain_type = 'litigation' OR domain_type IS NULL)" : ""}`).all() as Array<{ code: string }>)
+        .map((row) => row.code)
+    : [];
+  const existingCodes = extractStoredCaseCodes(litigationRecords.map((record) => JSON.stringify(record)), caseCodes);
+  const year = new Date().getFullYear();
+  const prefix = getLitigationPrefix(caseType);
+  const nextNumber = getNextLitigationSequence(existingCodes, year);
+  return `${prefix}-${year}-${String(nextNumber).padStart(3, "0")}`;
+};
+
 /**
  * GET /api/cases/next-code
- * API lấy mã hồ sơ tự sinh mới nhất dựa trên dữ liệu thực tế trong DB
+ * Mã Tranh tụng: MÃ LOẠI - NĂM - STT duy nhất trên toàn module.
  */
 router.get("/cases/next-code", auth, (req: any, res: any) => {
   try {
-    const currentYear = new Date().getFullYear();
-    const caseType = req.query.caseType || "Hình sự";
-    let prefix = "HD";
-    const typeText = String(caseType).trim();
-
-    if (typeText.includes("Hình sự")) { prefix = "HS"; }
-    else if (typeText.includes("Dân sự")) { prefix = "DS"; }
-    else if (typeText.includes("Hành chính")) { prefix = "HC"; }
-    else if (typeText.includes("Tư văn") || typeText.includes("Tư vấn")) { prefix = "TV"; }
-    else if (typeText.includes("Doanh nghiệp") || typeText.includes("Đầu tư")) { prefix = "DN"; }
-    else if (typeText.includes("Hôn nhân") || typeText.includes("Gia đình")) { prefix = "HN"; }
-    else if (typeText.includes("Thừa kế") || typeText.includes("Di chúc")) { prefix = "TK"; }
-    else if (typeText.includes("Sở hữu trí tuệ") || typeText.includes("Nhãn hiệu")) { prefix = "SHTT"; }
-    else if (typeText.includes("Lao động")) { prefix = "LĐ"; }
-    else if (typeText.includes("Thương mại quốc tế")) { prefix = "TMQT"; }
-    else if (typeText.includes("Trọng tài") || typeText.includes("Hòa giải")) { prefix = "TA"; }
-    else if (typeText.includes("Pháp chế") || typeText.includes("Nội bộ")) { prefix = "PC"; }
-    else if (typeText.includes("Đại diện")) { prefix = "DD"; }
-
-    const lookupPattern = `${prefix}-${currentYear}-%`;
-    const lastCase = db.prepare(`
-      SELECT id 
-      FROM cases 
-      WHERE id LIKE ? 
-      ORDER BY id DESC 
-      LIMIT 1
-    `).get(lookupPattern) as { id: string } | undefined;
-
-    let nextNumber = 1;
-    if (lastCase && lastCase.id) {
-      const parts = lastCase.id.split("-");
-      if (parts.length === 3) {
-        const lastNumber = parseInt(parts[2], 10);
-        if (!isNaN(lastNumber)) {
-          nextNumber = lastNumber + 1;
-        }
-      }
-    }
-
-    const paddedNumber = String(nextNumber).padStart(3, '0');
-    const nextGeneratedCode = `${prefix}-${currentYear}-${paddedNumber}`;
-
-    res.json({ success: true, caseCode: nextGeneratedCode });
+    const caseCode = getNextLitigationCode(req.query.caseType || "Hình sự");
+    res.json({ success: true, caseCode, data: { generatedCode: caseCode } });
   } catch (error: any) {
     console.error("Lỗi tự sinh mã hồ sơ:", error.message);
     res.status(500).json({ success: false, error: "Không thể khởi tạo mã hồ sơ tự động từ hệ thống: " + error.message });
@@ -1328,42 +1525,7 @@ router.get("/cases/generate-universal-code", auth, (req: any, res: any) => {
       return res.status(400).json({ success: false, message: "Vui lòng chọn loại hồ sơ trên biểu mẫu." });
     }
 
-    const currentYear = new Date().getFullYear();
-    let prefix = "HD"; // Mặc định là Hợp đồng / Hồ sơ dịch vụ khác
-    const typeText = String(caseType).trim();
-
-    // MA TRẬN PHÂN TÍCH TỪ KHÓA CHỮ ĐỂ TRÍCH XUẤT TIỀN TỐ NGẦM
-    if (typeText.includes("Hình sự")) { prefix = "HS"; }
-    else if (typeText.includes("Dân sự")) { prefix = "DS"; }
-    else if (typeText.includes("Hành chính")) { prefix = "HC"; }
-    else if (typeText.includes("Tư văn") || typeText.includes("Tư vấn")) { prefix = "TV"; }
-    else if (typeText.includes("Doanh nghiệp") || typeText.includes("Đầu tư")) { prefix = "DN"; }
-    else if (typeText.includes("Hôn nhân") || typeText.includes("Gia đình")) { prefix = "HN"; }
-    else if (typeText.includes("Thừa kế") || typeText.includes("Di chúc")) { prefix = "TK"; }
-    else if (typeText.includes("Sở hữu trí tuệ") || typeText.includes("Nhãn hiệu")) { prefix = "SHTT"; }
-    else if (typeText.includes("Lao động")) { prefix = "LĐ"; }
-    else if (typeText.includes("Thương mại quốc tế")) { prefix = "TMQT"; }
-    else if (typeText.includes("Trọng tài") || typeText.includes("Hòa giải")) { prefix = "TA"; }
-    else if (typeText.includes("Pháp chế") || typeText.includes("Nội bộ")) { prefix = "PC"; }
-    else if (typeText.includes("Đại diện")) { prefix = "DD"; }
-
-    // TRUY VẤN SỐ THỨ TỰ TĂNG DẦN DUY NHẤT THEO NĂM CỦA LĨNH VỰC ĐÓ
-    const lastRecord = db.prepare("SELECT code FROM cases WHERE code LIKE ? ORDER BY id DESC LIMIT 1").get(`${prefix}-${currentYear}-%`) as any;
-
-    let nextNum = 1;
-    if (lastRecord && lastRecord.code) {
-      const parts = lastRecord.code.split("-");
-      if (parts.length === 3) {
-        const lastSeq = parseInt(parts[2], 10);
-        if (!isNaN(lastSeq)) {
-          nextNum = lastSeq + 1;
-        }
-      }
-    }
-
-    // Đóng gói mã chuẩn hóa (Ví dụ: SHTT-2026-005)
-    const formattedSeq = String(nextNum).padStart(3, "0");
-    const finalCode = `${prefix}-${currentYear}-${formattedSeq}`;
+    const finalCode = getNextLitigationCode(caseType);
 
     res.json({
       success: true,
@@ -1386,90 +1548,58 @@ router.post("/cases/save-profile", auth, async (req: any, res: any) => {
       return res.status(400).json({ success: false, message: "Thiếu thông tin bắt buộc để lập hồ sơ." });
     }
 
-    const currentYear = new Date().getFullYear();
-    let prefix = "HD";
-    const typeText = String(caseType).trim();
-
-    if (typeText.includes("Hình sự")) { prefix = "HS"; }
-    else if (typeText.includes("Dân sự")) { prefix = "DS"; }
-    else if (typeText.includes("Hành chính")) { prefix = "HC"; }
-    else if (typeText.includes("Tư văn") || typeText.includes("Tư vấn")) { prefix = "TV"; }
-    else if (typeText.includes("Doanh nghiệp") || typeText.includes("Đầu tư")) { prefix = "DN"; }
-    else if (typeText.includes("Hôn nhân") || typeText.includes("Gia đình")) { prefix = "HN"; }
-    else if (typeText.includes("Thừa kế") || typeText.includes("Di chúc")) { prefix = "TK"; }
-    else if (typeText.includes("Sở hữu trí tuệ") || typeText.includes("Nhãn hiệu")) { prefix = "SHTT"; }
-    else if (typeText.includes("Lao động")) { prefix = "LĐ"; }
-    else if (typeText.includes("Thương mại quốc tế")) { prefix = "TMQT"; }
-    else if (typeText.includes("Trọng tài") || typeText.includes("Hòa giải")) { prefix = "TA"; }
-    else if (typeText.includes("Pháp chế") || typeText.includes("Nội bộ")) { prefix = "PC"; }
-    else if (typeText.includes("Đại diện")) { prefix = "DD"; }
-
-    const lastRecord = db.prepare("SELECT code FROM cases WHERE code LIKE ? ORDER BY id DESC LIMIT 1").get(`${prefix}-${currentYear}-%`) as any;
-
-    let nextNum = 1;
-    if (lastRecord && lastRecord.code) {
-      const parts = lastRecord.code.split("-");
-      if (parts.length === 3) {
-        const lastSeq = parseInt(parts[2], 10);
-        if (!isNaN(lastSeq)) {
-          nextNum = lastSeq + 1;
-        }
-      }
-    }
-
-    const formattedSeq = String(nextNum).padStart(3, "0");
-    const generatedCode = `${prefix}-${currentYear}-${formattedSeq}`;
-    const recordId = uuidv4();
-
     const branchName = SharedDirectoryService.getOfficeName(branchId) || "Chi nhánh Hà Nội";
     const staffUser = SharedDirectoryService.getUserSummary(staffId);
     const staffName = staffUser?.name || "Chưa phân công";
     const managerUser = managerId ? SharedDirectoryService.getUserSummary(managerId) : null;
     const managerName = managerUser?.name || "";
 
-    // 1. Tạo bản ghi ERP trung tâm
-    const record = {
-      id: recordId,
-      systemId: recordId,
-      contractId: generatedCode,
-      code: generatedCode,
-      title: `Vụ việc ${generatedCode} - ${caseType}`,
-      category: caseType,
-      practice_area: caseType,
-      branch: branchName,
-      mainAssignee: staffName,
-      partner: managerName,
-      courtAddress: courtAddress || "",
-      notes: note || "",
-      status: "Đang xử lý",
-      deleted: false,
-      is_deleted: false,
-      revenue: 0,
-      created_at: new Date().toISOString()
-    };
+    const allocation = withLitigationCodeAllocation(
+      db,
+      () => getNextLitigationCode(caseType),
+      (generatedCode) => {
+        const systemId = createUniqueSystemId(SystemDataAccess.getAllRecords());
+        const recordId = systemId;
 
-    SystemDataAccess.saveRecord(record);
+        const record = {
+          id: recordId,
+          systemId,
+          contractId: generatedCode,
+          code: generatedCode,
+          title: `Vụ việc ${generatedCode} - ${caseType}`,
+          category: caseType,
+          practice_area: caseType,
+          branch: branchName,
+          mainAssignee: staffName,
+          partner: managerName,
+          courtAddress: courtAddress || "",
+          notes: note || "",
+          status: "Đang xử lý",
+          deleted: false,
+          is_deleted: false,
+          revenue: 0,
+          created_at: new Date().toISOString()
+        };
 
-    // 2. Đồng bộ sang bảng cases
-    db.prepare(`
-      INSERT INTO cases (id, name, client, fee, is_deleted, domain_type, domain_name)
-      VALUES (?, ?, ?, ?, 0, ?, ?)
-    `).run(
-      recordId,
-      record.title,
-      "1", // Mặc định ID khách hàng vãng lai
-      0,
-      "litigation",
-      caseType
+        db.prepare(`
+          INSERT INTO cases (id, name, client, fee, is_deleted, domain_type, domain_name)
+          VALUES (?, ?, ?, ?, 0, ?, ?)
+        `).run(
+          recordId,
+          record.title,
+          "1",
+          0,
+          "litigation",
+          caseType
+        );
+        if (!persistCaseCodeIfColumnExists(db, recordId, generatedCode)) {
+          throw new Error("Không thể lưu mã hồ sơ: cột cases.code không khả dụng.");
+        }
+        SystemDataAccess.saveRecord(record);
+        return { systemId, recordId };
+      }
     );
-
-    // Thêm trường code thủ công nếu có để phục vụ truy vấn mã tăng dần
-    try {
-      db.prepare(`ALTER TABLE cases ADD COLUMN code TEXT`).run();
-    } catch (e) {}
-    try {
-      db.prepare(`UPDATE cases SET code = ? WHERE id = ?`).run(generatedCode, recordId);
-    } catch (e) {}
+    const { code: generatedCode, result: { recordId } } = allocation;
 
     // 3. Ghi log hoạt động hệ thống
     const currentUser = req.user || req.session?.user;
@@ -1499,7 +1629,7 @@ router.post("/cases/save-profile", auth, async (req: any, res: any) => {
  * GET /api/system/activity-logs
  * Trích xuất toàn bộ nhật ký hệ thống nâng cao
  */
-router.get("/system/activity-logs", auth, (req: any, res: any) => {
+router.get("/system/activity-logs", requireAuditLogAccess, (req: any, res: any) => {
   try {
     const rawLogs = db.prepare("SELECT * FROM activity_logs ORDER BY id DESC LIMIT 500").all() as any[];
     const mapped = rawLogs.map((log: any) => ({
@@ -1527,7 +1657,10 @@ router.get("/system/activity-logs", auth, (req: any, res: any) => {
  */
 router.get("/sync/looker-studio-analytics", (req: any, res: any) => {
   const lookerApiKey = req.headers["x-looker-token"] || req.query.token;
-  const systemSecretKey = process.env.LOOKER_SYNC_SECRET || "ÁnhDươngLawfirmLookerStudio2026SecureKey!";
+  const systemSecretKey = process.env.LOOKER_SYNC_SECRET;
+  if (!systemSecretKey) {
+    return res.status(503).json({ error: "Looker synchronization is not configured." });
+  }
   if (!lookerApiKey || lookerApiKey !== systemSecretKey) {
     return res.status(401).json({ error: "Mã xác thực cổng đồng bộ dữ liệu Looker Studio không hợp lệ." });
   }
@@ -1610,17 +1743,6 @@ router.get("/sync/looker-studio-analytics", (req: any, res: any) => {
   } catch (error: any) {
     console.error("[Looker Studio Data Sync Fatal Error]:", error);
     res.status(500).json({ error: "Lỗi trích xuất dữ liệu báo cáo đồng bộ Looker Studio: " + error.message });
-  }
-});
-
-router.put("/notifications/read-all", auth, (req: any, res: any) => {
-  try {
-    db.prepare("UPDATE system_notifications SET read = 1").run();
-    const io = req.app.get("io");
-    if (io) io.emit("notifications_updated", { action: "read_all" });
-    res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
   }
 });
 

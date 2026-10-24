@@ -4,18 +4,27 @@ import { motion, AnimatePresence } from "motion/react";
 import ReactMarkdown from "react-markdown";
 import LiveChatModal from "./LiveChatModal";
 import InternalChatModal from "./InternalChatModal";
+import { fetchApi } from "../utils/api";
+import { mapRoleToDb } from "../utils/role";
+
+type CaseDocumentSource = {
+  caseId: string;
+  fileId: string;
+  filename: string;
+  excerpt: string;
+};
 
 export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }) {
   const [isOpen, setIsOpen] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<"ai" | "cases">("ai");
-  const [messages, setMessages] = useState<{ role: "user" | "ai"; text: string }[]>([
-    { role: "ai", text: "Xin chào! Tôi là Trợ lý AI của Ánh Dương Law. Tôi có thể giúp gì cho bạn hôm nay?" }
+  const [messages, setMessages] = useState<{ role: "user" | "ai"; text: string; sources?: CaseDocumentSource[] }[]>([
+    { role: "ai", text: "Xin chào! Tôi là trợ lý AI bổ trợ của hệ thống. Nếu chưa cấu hình token/API, hệ thống vẫn vận hành bình thường. Khi AI được bật, tôi sẽ phân tích dữ liệu, tổng hợp thông tin, đánh giá và đề xuất hỗ trợ cho người dùng." }
   ]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [showKeyInput, setShowKeyInput] = useState(false);
-  const [quickApiKey, setQuickApiKey] = useState(localStorage.getItem("ai_custom_api_key") || "");
+  const [quickApiKey, setQuickApiKey] = useState("");
   const [keySaveSuccess, setKeySaveSuccess] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -49,11 +58,12 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
   const [chatType, setChatType] = useState<"client" | "internal" | null>(null);
 
   useEffect(() => {
-    if (isOpen && currentUser && (currentUser.role === "admin" || currentUser.role === "lawyer" || currentUser.role === "staff")) {
-      // Fetch records and users
-      fetch("/api/erp-records")
-        .then(res => res.json())
-        .then(data => {
+    if (isOpen && currentUser && ["admin", "lawyer", "staff", "specialist", "legal_associate", "consultant"].includes(mapRoleToDb(currentUser.role))) {
+      // Fetch records and users only for authenticated internal users.
+      fetchApi("/api/erp-records")
+        .then(async (res) => {
+          if (!res.ok) return;
+          const data = await res.json();
           if (Array.isArray(data)) {
             const unique = Array.from(new Map(data.map((item: any) => [item.id, item])).values());
             setRecords(unique);
@@ -61,9 +71,10 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
         })
         .catch(console.error);
 
-      fetch("/api/users")
-        .then(res => res.json())
-        .then(data => {
+      fetchApi("/api/users/employees")
+        .then(async (res) => {
+          if (!res.ok) return;
+          const data = await res.json();
           if (Array.isArray(data)) setUsers(data);
         })
         .catch(console.error);
@@ -85,8 +96,8 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
     setIsLoading(true);
 
     try {
-      const activeKey = quickApiKey || localStorage.getItem("ai_custom_api_key") || "";
-      const res = await fetch("/api/ai/ask", {
+      const activeKey = quickApiKey.trim();
+      const res = await fetchApi("/api/ai/ask", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -102,12 +113,16 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
 
       if (!res.ok || data.needApiKeyPrompt || data.quotaExceeded) {
         setShowKeyInput(true);
-        const errMsg = data.error || data.message || "Lỗi 429: API Key hết dung lượng. Vui lòng nhập API Key của bạn để tiếp tục.";
+        const errMsg = data.error || data.message || "AI đang ở chế độ standby: hệ thống vẫn hoạt động bình thường, nhưng khả năng phân tích nâng cao sẽ kích hoạt khi token/API được cấu hình hoặc nạp thêm dung lượng.";
         setMessages((prev) => [...prev, { role: "ai", text: `⚠️ ${errMsg}` }]);
         return;
       }
 
-      setMessages((prev) => [...prev, { role: "ai", text: data.text || "Xin lỗi, tôi không có phản hồi." }]);
+      setMessages((prev) => [...prev, {
+        role: "ai",
+        text: data.text || "Xin lỗi, tôi không có phản hồi.",
+        sources: Array.isArray(data.sources) ? data.sources : [],
+      }]);
     } catch (err: any) {
       setShowKeyInput(true);
       setMessages((prev) => [...prev, { role: "ai", text: "Lỗi kết nối AI: " + err.message + ". Bạn có thể dán API Key cá nhân bên dưới để khắc phục ngay." }]);
@@ -118,18 +133,8 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
 
   const handleSaveQuickKey = async () => {
     if (!quickApiKey.trim()) return;
-    localStorage.setItem("ai_custom_api_key", quickApiKey.trim());
     setKeySaveSuccess(true);
     setShowKeyInput(false);
-
-    // Save to settings table on backend as well
-    try {
-      await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ai_api_key: quickApiKey.trim() })
-      });
-    } catch (e) {}
 
     setTimeout(() => setKeySaveSuccess(false), 3000);
 
@@ -140,13 +145,13 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
   };
 
   const handleClear = () => {
-    setMessages([{ role: "ai", text: "Xin chào! Tôi là Trợ lý AI của Ánh Dương Law. Tôi có thể giúp gì cho bạn hôm nay?" }]);
+    setMessages([{ role: "ai", text: "Xin chào! Tôi là trợ lý AI bổ trợ của hệ thống. Nếu chưa cấu hình token/API, hệ thống vẫn vận hành bình thường. Khi AI được bật, tôi sẽ phân tích dữ liệu, tổng hợp thông tin, đánh giá và đề xuất hỗ trợ cho người dùng." }]);
   };
 
   const filteredRecords = records.filter(r => {
     if (!currentUser) return false;
     const isAssignee = r.mainAssignee === currentUser.username || (r.secondaryAssignees && r.secondaryAssignees.includes(currentUser.username));
-    if (currentUser.role !== "admin" && !isAssignee) return false;
+    if (mapRoleToDb(currentUser.role) !== "admin" && !isAssignee) return false;
     
     if (searchCase && !r.title?.toLowerCase().includes(searchCase.toLowerCase()) && !r.code?.toLowerCase().includes(searchCase.toLowerCase())) {
       return false;
@@ -249,7 +254,7 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
                 </div>
               </div>
               
-              {currentUser && (currentUser.role === "admin" || currentUser.role === "lawyer" || currentUser.role === "staff") && (
+              {currentUser && ["admin", "lawyer", "staff", "specialist", "legal_associate", "consultant"].includes(mapRoleToDb(currentUser.role)) && (
                 <div className="flex bg-white/10 px-2 pb-0">
                   <button 
                     onClick={() => setActiveTab("ai")}
@@ -289,9 +294,25 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
                         }`}
                       >
                         {msg.role === "ai" ? (
-                          <div className="prose prose-sm prose-slate dark:prose-invert max-w-none text-gray-800 dark:text-slate-200">
-                            <ReactMarkdown>{msg.text}</ReactMarkdown>
-                          </div>
+                          <>
+                            <div className="prose prose-sm prose-slate dark:prose-invert max-w-none text-gray-800 dark:text-slate-200">
+                              <ReactMarkdown>{msg.text}</ReactMarkdown>
+                            </div>
+                            {msg.sources && msg.sources.length > 0 && (
+                              <div className="mt-3 border-t border-slate-100 pt-2 text-xs text-slate-600">
+                                <div className="mb-1 font-semibold text-slate-700">Nguồn tài liệu được phép truy cập</div>
+                                <ul className="space-y-1">
+                                  {msg.sources.map((source) => (
+                                    <li key={source.fileId} className="rounded bg-slate-50 px-2 py-1">
+                                      <span className="font-medium">{source.filename}</span>
+                                      <span className="ml-1 text-slate-500">— Hồ sơ {source.caseId}</span>
+                                      {source.excerpt && <p className="mt-0.5 line-clamp-3 text-slate-500">{source.excerpt}</p>}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                          </>
                         ) : (
                           <div className="whitespace-pre-wrap">{msg.text}</div>
                         )}
@@ -320,12 +341,12 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
 
                       {keySaveSuccess ? (
                         <div className="flex items-center gap-1.5 text-emerald-700 font-semibold py-1">
-                          <CheckCircle2 size={16} /> Đã kích hoạt API Key cá nhân thành công!
+                          <CheckCircle2 size={16} /> Đã kích hoạt key cho phiên hiện tại!
                         </div>
                       ) : (
                         <>
                           <p className="text-[11px] leading-relaxed text-amber-800">
-                            Nhập trực tiếp API Key của bạn (Gemini, OpenAI, Claude hoặc DeepSeek) để tiếp tục sử dụng ngay lập tức mà không bị ngắt quãng:
+                            Key chỉ được giữ trong bộ nhớ của phiên hiện tại, không lưu vào trình duyệt hay cấu hình dùng chung. Muốn cấu hình lâu dài, dùng phần Quản trị AI.
                           </p>
 
                           <div className="flex gap-2">

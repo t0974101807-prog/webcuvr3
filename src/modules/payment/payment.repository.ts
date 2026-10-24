@@ -180,6 +180,7 @@ export class PaymentRepository {
         percentage = excluded.percentage,
         due_date = excluded.due_date,
         notes = excluded.notes,
+        qr_code_url = excluded.qr_code_url,
         updated_at = excluded.updated_at
     `).run(
       id,

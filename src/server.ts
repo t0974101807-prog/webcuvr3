@@ -13,14 +13,23 @@ import { config } from "./config/env";
 import { createServer } from "http";
 import { Server } from "socket.io";
 import db from "./db/database";
-import { startRealTimeSync, syncFromFirestore } from "./db/firestore-sync";
+import { getFirestoreSyncStatus, startRealTimeSync, stopRealTimeSync, syncFromFirestore } from "./db/firestore-sync";
+import { getAiRuntimeStatus } from "./modules/ai/ai.gateway";
+import { getHealthInfoStatus, isDatabaseReady } from "./modules/system/healthInfoStatus";
+import { mqttTransport } from "./modules/iot/mqttTransport";
 import { runMigration } from "./db/migration";
 import { RequestTracker } from "./middleware/RequestTracker";
 import MemoryMonitor from "./services/MemoryMonitor";
+import { DatabaseManager } from "./db/DatabaseManager";
 import { checkResourceAccess } from "./middleware/auth";
+import { isInternalAccount } from "./utils/accountType";
+import { canJoinLiveChatRoom } from "./modules/contact/liveChatCapability";
+import { canAccessChatChannel, canJoinChatIdentity } from "./modules/contact/chatSocketAccess";
+import { canViewAuditLogs } from "./modules/cases/auditLogAccess";
 
 // Routes
 import authRoutes from "./modules/auth/auth.routes";
+import { AuthService } from "./modules/auth/auth.service";
 import usersRoutes from "./modules/users/users.routes";
 import clientsRoutes from "./modules/clients/clients.routes";
 import casesRoutes from "./modules/cases/cases.routes";
@@ -37,39 +46,62 @@ import callsRoutes from "./modules/calls/calls.routes";
 import paymentRoutes from "./modules/payment/payment.routes";
 import hrmRoutes from "./modules/hrm/hrm.routes";
 import iotRoutes from "./modules/iot/iot.routes";
+import { cleanupExpiredPersonTracks } from "./modules/iot/personTracking.routes";
 import gatewayRoutes from "./modules/api_gateway/gateway.routes";
 import telephonyRoutes from "./controllers/telephony.controller";
+import meetingRoutes from "./modules/VideoMeeting/meeting.routes";
+import { startMeetingAppointmentScheduler } from "./modules/VideoMeeting/meetingAppointmentScheduler";
+import documentRegistryRoutes from "./modules/document_registry/documentRegistry.routes";
 import { setPaymentSocketServer } from "./modules/payment/payment.socket";
 import { TrashService } from "./services/trash.service";
 import { retryFirestoreSync } from "./db/firestore-sync";
 import { domainRecordEvents } from "./domain/events/domainRecordEvents";
+import { startEventReminderScheduler } from "./services/EventReminderScheduler";
+import { isPublicUploadPath, NAS_STORAGE_PATH } from "./utils/file";
+import { isAllowedCorsOrigin } from "./config/cors";
 
 const app = express();
 app.set('trust proxy', 1);
+const allowLocalhostCorsAliases = config.NODE_ENV !== "production";
+const credentialedCors = {
+  origin(origin: string | undefined, callback: (error: Error | null, allowed?: boolean) => void) {
+    callback(null, isAllowedCorsOrigin(origin, config.CORS_ORIGINS, allowLocalhostCorsAliases));
+  },
+  credentials: true
+};
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
-  cors: { origin: true, credentials: true },
-  maxHttpBufferSize: 1e8 // 100 MB for file uploads via socket if needed
+  cors: credentialedCors,
+  maxHttpBufferSize: 1e6
+});
+io.use((socket, next) => {
+  const origin = socket.handshake.headers.origin;
+  if (!isAllowedCorsOrigin(origin, config.CORS_ORIGINS, allowLocalhostCorsAliases)) {
+    return next(new Error("Socket origin is not allowed"));
+  }
+
+  const socketRequest = socket.request as any;
+  const userId = Number(socketRequest.session?.user?.id);
+  if (
+    socketRequest.session?.user
+    && (!socketRequest.sessionID || !AuthService.isLoginSessionActive(userId, socketRequest.sessionID))
+  ) {
+    return next(new Error("Socket login session is no longer active"));
+  }
+  socket.data.authenticated = Boolean(socketRequest.session?.user);
+  return next();
 });
 app.set("io", io);
 setPaymentSocketServer(io);
 TrashService.setSocketServer(io);
+startEventReminderScheduler(io);
+startMeetingAppointmentScheduler(io);
 
 domainRecordEvents.on("changed", (change) => {
-  io.emit("domain_records_updated", change);
   if (change.action === "upsert") {
-    io.emit("erp_record_updated", {
-      id: change.id,
-      data: change.data,
-      domain: change.domain,
-      timestamp: change.timestamp,
-    });
+    io.to("authenticated_users").emit("erp_record_updated");
   } else {
-    io.emit("erp_record_deleted", {
-      id: change.id,
-      domain: change.domain,
-      timestamp: change.timestamp,
-    });
+    io.to("authenticated_users").emit("erp_record_deleted");
   }
 });
 
@@ -155,7 +187,15 @@ app.use((req, res, next) => {
 });
 app.use(hpp());
 app.use(xss());
-app.use(cors({ origin: true, credentials: true }));
+app.use(cors(credentialedCors));
+app.use((req, res, next) => {
+  const origin = req.get("origin");
+  if (!isAllowedCorsOrigin(origin, config.CORS_ORIGINS, allowLocalhostCorsAliases)) {
+    return res.status(403).json({ success: false, error: "Origin is not allowed" });
+  }
+  next();
+});
+app.use("/api/meetings/cases", express.json({ limit: "1100kb" }));
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
@@ -181,11 +221,25 @@ const paymentLimiter = rateLimit({
   }
 });
 
+const aiRequestLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: Number.parseInt(process.env.AI_RATE_LIMIT_MAX || "60", 10),
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_req: any, res: any) => {
+    res.status(429).json({ error: "Quá nhiều yêu cầu AI. Vui lòng thử lại sau." });
+  }
+});
+
 app.use("/api/payment", paymentLimiter);
 app.use("/api", apiLimiter);
+app.use("/api/ai/ask", aiRequestLimiter);
+app.use("/public-ai/ask", aiRequestLimiter);
+app.use("/api/cms/query-land-document", aiRequestLimiter);
 
 /* SESSION */
 const SqliteStore = sqliteStoreFactory(session);
+const isProduction = config.NODE_ENV === "production";
 const sessionMiddleware = session({
   store: new SqliteStore({
     client: db, 
@@ -200,8 +254,8 @@ const sessionMiddleware = session({
   cookie: { 
     httpOnly: true, 
     maxAge: 86400000,
-    sameSite: 'none',
-    secure: true
+    sameSite: isProduction ? 'none' : 'lax',
+    secure: isProduction
   }
 });
 app.use("/api", sessionMiddleware);
@@ -212,7 +266,7 @@ app.get("/healthz", (req, res) => res.status(200).send("OK"));
 app.get("/health", (req, res) => {
   res.status(200).json({ 
     status: "ok",
-    version: process.env.APP_VERSION || "2026.08.25",
+    version: process.env.APP_VERSION || "unknown",
     uptime: process.uptime(),
     timestamp: new Date().toISOString()
   });
@@ -224,35 +278,39 @@ app.get("/health/live", (req, res) => {
 app.get("/health/ready", (req, res) => {
   // Readiness probe: checks core database availability
   try {
-    const isDbAlive = db ? true : false;
+    const isDbAlive = isDatabaseReady(() => db.prepare("SELECT 1 AS ready").get());
     if (isDbAlive) {
       return res.status(200).json({ 
         status: "ready", 
         database: "connected",
+        firestore: getFirestoreSyncStatus(),
+        mqtt: mqttTransport.getStatus(),
         memory: process.memoryUsage().heapUsed 
       });
     }
     return res.status(503).json({ status: "degraded", error: "Database not ready" });
-  } catch (err: any) {
-    return res.status(503).json({ status: "degraded", error: err.message });
+  } catch (error) {
+    console.error("[Health] Readiness check failed:", error);
+    return res.status(503).json({ status: "degraded", error: "Health check unavailable" });
   }
 });
 app.get("/health/info", (req, res) => {
+  const aiRuntime = getAiRuntimeStatus();
   res.status(200).json({
-    version: process.env.APP_VERSION || "2026.08.25",
-    gitSha: process.env.GIT_SHA || "production-git-head",
+    version: process.env.APP_VERSION || "unknown",
+    gitSha: process.env.GIT_SHA || "unknown",
     nodeVersion: process.version,
     environment: config.NODE_ENV,
-    coreStatus: "HEALTHY",
-    aiTier: "ISOLATED_FAILOVER_READY"
+    ...getHealthInfoStatus(() => db.prepare("SELECT 1 AS ready").get(), aiRuntime.state)
   });
 });
 
 app.get("/api/test", (req, res) => res.json({ test: "ok" }));
 
 app.post("/api/logs", (req, res) => {
-  if (req.body?.type) {
-    console.info(`[Client Log - ${req.body.type}]:`, req.body.message || req.body);
+  const { type, message } = req.body || {};
+  if (["unhandled_error", "unhandled_rejection", "react_lifecycle_error"].includes(type) && typeof message === "string") {
+    console.error(`[Client Error - ${type}]:`, message.slice(0, 2000));
   }
   res.status(200).json({ status: "ok" });
 });
@@ -268,6 +326,7 @@ app.use("/api", documentsRoutes);
 app.use("/api", cmsRoutes);
 app.use("/api/cms", cmsRoutes);
 app.use("/api", payrollRoutes);
+app.use("/api/payroll", payrollRoutes);
 app.use("/api", contactRoutes);
 app.use("/public-ai", aiRoutes);
 app.use("/api", permissionsRoutes);
@@ -280,6 +339,8 @@ app.use("/api/financial", paymentRoutes);
 app.use("/api/hr", hrmRoutes);
 app.use("/api/iot", iotRoutes);
 app.use("/api/telephony", telephonyRoutes);
+app.use("/api/meetings", meetingRoutes);
+app.use("/api/document-registry", documentRegistryRoutes);
 
 // Legal OS API Gateway Routes
 app.use(gatewayRoutes);
@@ -299,10 +360,22 @@ app.use((err: any, req: any, res: any, next: any) => {
 });
 
 /* STATIC UPLOADS - Must be served before Vite catch-all */
-const uploadPath = config.NODE_ENV === "production" ? path.join("/tmp", "uploads") : path.join(process.cwd(), "uploads");
+const uploadPath = process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads");
 if (!fs.existsSync(uploadPath)) {
   try { fs.mkdirSync(uploadPath, { recursive: true }); } catch (e) {}
 }
+app.use("/uploads/private", (_req, res) => res.status(404).end());
+app.use("/uploads", (req, res, next) => {
+  try {
+    if (!isPublicUploadPath(uploadPath, NAS_STORAGE_PATH, req.path)) {
+      return res.status(404).end();
+    }
+    return next();
+  } catch (error) {
+    console.error("[Uploads] Failed to verify public file path:", error);
+    return res.status(500).end();
+  }
+});
 app.use("/uploads", express.static(uploadPath, {
   setHeaders: (res) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -313,6 +386,29 @@ app.use("/uploads", express.static(uploadPath, {
 /* WEBSOCKET LOGIC */
 io.on("connection", (socket) => {
   const getSocketUser = () => (socket.request as any).session?.user || null;
+  const connectedUser = getSocketUser();
+  const connectedSessionId = (socket.request as any).sessionID;
+  if (socket.data.authenticated) socket.join("authenticated_users");
+  if (socket.data.authenticated && connectedUser?.id) {
+    try {
+      const currentUser = db.prepare("SELECT role, account_type FROM users WHERE id = ?").get(Number(connectedUser.id)) as
+        | { role?: string; account_type?: string }
+        | undefined;
+      if (canViewAuditLogs(currentUser)) socket.join("audit_viewers");
+    } catch (error) {
+      console.error("[Socket] Failed to authorize audit log room:", error);
+    }
+  }
+  const sessionGuard = connectedUser?.id
+    ? setInterval(() => {
+        if (!AuthService.isLoginSessionActive(Number(connectedUser.id), connectedSessionId)) {
+          socket.disconnect(true);
+        }
+      }, 5000)
+    : undefined;
+  if (connectedUser?.id) socket.join(`chat_user_${connectedUser.id}`);
+  const canJoinVisitorRoom = (visitorId: string) =>
+    canJoinLiveChatRoom(getSocketUser(), visitorId, socket.handshake.auth?.liveChatToken);
   const requireSocketUser = () => {
     const user = getSocketUser();
     if (!user) {
@@ -323,21 +419,30 @@ io.on("connection", (socket) => {
   };
   const requireInternalSocketUser = () => {
     const user = requireSocketUser();
-    if (user && String(user.role || "").toLowerCase() === "client") {
+    if (user && !isInternalAccount(user)) {
       socket.emit("socket_authorization_error", { message: "Thao tác này chỉ dành cho nhân sự nội bộ." });
       return null;
     }
     return user;
   };
+  const getAccessibleChatChannel = (user: any, channelId: unknown) => {
+    const id = Number(channelId);
+    if (!Number.isSafeInteger(id) || id <= 0) return null;
+    const channel = db.prepare("SELECT id, is_private, created_by, is_deleted FROM chat_channels WHERE id = ?").get(id) as any;
+    if (!channel) return null;
+    const membership = db.prepare("SELECT 1 AS member FROM chat_channel_members WHERE channel_id = ? AND user_id = ?")
+      .get(id, user.id);
+    return canAccessChatChannel(user, channel, Boolean(membership)) ? channel : null;
+  };
 
-  // Visitor joins their own unique room
+  // Visitor rooms require an account-owner check or a signed anonymous-chat capability.
   socket.on("join_visitor", (visitorId: string) => {
-    const user = getSocketUser();
-    if (user && String(user.role || "").toLowerCase() === "client") {
-      const allowedIds = [String(user.username || ""), `client_${user.id}`];
-      if (!allowedIds.includes(String(visitorId))) return;
+    const normalizedVisitorId = typeof visitorId === "string" ? visitorId.trim() : "";
+    if (normalizedVisitorId.length < 3 || normalizedVisitorId.length > 160 || !canJoinVisitorRoom(normalizedVisitorId)) {
+      socket.emit("socket_authorization_error", { message: "Không có quyền tham gia cuộc trò chuyện này." });
+      return;
     }
-    socket.join(`visitor_${visitorId}`);
+    socket.join(`visitor_${normalizedVisitorId}`);
   });
 
   // Admin joins the admin room to listen for all incoming chats
@@ -347,6 +452,8 @@ io.on("connection", (socket) => {
   });
 
   // Handle messages
+  let messageWindowStart = Date.now();
+  let messageCount = 0;
   socket.on("send_message", (data: { 
     visitorId: string; 
     senderType: 'visitor' | 'admin'; 
@@ -354,23 +461,41 @@ io.on("connection", (socket) => {
     fileUrl?: string; 
     fileName?: string 
   }) => {
-    const user = data.senderType === "admin" ? requireInternalSocketUser() : getSocketUser();
-    if (data.senderType === "admin" && !user) return;
+    const now = Date.now();
+    if (now - messageWindowStart >= 60_000) {
+      messageWindowStart = now;
+      messageCount = 0;
+    }
+    if (++messageCount > 30) {
+      socket.emit("socket_rate_limit", { message: "Bạn gửi tin quá nhanh. Vui lòng thử lại sau một phút." });
+      return;
+    }
+
+    const visitorId = typeof data?.visitorId === "string" ? data.visitorId.trim() : "";
+    const content = typeof data?.content === "string" ? data.content.trim() : "";
+    if (visitorId.length < 3 || visitorId.length > 160 || content.length > 10000) return;
+    if (data.senderType !== "visitor" && data.senderType !== "admin") return;
+      if (data.fileUrl && !String(data.fileUrl).startsWith("/api/secure-files/private-")) return;
+    if (data.senderType === "visitor" && !canJoinVisitorRoom(visitorId)) {
+      socket.emit("socket_authorization_error", { message: "Không có quyền gửi tin trong cuộc trò chuyện này." });
+      return;
+    }
+    if (data.senderType === "admin" && !requireInternalSocketUser()) return;
 
     // 1. Save to DB
     const created_at = new Date().toISOString();
     try {
       db.prepare('INSERT INTO live_messages (visitor_id, sender_type, content, file_url, file_name, created_at, is_read) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(data.visitorId, data.senderType, data.content, data.fileUrl || null, data.fileName || null, created_at, data.senderType === 'admin' ? 1 : 0);
+        .run(visitorId, data.senderType, content, data.fileUrl || null, String(data.fileName || "").slice(0, 255) || null, created_at, data.senderType === 'admin' ? 1 : 0);
       
-      const newMsg = { ...data, created_at };
+      const newMsg = { ...data, visitorId, content, created_at };
 
       // 2. Broadcast
       if (data.senderType === 'visitor') {
         io.to("admins").emit("receive_message", newMsg);
-        io.to(`visitor_${data.visitorId}`).emit("receive_message", newMsg);
+        io.to(`visitor_${visitorId}`).emit("receive_message", newMsg);
       } else if (data.senderType === 'admin') {
-        io.to(`visitor_${data.visitorId}`).emit("receive_message", newMsg);
+        io.to(`visitor_${visitorId}`).emit("receive_message", newMsg);
         io.to("admins").emit("receive_message", newMsg);
       }
     } catch (e) {
@@ -428,7 +553,7 @@ io.on("connection", (socket) => {
       };
 
       io.to(`record_${data.recordId}`).emit("receive_internal_message", newMsg);
-      io.to("erp_users").emit("internal_message_notification", newMsg);
+      io.to("erp_users").emit("internal_message_notification");
     } catch(e) {
       console.error(e);
     }
@@ -446,68 +571,90 @@ io.on("connection", (socket) => {
   });
 
   // --- KÊNH CHAT COLLABORATIVE SOCKETS ---
-  socket.on("join_chat_channel", (channelId: any) => {
-    socket.join(`chat_channel_${channelId}`);
+  socket.on("join_chat_channel", (channelId: unknown) => {
+    const user = requireSocketUser();
+    if (!user) return;
+    const channel = getAccessibleChatChannel(user, channelId);
+    if (!channel) {
+      socket.emit("socket_authorization_error", { message: "Bạn không có quyền tham gia kênh trò chuyện này." });
+      return;
+    }
+    socket.join(`chat_channel_${channel.id}`);
   });
 
-  socket.on("join_chat_user", (userId: any) => {
-    socket.join(`chat_user_${userId}`);
+  socket.on("join_chat_user", (requestedUserId?: unknown) => {
+    const user = requireSocketUser();
+    if (!user) return;
+    if (!canJoinChatIdentity(user, requestedUserId)) {
+      socket.emit("socket_authorization_error", { message: "Không có quyền tham gia hộp thư người dùng này." });
+      return;
+    }
+    socket.join(`chat_user_${user.id}`);
   });
 
   socket.on("send_chat_message", (data: {
     channelId?: any;
-    senderId: any;
     receiverId?: any;
     content: string;
     fileUrl?: string | null;
     fileName?: string | null;
     replyToId?: any;
   }) => {
+    const user = requireSocketUser();
+    if (!user) return;
+    const content = typeof data?.content === "string" ? data.content.trim() : "";
+    const channelId = data?.channelId ? Number(data.channelId) : null;
+    const receiverId = data?.receiverId ? Number(data.receiverId) : null;
+    if (!content || content.length > 10000 || (channelId !== null) === (receiverId !== null)) return;
+
+    if (channelId !== null && !getAccessibleChatChannel(user, channelId)) {
+      socket.emit("socket_authorization_error", { message: "Bạn không có quyền gửi tin trong kênh này." });
+      return;
+    }
+    if (receiverId !== null && (!Number.isSafeInteger(receiverId) || receiverId <= 0 || receiverId === Number(user.id) ||
+      !db.prepare("SELECT 1 FROM users WHERE id = ?").get(receiverId))) return;
+
+    const replyToId = data?.replyToId ? Number(data.replyToId) : null;
+    let replyMsg: any = null;
+    if (replyToId !== null) {
+      if (!Number.isSafeInteger(replyToId) || replyToId <= 0) return;
+      replyMsg = channelId !== null
+        ? db.prepare("SELECT cm.content, u.name AS sender_name FROM chat_messages cm JOIN users u ON cm.sender_id = u.id WHERE cm.id = ? AND cm.channel_id = ?").get(replyToId, channelId)
+        : db.prepare("SELECT cm.content, u.name AS sender_name FROM chat_messages cm JOIN users u ON cm.sender_id = u.id WHERE cm.id = ? AND cm.channel_id IS NULL AND ((cm.sender_id = ? AND cm.receiver_id = ?) OR (cm.sender_id = ? AND cm.receiver_id = ?))")
+          .get(replyToId, user.id, receiverId, receiverId, user.id);
+      if (!replyMsg) return;
+    }
+
     const created_at = new Date().toISOString();
     try {
       const info = db.prepare(`
         INSERT INTO chat_messages (channel_id, sender_id, receiver_id, content, file_url, file_name, created_at, is_read, reply_to_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
       `).run(
-        data.channelId || null,
-        data.senderId,
-        data.receiverId || null,
-        data.content,
+        channelId,
+        user.id,
+        receiverId,
+        content,
         data.fileUrl || null,
         data.fileName || null,
         created_at,
-        data.replyToId || null
+        replyToId
       );
 
       const msgId = info.lastInsertRowid;
-      const sender = db.prepare('SELECT name, role, avatar, username FROM users WHERE id = ?').get(data.senderId) as any;
-
-      let reply_content = null;
-      let reply_sender_name = null;
-      if (data.replyToId) {
-        const replyMsg = db.prepare(`
-          SELECT cm.content, u.name as sender_name
-          FROM chat_messages cm
-          JOIN users u ON cm.sender_id = u.id
-          WHERE cm.id = ?
-        `).get(data.replyToId) as any;
-        if (replyMsg) {
-          reply_content = replyMsg.content;
-          reply_sender_name = replyMsg.sender_name;
-        }
-      }
+      const sender = db.prepare('SELECT name, role, avatar, username FROM users WHERE id = ?').get(user.id) as any;
 
       const newMsg = {
         id: msgId,
-        channel_id: data.channelId || null,
-        sender_id: data.senderId,
-        receiver_id: data.receiverId || null,
-        content: data.content,
+        channel_id: channelId,
+        sender_id: user.id,
+        receiver_id: receiverId,
+        content,
         file_url: data.fileUrl || null,
         file_name: data.fileName || null,
-        reply_to_id: data.replyToId || null,
-        reply_content,
-        reply_sender_name,
+        reply_to_id: replyToId,
+        reply_content: replyMsg?.content || null,
+        reply_sender_name: replyMsg?.sender_name || null,
         created_at,
         is_read: 0,
         reactions: [],
@@ -517,11 +664,11 @@ io.on("connection", (socket) => {
         sender_avatar: sender?.avatar || null
       };
 
-      if (data.channelId) {
-        io.to(`chat_channel_${data.channelId}`).emit("receive_chat_message", newMsg);
-      } else if (data.receiverId) {
-        io.to(`chat_user_${data.receiverId}`).emit("receive_chat_message", newMsg);
-        io.to(`chat_user_${data.senderId}`).emit("receive_chat_message", newMsg);
+      if (channelId !== null) {
+        io.to(`chat_channel_${channelId}`).emit("receive_chat_message", newMsg);
+      } else if (receiverId !== null) {
+        io.to(`chat_user_${receiverId}`).emit("receive_chat_message", newMsg);
+        io.to(`chat_user_${user.id}`).emit("receive_chat_message", newMsg);
       }
     } catch (e) {
       console.error("Error sending collaborative chat message:", e);
@@ -529,7 +676,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("disconnect", () => {
-    // Handling disconnect logic
+    if (sessionGuard) clearInterval(sessionGuard);
   });
 });
 
@@ -597,8 +744,13 @@ async function startServer() {
     }
   });
 
+  const backgroundIntervals: NodeJS.Timeout[] = [];
+  let shutdownStarted = false;
+
   // Handle Graceful Shutdown signals
   const gracefulShutdown = (signal: string) => {
+    if (shutdownStarted) return;
+    shutdownStarted = true;
     console.log(`[Shutdown Service] Received ${signal}. Starting graceful termination...`);
     
     // 1. Write the graceful shutdown marker
@@ -610,37 +762,68 @@ async function startServer() {
 
     // 2. Stop monitoring tick
     MemoryMonitor.stop();
-
-    // 3. Stop accepting new requests & close httpServer
-    httpServer.close(() => {
-      console.log("[Shutdown Service] HTTP Server closed successfully. Exiting process.");
-      process.exit(0);
+    backgroundIntervals.forEach(clearInterval);
+    stopRealTimeSync();
+    const mqttShutdown = mqttTransport.stop().catch((error) => {
+      console.error("[Shutdown Service] Failed to stop MQTT transport:", error);
     });
 
-    // Fallback force exit after 5 seconds
-    setTimeout(() => {
+    // 3. Stop accepting requests and close sockets before the database handles.
+    const forceExitTimer = setTimeout(() => {
       console.warn("[Shutdown Service] Force exiting after timeout.");
       process.exit(1);
     }, 5000);
+
+    io.close(() => {
+      void mqttShutdown.finally(() => {
+        clearTimeout(forceExitTimer);
+        try {
+          db.close();
+        } catch (err) {
+          console.error("Failed to close primary database:", err);
+        }
+        DatabaseManager.closeAll();
+        console.log("[Shutdown Service] HTTP server, sockets, MQTT transport, and databases closed successfully. Exiting process.");
+        process.exit(0);
+      });
+    });
   };
 
   process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
   process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 
-  httpServer.listen(PORT, "0.0.0.0", () => {
-    console.log(`LAW FIRM ERP AI RUNNING ON HTTP://LOCALHOST:${PORT}`);
+  httpServer.listen(PORT, config.HOST, () => {
+    const browserHost = config.NODE_ENV !== "production" && ["0.0.0.0", "::"].includes(config.HOST)
+      ? "localhost"
+      : config.HOST;
+    console.log(`LAW FIRM ERP AI RUNNING ON HTTP://${browserHost}:${PORT}`);
+    if (mqttTransport.getStatus().configured) {
+      mqttTransport.start()
+        .then((status) => console.log(`[IoT MQTT] Broker transport state: ${status.state}`))
+        .catch((error) => console.error("[IoT MQTT] Broker connection failed; device commands remain unavailable:", error));
+    }
+
+    const cleanupPersonTracks = () => {
+      try {
+        cleanupExpiredPersonTracks();
+      } catch (error) {
+        console.error("[IoT] Failed to clean up expired person track events:", error);
+      }
+    };
+    cleanupPersonTracks();
+    backgroundIntervals.push(setInterval(cleanupPersonTracks, 60 * 60 * 1000));
 
     // Start background work only after the server has successfully bound its port.
     syncFromFirestore()
       .then(() => {
         runMigration();
         TrashService.cleanupExpired(30).catch((err) => console.error("Initial trash cleanup failed:", err));
-        setInterval(() => {
+        backgroundIntervals.push(setInterval(() => {
           TrashService.cleanupExpired(30).catch((err) => console.error("Scheduled trash cleanup failed:", err));
-        }, 60 * 60 * 1000);
-        setInterval(() => {
+        }, 60 * 60 * 1000));
+        backgroundIntervals.push(setInterval(() => {
           retryFirestoreSync().catch((err) => console.error("Scheduled Firestore retry failed:", err));
-        }, 5 * 60 * 1000);
+        }, 5 * 60 * 1000));
         try {
           startRealTimeSync();
         } catch (errSync) {
@@ -651,12 +834,12 @@ async function startServer() {
         console.error("Failed to sync from Firestore on startup:", err);
         runMigration();
         TrashService.cleanupExpired(30).catch((cleanupErr) => console.error("Initial trash cleanup failed:", cleanupErr));
-        setInterval(() => {
+        backgroundIntervals.push(setInterval(() => {
           TrashService.cleanupExpired(30).catch((cleanupErr) => console.error("Scheduled trash cleanup failed:", cleanupErr));
-        }, 60 * 60 * 1000);
-        setInterval(() => {
+        }, 60 * 60 * 1000));
+        backgroundIntervals.push(setInterval(() => {
           retryFirestoreSync().catch((retryErr) => console.error("Scheduled Firestore retry failed:", retryErr));
-        }, 5 * 60 * 1000);
+        }, 5 * 60 * 1000));
         try {
           startRealTimeSync();
         } catch (errSync) {
@@ -673,4 +856,9 @@ async function startServer() {
   });
 }
 
-startServer();
+if (process.env.WORKER_MODE === "true") {
+  console.error("WORKER_MODE is not implemented. Start the dedicated worker entrypoint instead of the HTTP server.");
+  process.exitCode = 1;
+} else {
+  startServer();
+}

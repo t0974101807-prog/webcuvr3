@@ -4,6 +4,7 @@ import {
   ChevronRight, PhoneOff, Filter, Grid, Table, AlertTriangle, Check
 } from "lucide-react";
 import { CustomerDossier } from "../ErpLegalMeetingWorkspace";
+import { formatCaseCode } from "../../utils/formatCaseCode";
 
 interface LitigationTableProps {
   dossiers: CustomerDossier[];
@@ -193,7 +194,7 @@ export default function LitigationTable({
                 <div className="flex justify-between items-start">
                   <div className="space-y-1">
                     <span className="font-mono text-[10px] font-black bg-sky-950/80 text-sky-400 px-2 py-0.5 rounded-md border border-sky-900/30">
-                      {item.code || `HS-2026-${String(item.index).padStart(4, "0")}`}
+                      {formatCaseCode(item.code) === "—" ? "Chưa cấp mã hồ sơ" : formatCaseCode(item.code)}
                     </span>
                     <h4 className="text-sm font-extrabold text-slate-100 mt-1 line-clamp-1">{item.clientName}</h4>
                   </div>
@@ -313,7 +314,7 @@ export default function LitigationTable({
                     <td className="p-3.5">
                       <div className="flex flex-col space-y-1">
                         <span className="font-mono text-[10px] font-black bg-sky-950/80 text-sky-400 px-2 py-0.5 rounded border border-sky-900/30 whitespace-nowrap self-start">
-                          {item.code || `HS-2026-${String(item.index).padStart(4, "0")}`}
+                          {formatCaseCode(item.code) === "—" ? "Chưa cấp mã hồ sơ" : formatCaseCode(item.code)}
                         </span>
                         <span className="text-[10px] text-slate-500 font-bold uppercase">{item.documentType}</span>
                       </div>

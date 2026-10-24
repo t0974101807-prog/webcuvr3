@@ -1,6 +1,32 @@
+import { fetchApi } from "../../utils/api";
+
 export const api = {
   async req(endpoint: string, method = "GET", body?: any) {
     const token = localStorage.getItem("token");
+    const normalizedEndpoint = endpoint.toLowerCase();
+    const isProtectedAuthProbe =
+      normalizedEndpoint.includes("/api/auth/me") ||
+      normalizedEndpoint.includes("/api/me") ||
+      normalizedEndpoint.includes("/api/permissions/me") ||
+      normalizedEndpoint.includes("/api/permissions");
+
+    if (!token && isProtectedAuthProbe) {
+      return {
+        manageUsers: false,
+        viewAllRecords: false,
+        editAllRecords: false,
+        deleteRecords: false,
+        manageEvents: false,
+        manageLegalDocs: false,
+        manageFinance: false,
+        manageWeb: false,
+        viewEventHistory: false,
+        viewReports: false,
+        viewPersonalRecords: true,
+        editPersonalRecords: true,
+      };
+    }
+
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       "Cache-Control": "no-cache, no-store, must-revalidate",
@@ -62,15 +88,14 @@ export const api = {
       return {};
     };
 
-    const separator = endpoint.includes('?') ? '&' : '?';
-    const finalEndpoint = `${endpoint}${separator}_cb=${Date.now()}`;
-
     let res: Response;
     try {
-      res = await fetch(finalEndpoint, {
+      res = await fetchApi(endpoint, {
         method,
         headers,
         body: body ? JSON.stringify(body) : undefined,
+        credentials: "include",
+        cache: "no-store",
       });
     } catch (err) {
       console.warn(`[ERP API] Native fetch failed for ${endpoint}:`, err);
@@ -121,12 +146,12 @@ export const api = {
     }
     headers["Accept"] = "application/json";
 
-    const separator = endpoint.includes('?') ? '&' : '?';
-    const finalEndpoint = `${endpoint}${separator}_cb=${Date.now()}`;
-    const res = await fetch(finalEndpoint, {
+    const res = await fetchApi(endpoint, {
       method: "POST",
       headers,
       body: formData,
+      credentials: "include",
+      cache: "no-store",
     });
 
     const textData = await res.text();

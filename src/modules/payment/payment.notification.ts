@@ -50,12 +50,10 @@ export class PaymentNotificationDispatcher {
 
   private sendZaloNotificationHook(payload: any) {
     // Interface placeholder for Zalo ZNS API
-    console.log(`[Zalo ZNS Hook] Ready to dispatch Zalo ZNS template to client for ${payload.paymentRef}`);
   }
 
   private sendSmsNotificationHook(payload: any) {
     // Interface placeholder for SMS Brandname API
-    console.log(`[SMS Hook] Ready to dispatch SMS Brandname to client for ${payload.paymentRef}`);
   }
 }
 

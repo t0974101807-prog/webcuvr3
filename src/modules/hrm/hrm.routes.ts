@@ -1,17 +1,74 @@
 import { Router } from "express";
-import { auth, requirePermission } from "../../middleware/auth";
+import { auth, requirePermission as requireSystemPermission } from "../../middleware/auth";
 import db from "../../db/database";
+import { ATTENDANCE_DEVICE_TYPES } from "../iot/attendanceDeviceTypes";
 import { GoogleGenAI } from "@google/genai";
+import { getConfiguredGeminiProvider } from "../ai/ai.routes";
 import { v4 as uuidv4 } from "uuid";
 import { encodeCursor, decodeCursor } from "../../utils/cursor";
 import { normalizeBranchName } from "../../utils/branch";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
+import { mapRoleToDb } from "../../utils/role";
+import { resolveAttendanceAction } from "./attendanceState";
+import { buildLeaveReadScope } from "./leaveReadScope";
+import { validatePayrollImport, type PayrollImportRow } from "./payrollImport";
+import { validateLeaveRequest } from "./leaveRequest";
+import bcrypt from "bcrypt";
+import { validatePassword } from "../../utils/password";
 
 const router = Router();
+const requireHrManage = (req: any, res: any, next: any) => {
+  auth(req, res, () => {
+    const role = mapRoleToDb(req.user?.role || req.session?.user?.role || '');
+    if (role === 'admin' || role === 'director') return next();
+    const permissions = db.prepare('SELECT manageHR, manageUsers FROM role_permissions WHERE role = ?').get(role) as any;
+    if (permissions?.manageHR || permissions?.manageUsers) return next();
+    return res.status(403).json({ success: false, error: 'Bạn không có quyền quản lý nghiệp vụ nhân sự.' });
+  });
+};
+const requirePermission = (permissionKey: string) =>
+  permissionKey === 'manageUsers' ? requireHrManage : requireSystemPermission(permissionKey);
+
+const requireHrRead = (req: any, res: any, next: any) => {
+  auth(req, res, () => {
+    const role = mapRoleToDb(req.user?.role || req.session?.user?.role || '');
+    const permissions = db.prepare('SELECT manageHR, manageUsers FROM role_permissions WHERE role = ?').get(role) as any;
+    const canViewAll = Boolean(permissions?.manageHR || permissions?.manageUsers) || ['admin', 'director', 'deputyDirector', 'controller', 'accountant', 'prosecutor'].includes(role);
+    req.hrCanViewAll = canViewAll;
+    if (canViewAll) return next();
+    const requestedEmployee = req.query.employee_id || req.query.employeeId || req.body?.employee_id;
+    if (requestedEmployee && String(requestedEmployee) !== String(req.user?.id)) {
+      return res.status(403).json({ success: false, error: 'Bạn không có quyền xem dữ liệu nhân sự của người khác.' });
+    }
+    req.query.employee_id = String(req.user?.id);
+    return next();
+  });
+};
+const requirePayrollRead = (req: any, res: any, next: any) => {
+  auth(req, res, () => {
+    const role = mapRoleToDb(req.user?.role || req.session?.user?.role || '');
+    if (role === 'hr_admin') {
+      return res.status(403).json({ success: false, error: 'Vai trò Hành chính nhân sự không có quyền truy cập bảng lương.' });
+    }
+    const permissions = db.prepare('SELECT manageUsers, manageFinance FROM role_permissions WHERE role = ?').get(role) as any;
+    const canViewAll = Boolean(permissions?.manageUsers || permissions?.manageFinance) || ['admin', 'director', 'deputyDirector', 'controller', 'accountant', 'prosecutor'].includes(role);
+    if (canViewAll) {
+      req.hrCanViewAll = true;
+      return next();
+    }
+    const requestedEmployee = req.query.employee_id || req.query.employeeId || req.body?.employee_id;
+    if (requestedEmployee && String(requestedEmployee) !== String(req.user?.id)) {
+      return res.status(403).json({ success: false, error: 'Bạn không có quyền xem bảng lương của người khác.' });
+    }
+    req.hrCanViewAll = false;
+    req.query.employee_id = String(req.user?.id || '');
+    return next();
+  });
+};
 
 // Helper for AI initialization
 function getAiClient() {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = getConfiguredGeminiProvider()?.api_key || process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
   return new GoogleGenAI({ apiKey });
 }
@@ -36,10 +93,10 @@ router.use((req: any, res: any, next: any) => {
 /* ==========================================================================
    1. HR DASHBOARD REALTIME METRICS
    ========================================================================== */
-router.get("/dashboard", auth, (req: any, res: any) => {
+router.get("/dashboard", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
     const today = new Date().toISOString().split("T")[0];
-    const totalEmployees = (db.prepare("SELECT COUNT(*) as c FROM users WHERE role != 'client'").get() as any)?.c || 0;
+    const totalEmployees = (db.prepare("SELECT COUNT(*) as c FROM users WHERE LOWER(COALESCE(role, '')) NOT IN ('client', 'customer', 'khách hàng', 'khach hang')").get() as any)?.c || 0;
     const presentToday = (db.prepare("SELECT COUNT(DISTINCT employee_id) as c FROM hr_attendance WHERE date = ? AND status = 'Present'").get(today) as any)?.c || 0;
     const lateToday = (db.prepare("SELECT COUNT(DISTINCT employee_id) as c FROM hr_attendance WHERE date = ? AND late_minutes > 0").get(today) as any)?.c || 0;
     const earlyLeaveToday = (db.prepare("SELECT COUNT(DISTINCT employee_id) as c FROM hr_attendance WHERE date = ? AND early_leave > 0").get(today) as any)?.c || 0;
@@ -58,14 +115,26 @@ router.get("/dashboard", auth, (req: any, res: any) => {
     const currentMonth = (new Date().getMonth() + 1).toString().padStart(2, '0');
     const birthdayEmployees = db.prepare("SELECT id, name, dob, title, branch FROM users WHERE dob LIKE ? OR dob LIKE ?").all(`%/${currentMonth}/%`, `%- ${currentMonth}-%`);
 
-    // Timekeeper Devices Status
-    const timekeepers = [
-      { id: "DEV-ZKT-01", name: "ZKTeco MB2000 - HCM HQ", type: "Fingerprint/Face", status: "Online", lastSync: "Vừa xong", ip: "192.168.1.201" },
-      { id: "DEV-HIK-02", name: "Hikvision DS-K1T671M - Da Nang", type: "Face ID/QR", status: "Online", lastSync: "1 phút trước", ip: "192.168.2.105" },
-      { id: "DEV-SUP-03", name: "Suprema BioStation - Ha Noi", type: "Fingerprint/NFC", status: "Online", lastSync: "3 phút trước", ip: "192.168.3.88" },
-      { id: "DEV-RJ-04", name: "Ronald Jack FA210 - Hue Branch", type: "Face ID", status: "Offline", lastSync: "12 giờ trước", ip: "192.168.4.12" },
-      { id: "DEV-ANV-05", name: "Anviz W2 Pro - Tam Ky", type: "NFC/GPS", status: "Online", lastSync: "Vừa xong", ip: "192.168.5.55" }
-    ];
+    // Timekeeper devices are sourced from the registered IoT inventory.
+    db.prepare(`
+      UPDATE iot_devices
+      SET status = 'offline'
+      WHERE last_seen IS NULL OR datetime(last_seen) < datetime('now', '-5 minutes')
+    `).run();
+    const timekeeperTypePlaceholders = ATTENDANCE_DEVICE_TYPES.map(() => "?").join(", ");
+    const timekeepers = (db.prepare(`
+      SELECT id, name, device_type, status, last_seen, ip_address
+      FROM iot_devices
+      WHERE device_type IN (${timekeeperTypePlaceholders})
+      ORDER BY name ASC
+    `).all(...ATTENDANCE_DEVICE_TYPES) as any[]).map(device => ({
+      id: device.id,
+      name: device.name,
+      type: device.device_type,
+      status: String(device.status || "offline").toLowerCase() === "online" ? "Online" : "Offline",
+      lastSync: device.last_seen || null,
+      ip: device.ip_address || ""
+    }));
 
     res.json({
       success: true,
@@ -95,7 +164,7 @@ router.get("/dashboard", auth, (req: any, res: any) => {
 /* ==========================================================================
    2. EMPLOYEES MANAGEMENT
    ========================================================================== */
-router.get("/employees", auth, (req: any, res: any) => {
+router.get("/employees", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
@@ -128,16 +197,9 @@ router.get("/employees", auth, (req: any, res: any) => {
     const enriched = employees.map((emp: any) => ({
       ...emp,
       branch: normalizeBranchName(emp.branch),
-      employee_code: emp.staff_code || `NV-${1000 + emp.id}`,
-      department_id: emp.practice_areas || "Khối Tố tụng & Dân sự",
-      citizen_id: `0${30000000000 + emp.id}`,
-      tax_code: `8${400000000 + emp.id}`,
-      social_insurance: `79${10000000 + emp.id}`,
-      fingerprint_id: `FP-${emp.id}`,
-      face_id: `FACE-${emp.id}`,
-      qr_code: `QR-LEGAL-${emp.id}`,
-      erp_account: emp.username,
-      status: "Active"
+      employee_code: emp.staff_code || null,
+      department_id: emp.practice_areas || null,
+      erp_account: emp.username || null
     }));
 
     if (limit !== null) {
@@ -160,7 +222,11 @@ router.get("/employees", auth, (req: any, res: any) => {
 
 router.post("/employees", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
-    const { username, name, role, title, branch, salary, phone, email, dob, gender, address, department } = req.body;
+    const { username, name, role, title, branch, salary, phone, email, dob, gender, address, department, password } = req.body;
+    const passwordError = validatePassword(typeof password === "string" ? password : "");
+    if (passwordError) {
+      return res.status(400).json({ success: false, error: passwordError });
+    }
     const staff_code = req.body.staff_code || `NV-${Math.floor(1000 + Math.random() * 9000)}`;
     const start_date = req.body.start_date || new Date().toISOString().split("T")[0];
     const contract_type = req.body.contract_type || "HĐLĐ 12-36 tháng";
@@ -169,7 +235,7 @@ router.post("/employees", requirePermission("manageUsers"), (req: any, res: any)
       INSERT INTO users (username, password, name, role, title, staff_code, branch, start_date, contract_type, salary, phone, email, dob, gender, address, practice_areas)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const info = stmt.run(username || email.split("@")[0], "123456", name, role || "lawyer", title || "Luật sư", staff_code, branch || "Trụ sở chính", start_date, contract_type, salary || 20000000, phone, email, dob, gender, address, department);
+    const info = stmt.run(username || email.split("@")[0], bcrypt.hashSync(password, 12), name, role || "lawyer", title || "Luật sư", staff_code, branch || "Trụ sở chính", start_date, contract_type, salary || 20000000, phone, email, dob, gender, address, department);
 
     res.json({ success: true, id: info.lastInsertRowid, staff_code });
   } catch (err: any) {
@@ -180,7 +246,7 @@ router.post("/employees", requirePermission("manageUsers"), (req: any, res: any)
 /* ==========================================================================
    3. DEPARTMENTS & POSITIONS
    ========================================================================== */
-router.get("/departments", auth, (req: any, res: any) => {
+router.get("/departments", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
     const depts = db.prepare("SELECT * FROM hr_departments").all();
     res.json({ success: true, data: depts });
@@ -200,7 +266,7 @@ router.post("/departments", requirePermission("manageUsers"), (req: any, res: an
   }
 });
 
-router.get("/positions", auth, (req: any, res: any) => {
+router.get("/positions", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
     const positions = db.prepare("SELECT * FROM hr_positions").all();
     res.json({ success: true, data: positions });
@@ -212,10 +278,73 @@ router.get("/positions", auth, (req: any, res: any) => {
 /* ==========================================================================
    4. SHIFTS MANAGEMENT
    ========================================================================== */
-router.get("/shifts", auth, (req: any, res: any) => {
+router.get("/shifts", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
-    const shifts = db.prepare("SELECT * FROM hr_shifts").all();
+    const shifts = db.prepare(`
+      SELECT id, COALESCE(code, id) AS code, shift_name AS name, start_time, end_time,
+        break_time, late_allowance, early_allowance, working_days, sort_order, 1 AS active
+      FROM hr_shifts
+      ORDER BY sort_order ASC, shift_name COLLATE NOCASE ASC
+    `).all();
     res.json({ success: true, data: shifts });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.put("/shifts/order", requirePermission("manageUsers"), (req: any, res: any) => {
+  try {
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || ids.some((id: any) => typeof id !== "string")) {
+      return res.status(400).json({ success: false, error: "Danh sách thứ tự ca không hợp lệ." });
+    }
+    const updateOrder = db.prepare("UPDATE hr_shifts SET sort_order = ? WHERE id = ?");
+    db.transaction(() => ids.forEach((id: string, index: number) => updateOrder.run(index, id)))();
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post("/shifts", requirePermission("manageUsers"), (req: any, res: any) => {
+  try {
+    const { name, code, start_time, end_time, break_time, sort_order } = req.body || {};
+    if (!String(name || "").trim() || !String(code || "").trim() || !start_time || !end_time) {
+      return res.status(400).json({ success: false, error: "Vui lòng nhập tên, mã và thời gian ca làm." });
+    }
+    const id = `SHIFT-${uuidv4()}`;
+    db.prepare(`
+      INSERT INTO hr_shifts (id, code, shift_name, start_time, end_time, break_time, sort_order)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(id, String(code).trim(), String(name).trim(), start_time, end_time, break_time || "", Number(sort_order) || 0);
+    res.status(201).json({ success: true, data: { id, code: String(code).trim(), name: String(name).trim(), start_time, end_time, break_time: break_time || "", active: true } });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.put("/shifts/:id", requirePermission("manageUsers"), (req: any, res: any) => {
+  try {
+    const { name, code, start_time, end_time, break_time } = req.body || {};
+    if (!String(name || "").trim() || !String(code || "").trim() || !start_time || !end_time) {
+      return res.status(400).json({ success: false, error: "Vui lòng nhập tên, mã và thời gian ca làm." });
+    }
+    const result = db.prepare(`
+      UPDATE hr_shifts SET code = ?, shift_name = ?, start_time = ?, end_time = ?, break_time = ?
+      WHERE id = ?
+    `).run(String(code).trim(), String(name).trim(), start_time, end_time, break_time || "", req.params.id);
+    if (!result.changes) return res.status(404).json({ success: false, error: "Không tìm thấy ca làm việc." });
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.delete("/shifts/:id", requirePermission("manageUsers"), (req: any, res: any) => {
+  try {
+    const result = db.prepare("DELETE FROM hr_shifts WHERE id = ?").run(req.params.id);
+    if (!result.changes) return res.status(404).json({ success: false, error: "Không tìm thấy ca làm việc." });
+    res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -224,7 +353,7 @@ router.get("/shifts", auth, (req: any, res: any) => {
 /* ==========================================================================
    5. ATTENDANCE & TIMEKEEPING (Fingerprint, Face, QR, NFC, GPS, Mobile, AI)
    ========================================================================== */
-router.get("/attendance", auth, (req: any, res: any) => {
+router.get("/attendance", requireHrRead, (req: any, res: any) => {
   try {
     const { date, month, year, employee_id } = req.query;
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
@@ -288,32 +417,58 @@ router.get("/attendance", auth, (req: any, res: any) => {
   }
 });
 
-router.post("/attendance/check-in-out", auth, (req: any, res: any) => {
+router.post("/attendance/check-in-out", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
     const { employee_id, date, time, method, gps, ip, device_id, photo, type } = req.body;
     const today = date || new Date().toISOString().split("T")[0];
     const nowTime = time || new Date().toTimeString().split(" ")[0].substring(0, 5);
+    const normalizedMethod = String(method || "Mobile App").trim().toUpperCase();
 
-    const empIdStr = String(employee_id || req.session.user?.id);
-    const existing = db.prepare("SELECT * FROM hr_attendance WHERE employee_id = ? AND date = ?").get(empIdStr, today) as any;
-
-    // AI Anomaly detection logic
-    let aiWarning = "";
-    if (method === "GPS" && gps) {
-      const [lat, lng] = String(gps).split(",").map(Number);
-      // Office coordinates check (mock HQ 10.776, 106.700)
-      if (lat && lng && (Math.abs(lat - 10.776) > 0.05 || Math.abs(lng - 106.700) > 0.05)) {
-        aiWarning = "Cảnh báo GPS: Vị trí chấm công xa trụ sở chính quá 5km!";
+    const empIdStr = String(employee_id || "");
+    if (!/^\d+$/.test(empIdStr)) {
+      return res.status(400).json({ success: false, error: "Mã nhân viên không hợp lệ." });
+    }
+    if (type !== "check-in" && type !== "check-out") {
+      return res.status(400).json({ success: false, error: "Loại thao tác chấm công không hợp lệ." });
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(today) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(nowTime)) {
+      return res.status(400).json({ success: false, error: "Ngày hoặc giờ chấm công không hợp lệ." });
+    }
+    if (normalizedMethod === "GPS") {
+      const coordinates = typeof gps === "string" ? gps.split(",").map(Number) : [];
+      const [latitude, longitude] = coordinates;
+      if (
+        coordinates.length !== 2 ||
+        !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude) ||
+        latitude < -90 || latitude > 90 ||
+        longitude < -180 || longitude > 180
+      ) {
+        return res.status(400).json({ success: false, error: "Tọa độ GPS hợp lệ là bắt buộc cho phương thức GPS." });
       }
     }
+    const employee = db.prepare("SELECT id FROM users WHERE id = ?").get(empIdStr);
+    if (!employee) {
+      return res.status(404).json({ success: false, error: "Không tìm thấy nhân viên." });
+    }
+    const existing = db.prepare("SELECT * FROM hr_attendance WHERE employee_id = ? AND date = ?").get(empIdStr, today) as any;
+    const action = resolveAttendanceAction(existing, type);
+    if (!action) {
+      return res.status(409).json({
+        success: false,
+        error: "Trạng thái chấm công không khớp với thao tác được chọn.",
+      });
+    }
 
-    if (!existing) {
+    const aiWarning = "";
+
+    if (action === "CHECK_IN") {
       const lateMins = nowTime > "08:00" ? Math.round((new Date(`1970-01-01T${nowTime}:00`).getTime() - new Date("1970-01-01T08:00:00").getTime()) / 60000) : 0;
       const id = `ATT-${Date.now()}`;
       db.prepare(`
         INSERT INTO hr_attendance (id, employee_id, date, check_in, working_hours, late_minutes, device_id, attendance_method, gps, ip, photo, status, ai_warning)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(id, empIdStr, today, nowTime, 0, Math.max(0, lateMins), device_id || "MOBILE-APP", method || "Mobile App", gps || "", ip || req.ip, photo || "", "Present", aiWarning);
+      `).run(id, empIdStr, today, nowTime, 0, Math.max(0, lateMins), device_id || "MOBILE-APP", normalizedMethod, gps || "", ip || req.ip, photo || "", "Present", aiWarning);
 
       res.json({ success: true, action: "CHECK_IN", time: nowTime, late_minutes: Math.max(0, lateMins), aiWarning });
     } else {
@@ -326,11 +481,17 @@ router.post("/attendance/check-in-out", auth, (req: any, res: any) => {
       }
       const earlyLeave = nowTime < "17:00" ? Math.round((new Date("1970-01-01T17:00:00").getTime() - new Date(`1970-01-01T${nowTime}:00`).getTime()) / 60000) : 0;
 
-      db.prepare(`
+      const result = db.prepare(`
         UPDATE hr_attendance 
         SET check_out = ?, working_hours = ?, early_leave = ?, ai_warning = COALESCE(ai_warning, '') || ?
-        WHERE id = ?
+        WHERE id = ? AND (check_out IS NULL OR check_out = '')
       `).run(nowTime, workingHours, Math.max(0, earlyLeave), aiWarning ? ` | ${aiWarning}` : "", existing.id);
+      if (result.changes !== 1) {
+        return res.status(409).json({
+          success: false,
+          error: "Bản ghi chấm công đã được cập nhật trước đó.",
+        });
+      }
 
       res.json({ success: true, action: "CHECK_OUT", time: nowTime, working_hours: workingHours, early_leave: Math.max(0, earlyLeave) });
     }
@@ -342,28 +503,31 @@ router.post("/attendance/check-in-out", auth, (req: any, res: any) => {
 /* ==========================================================================
    6. LEAVE REQUESTS & WORKFLOWS
    ========================================================================== */
-router.get("/leave", auth, (req: any, res: any) => {
+router.get("/leave", requireHrRead, (req: any, res: any) => {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
+    const scope = buildLeaveReadScope(req.hrCanViewAll, req.query.employee_id);
 
     let query = `
       SELECT l.*, u.name as employee_name, u.staff_code, u.title 
       FROM hr_leave_requests l 
       JOIN users u ON l.employee_id = CAST(u.id AS TEXT)
     `;
-    const params: any = {};
+    const params: any = { ...scope.params };
+    const conditions = scope.clause ? [scope.clause] : [];
 
     if (limit !== null) {
       if (cursorStr) {
         const cursor = decodeCursor(cursorStr);
         if (cursor && cursor.startDate && cursor.id) {
-          query += " WHERE l.start_date < :cursorStartDate OR (l.start_date = :cursorStartDate AND l.id < :cursorId)";
+          conditions.push("(l.start_date < :cursorStartDate OR (l.start_date = :cursorStartDate AND l.id < :cursorId))");
           params.cursorStartDate = cursor.startDate;
           params.cursorId = cursor.id;
         }
       }
 
+      if (conditions.length) query += ` WHERE ${conditions.join(" AND ")}`;
       query += " ORDER BY l.start_date DESC, l.id DESC LIMIT :limitPlusOne";
       params.limitPlusOne = limit + 1;
 
@@ -387,6 +551,7 @@ router.get("/leave", auth, (req: any, res: any) => {
         }
       });
     } else {
+      if (conditions.length) query += ` WHERE ${conditions.join(" AND ")}`;
       query += " ORDER BY l.start_date DESC, l.id DESC";
       const leaves = db.prepare(query).all(params);
       res.json({ success: true, data: leaves });
@@ -399,13 +564,35 @@ router.get("/leave", auth, (req: any, res: any) => {
 router.post("/leave", auth, (req: any, res: any) => {
   try {
     const { leave_type, start_date, end_date, reason, attachment } = req.body;
-    const empId = String(req.session.user?.id || 1);
-    const id = `LEAVE-${Date.now()}`;
+    const validationError = validateLeaveRequest({ leave_type, start_date, end_date, reason });
+    if (validationError) {
+      return res.status(400).json({ success: false, error: validationError });
+    }
+
+    const currentEmployeeId = String(req.user?.id ?? "");
+    const requestedEmployeeId = String(req.body?.employee_id ?? currentEmployeeId).trim();
+    if (!currentEmployeeId || !requestedEmployeeId) {
+      return res.status(401).json({ success: false, error: "Không xác định được nhân sự gửi đơn." });
+    }
+    const role = mapRoleToDb(req.user?.role || "");
+    const permissions = db.prepare("SELECT manageHR, manageUsers FROM role_permissions WHERE role = ?").get(role) as { manageHR?: number; manageUsers?: number } | undefined;
+    const canSubmitForOthers = ["admin", "director"].includes(role) || Boolean(permissions?.manageHR || permissions?.manageUsers);
+    if (requestedEmployeeId !== currentEmployeeId && !canSubmitForOthers) {
+      return res.status(403).json({ success: false, error: "Bạn chỉ có thể gửi đơn nghỉ phép cho chính mình." });
+    }
+    const employee = db.prepare("SELECT id FROM users WHERE CAST(id AS TEXT) = ?").get(requestedEmployeeId);
+    if (!employee) {
+      return res.status(404).json({ success: false, error: "Không tìm thấy nhân sự được chọn." });
+    }
+    if (typeof attachment === "string" && attachment.length > 1_000_000) {
+      return res.status(400).json({ success: false, error: "Tệp đính kèm vượt quá dung lượng cho phép." });
+    }
+    const id = `LEAVE-${uuidv4()}`;
 
     db.prepare(`
       INSERT INTO hr_leave_requests (id, employee_id, leave_type, start_date, end_date, reason, attachment, status, workflow_step)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, empId, leave_type || "Nghỉ phép năm", start_date, end_date, reason || "", attachment || "", "Pending", 1);
+    `).run(id, requestedEmployeeId, leave_type.trim(), start_date, end_date, reason || "", attachment || "", "Pending", 1);
 
     res.json({ success: true, id, message: "Đã gửi đơn xin nghỉ phép đến Trưởng phòng duyệt!" });
   } catch (err: any) {
@@ -415,9 +602,21 @@ router.post("/leave", auth, (req: any, res: any) => {
 
 router.put("/leave/:id/approve", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
-    const { status, approved_by } = req.body;
-    db.prepare("UPDATE hr_leave_requests SET status = ?, approved_by = ? WHERE id = ?").run(status || "Approved", approved_by || req.session.user?.name, req.params.id);
-    res.json({ success: true, message: `Đơn nghỉ phép đã được ${status === 'Approved' ? 'Phê duyệt' : 'Từ chối'}!` });
+    const { status } = req.body;
+    if (status !== "Approved" && status !== "Rejected") {
+      return res.status(400).json({ success: false, error: "Trạng thái phê duyệt không hợp lệ." });
+    }
+    const result = db.prepare(`
+      UPDATE hr_leave_requests
+      SET status = ?, approved_by = ?
+      WHERE id = ? AND status IN ('Pending', 'Chờ duyệt')
+    `).run(status, String(req.user?.name || req.user?.username || "HR"), req.params.id);
+    if (result.changes === 0) {
+      const existing = db.prepare("SELECT status FROM hr_leave_requests WHERE id = ?").get(req.params.id) as { status: string } | undefined;
+      if (!existing) return res.status(404).json({ success: false, error: "Không tìm thấy đơn nghỉ phép." });
+      return res.status(409).json({ success: false, error: "Đơn nghỉ phép đã được xử lý trước đó." });
+    }
+    res.json({ success: true, message: `Đơn nghỉ phép đã được ${status === "Approved" ? "phê duyệt" : "từ chối"}.` });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -426,7 +625,7 @@ router.put("/leave/:id/approve", requirePermission("manageUsers"), (req: any, re
 /* ==========================================================================
    7. BUSINESS TRIPS & OVERTIME
    ========================================================================== */
-router.get("/business-trip", auth, (req: any, res: any) => {
+router.get("/business-trip", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
     const trips = db.prepare("SELECT t.*, u.name as employee_name FROM hr_business_trips t JOIN users u ON t.employee_id = CAST(u.id AS TEXT) ORDER BY t.start_date DESC").all();
     res.json({ success: true, data: trips });
@@ -447,9 +646,10 @@ router.post("/business-trip", auth, (req: any, res: any) => {
   }
 });
 
-router.get("/overtime", auth, (req: any, res: any) => {
+router.get("/overtime", requireHrRead, (req: any, res: any) => {
   try {
-    const ots = db.prepare("SELECT o.*, u.name as employee_name FROM hr_overtimes o JOIN users u ON o.employee_id = CAST(u.id AS TEXT) ORDER BY o.date DESC").all();
+    const scope = req.hrCanViewAll ? "" : " WHERE o.employee_id = @employee_id";
+    const ots = db.prepare(`SELECT o.*, u.name as employee_name FROM hr_overtimes o JOIN users u ON o.employee_id = CAST(u.id AS TEXT)${scope} ORDER BY o.date DESC`).all(req.hrCanViewAll ? {} : { employee_id: String(req.user.id) });
     res.json({ success: true, data: ots });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
@@ -471,20 +671,21 @@ router.post("/overtime", auth, (req: any, res: any) => {
 /* ==========================================================================
    8. PAYROLL, INSURANCE & TAXES
    ========================================================================== */
-router.get("/payroll", auth, (req: any, res: any) => {
+router.get("/payroll", requirePayrollRead, (req: any, res: any) => {
   try {
     const { month, year } = req.query;
     const now = new Date();
     const m = Number(month || now.getMonth() + 1);
     const y = Number(year || now.getFullYear());
 
+    const scope = req.hrCanViewAll ? "" : " AND p.employee_id = @employee_id";
     const rows = db.prepare(`
       SELECT p.*, u.name as employee_name, u.staff_code, u.title, u.branch
       FROM hr_payrolls p
       JOIN users u ON p.employee_id = CAST(u.id AS TEXT)
-      WHERE p.month = ? AND p.year = ?
+      WHERE p.month = @month AND p.year = @year${scope}
       ORDER BY u.id ASC
-    `).all(m, y);
+    `).all(req.hrCanViewAll ? { month: m, year: y } : { month: m, year: y, employee_id: String(req.user.id) });
 
     res.json({ success: true, data: rows });
   } catch (err: any) {
@@ -493,14 +694,26 @@ router.get("/payroll", auth, (req: any, res: any) => {
 });
 
 // Import payroll list from Excel
-router.post("/payroll/import", auth, async (req: any, res: any) => {
+router.post("/payroll/import", requireSystemPermission("manageFinance"), async (req: any, res: any) => {
   try {
     const { payrolls, month, year } = req.body;
-    const m = Number(month || 7);
-    const y = Number(year || 2026);
+    const now = new Date();
+    const m = Number(month ?? now.getMonth() + 1);
+    const y = Number(year ?? now.getFullYear());
+    const validationError = validatePayrollImport(payrolls, m, y);
+    if (validationError) {
+      return res.status(400).json({ success: false, error: validationError });
+    }
 
-    if (!Array.isArray(payrolls)) {
-      return res.status(400).json({ success: false, error: "Invalid payrolls data format" });
+    const validatedPayrolls = payrolls as PayrollImportRow[];
+    const employeeIds = [...new Set(validatedPayrolls.map(payroll => payroll.employee_id))];
+    const existingEmployees = new Set(
+      (db.prepare(`SELECT CAST(id AS TEXT) AS id FROM users WHERE CAST(id AS TEXT) IN (${employeeIds.map(() => "?").join(",")})`).all(...employeeIds) as Array<{ id: string }>)
+        .map(employee => employee.id),
+    );
+    const unknownEmployeeId = employeeIds.find(employeeId => !existingEmployees.has(employeeId));
+    if (unknownEmployeeId) {
+      return res.status(400).json({ success: false, error: `Không tìm thấy nhân sự có mã ${unknownEmployeeId}.` });
     }
 
     const insertStmt = db.prepare(`
@@ -509,19 +722,19 @@ router.post("/payroll/import", auth, async (req: any, res: any) => {
     `);
 
     db.transaction(() => {
-      for (const p of payrolls) {
+      for (const p of validatedPayrolls) {
         const id = p.id || `PAY-${p.employee_id}-${m}-${y}`;
         insertStmt.run(
           id,
           String(p.employee_id),
           m,
           y,
-          Number(p.base_salary) || 0,
-          Number(p.allowance) || 0,
-          Number(p.insurance) || 0,
-          Number(p.tax) || 0,
-          Number(p.net_salary) || 0,
-          p.status || "Approved"
+          p.base_salary,
+          p.allowance,
+          p.insurance,
+          p.tax,
+          p.net_salary,
+          p.status
         );
       }
     })();
@@ -545,18 +758,19 @@ router.post("/payroll/import", auth, async (req: any, res: any) => {
 /* ==========================================================================
    9. LAWYER & CONSULTANT KPI & PERFORMANCE (360 Degree Evaluation)
    ========================================================================== */
-router.get("/kpi", auth, (req: any, res: any) => {
+router.get("/kpi", requireHrRead, (req: any, res: any) => {
   try {
     const { month, year } = req.query;
     const m = Number(month || 7);
     const y = Number(year || 2026);
 
+    const scope = req.hrCanViewAll ? "" : " AND p.employee_id = @employee_id";
     const kpis = db.prepare(`
       SELECT p.*, u.name as employee_name, u.title, u.role
       FROM hr_performances p
       JOIN users u ON p.employee_id = CAST(u.id AS TEXT)
-      WHERE p.month = ? AND p.year = ? AND LOWER(COALESCE(u.role, '')) <> 'admin' AND LOWER(COALESCE(u.username, '')) <> 'admin'
-    `).all(m, y);
+      WHERE p.month = @month AND p.year = @year AND LOWER(COALESCE(u.role, '')) <> 'admin' AND LOWER(COALESCE(u.username, '')) <> 'admin'${scope}
+    `).all(req.hrCanViewAll ? { month: m, year: y } : { month: m, year: y, employee_id: String(req.user.id) });
 
     if (kpis.length === 0) {
       return res.json({ success: true, data: [] });
@@ -568,8 +782,65 @@ router.get("/kpi", auth, (req: any, res: any) => {
   }
 });
 
+router.post("/kpi", requirePermission("manageUsers"), (req: any, res: any) => {
+  try {
+    const payload = req.body || {};
+    const employeeId = String(payload.employee_id || "").trim();
+    const month = Number(payload.month);
+    const year = Number(payload.year);
+    if (!employeeId || !Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < 2000) {
+      return res.status(400).json({ success: false, error: "Nhân sự, tháng hoặc năm đánh giá không hợp lệ." });
+    }
+    const scoreFields = ["kpi_score", "ai_score", "manager_score"];
+    for (const field of scoreFields) {
+      const value = Number(payload[field]);
+      if (!Number.isFinite(value) || value < 0 || value > 100) {
+        return res.status(400).json({ success: false, error: `${field} phải nằm trong khoảng 0 đến 100.` });
+      }
+    }
+    const numericFields = ["billable_hours", "non_billable_hours", "court_time", "client_meetings"];
+    for (const field of numericFields) {
+      const value = Number(payload[field] ?? 0);
+      if (!Number.isFinite(value) || value < 0) {
+        return res.status(400).json({ success: false, error: `${field} không được âm.` });
+      }
+    }
+    const total = Math.round((Number(payload.kpi_score) + Number(payload.ai_score) + Number(payload.manager_score)) / 3);
+    const rank = total >= 92 ? "A+" : total >= 85 ? "A" : total >= 70 ? "B" : "C";
+    const id = String(payload.id || `PERF-${employeeId}-${month}-${year}`);
+    db.prepare(`
+      INSERT INTO hr_performances (
+        id, employee_id, month, year, kpi_score, ai_score, manager_score, total_score, rank,
+        billable_hours, non_billable_hours, court_time, client_meetings
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        employee_id = excluded.employee_id, month = excluded.month, year = excluded.year,
+        kpi_score = excluded.kpi_score, ai_score = excluded.ai_score, manager_score = excluded.manager_score,
+        total_score = excluded.total_score, rank = excluded.rank, billable_hours = excluded.billable_hours,
+        non_billable_hours = excluded.non_billable_hours, court_time = excluded.court_time,
+        client_meetings = excluded.client_meetings
+    `).run(
+      id, employeeId, month, year, Number(payload.kpi_score), Number(payload.ai_score), Number(payload.manager_score), total, rank,
+      Number(payload.billable_hours || 0), Number(payload.non_billable_hours || 0), Number(payload.court_time || 0), Number(payload.client_meetings || 0)
+    );
+    res.json({ success: true, data: { ...payload, id, employee_id: employeeId, month, year, total_score: total, rank } });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.delete("/kpi/:id", requirePermission("manageUsers"), (req: any, res: any) => {
+  try {
+    const result = db.prepare("DELETE FROM hr_performances WHERE id = ?").run(req.params.id);
+    if (!result.changes) return res.status(404).json({ success: false, error: "Không tìm thấy đánh giá KPI." });
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // Import KPI / Evaluation from Excel
-router.post("/kpi/import", auth, async (req: any, res: any) => {
+router.post("/kpi/import", requirePermission("manageUsers"), async (req: any, res: any) => {
   try {
     const { kpis, month, year } = req.body;
     const m = Number(month || 7);
@@ -623,31 +894,23 @@ router.post("/kpi/import", auth, async (req: any, res: any) => {
 /* ==========================================================================
    10. CONTRACTS, EQUIPMENT, TRAINING, RECRUITMENT
    ========================================================================== */
-router.get("/contracts", auth, (req: any, res: any) => {
+router.get("/contracts", requireHrRead, (req: any, res: any) => {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
 
-    const existCheck = db.prepare("SELECT COUNT(*) as count FROM hr_contracts").get() as { count: number };
-    if (existCheck.count === 0) {
-      const users = db.prepare("SELECT * FROM users WHERE role != 'client' LIMIT 5").all() as any[];
-      users.forEach((u: any) => {
-        const id = `CTR-${u.id}`;
-        db.prepare(`
-          INSERT OR REPLACE INTO hr_contracts (id, employee_id, contract_code, contract_type, start_date, end_date, status, digital_signature)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(id, String(u.id), `HDLD-2026-${u.id}`, "HĐLĐ Xác định thời hạn (36 tháng)", "2024-01-01", "2027-01-01", "Active", "VERIFIED_CA_DIGITAL_KEY");
-      });
-    }
-
     let query = "SELECT c.*, u.name as employee_name FROM hr_contracts c JOIN users u ON c.employee_id = CAST(u.id AS TEXT)";
     const params: any = {};
+    if (!req.hrCanViewAll) {
+      query += " WHERE c.employee_id = :employee_id";
+      params.employee_id = String(req.user.id);
+    }
 
     if (limit !== null) {
       if (cursorStr) {
         const cursor = decodeCursor(cursorStr);
         if (cursor && cursor.id) {
-          query += " WHERE c.id < :cursorId";
+          query += `${query.includes(" WHERE ") ? " AND" : " WHERE"} c.id < :cursorId`;
           params.cursorId = cursor.id;
         }
       }
@@ -683,7 +946,7 @@ router.get("/contracts", auth, (req: any, res: any) => {
   }
 });
 
-router.get("/equipment", auth, (req: any, res: any) => {
+router.get("/equipment", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
     const eq = db.prepare("SELECT e.*, u.name as employee_name FROM hr_equipment e JOIN users u ON e.employee_id = CAST(u.id AS TEXT)").all();
     res.json({ success: true, data: eq });
@@ -692,7 +955,7 @@ router.get("/equipment", auth, (req: any, res: any) => {
   }
 });
 
-router.get("/training", auth, (req: any, res: any) => {
+router.get("/training", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
     const tr = db.prepare("SELECT t.*, u.name as employee_name FROM hr_training t JOIN users u ON t.employee_id = CAST(u.id AS TEXT)").all();
     res.json({ success: true, data: tr });
@@ -701,7 +964,7 @@ router.get("/training", auth, (req: any, res: any) => {
   }
 });
 
-router.get("/recruitment", auth, (req: any, res: any) => {
+router.get("/recruitment", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
@@ -751,6 +1014,50 @@ router.get("/recruitment", auth, (req: any, res: any) => {
   }
 });
 
+router.post("/recruitment", requirePermission("manageUsers"), (req: any, res: any) => {
+  try {
+    const { candidate_name, email, phone, position, cv_url, ai_score, ocr_summary, status, interview_date } = req.body || {};
+    if (!String(candidate_name || "").trim() || !String(position || "").trim()) {
+      return res.status(400).json({ success: false, error: "Vui lòng nhập tên ứng viên và vị trí ứng tuyển." });
+    }
+    const id = uuidv4();
+    db.prepare(`
+      INSERT INTO hr_recruitment (id, candidate_name, email, phone, position, cv_url, ai_score, ocr_summary, status, interview_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, String(candidate_name).trim(), email || "", phone || "", String(position).trim(), cv_url || "", Number(ai_score) || 0, ocr_summary || "", status || "New", interview_date || "");
+    res.status(201).json({ success: true, data: { id, candidate_name, email, phone, position, cv_url, ai_score: Number(ai_score) || 0, ocr_summary, status: status || "New", interview_date } });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.put("/recruitment/:id", requirePermission("manageUsers"), (req: any, res: any) => {
+  try {
+    const { candidate_name, email, phone, position, cv_url, ai_score, ocr_summary, status, interview_date } = req.body || {};
+    if (!String(candidate_name || "").trim() || !String(position || "").trim()) {
+      return res.status(400).json({ success: false, error: "Vui lòng nhập tên ứng viên và vị trí ứng tuyển." });
+    }
+    const result = db.prepare(`
+      UPDATE hr_recruitment SET candidate_name = ?, email = ?, phone = ?, position = ?, cv_url = ?, ai_score = ?, ocr_summary = ?, status = ?, interview_date = ?
+      WHERE id = ?
+    `).run(String(candidate_name).trim(), email || "", phone || "", String(position).trim(), cv_url || "", Number(ai_score) || 0, ocr_summary || "", status || "New", interview_date || "", req.params.id);
+    if (!result.changes) return res.status(404).json({ success: false, error: "Không tìm thấy hồ sơ ứng viên." });
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.delete("/recruitment/:id", requirePermission("manageUsers"), (req: any, res: any) => {
+  try {
+    const result = db.prepare("DELETE FROM hr_recruitment WHERE id = ?").run(req.params.id);
+    if (!result.changes) return res.status(404).json({ success: false, error: "Không tìm thấy hồ sơ ứng viên." });
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 /* ==========================================================================
    11. AI HR ASSISTANT & CHATBOT
    ========================================================================== */
@@ -767,7 +1074,7 @@ router.post("/ai-assistant", auth, async (req: any, res: any) => {
       const uncheck = db.prepare(`
         SELECT u.name, u.staff_code, u.title, u.branch 
         FROM users u 
-        WHERE u.role != 'client' AND u.id NOT IN (SELECT employee_id FROM hr_attendance WHERE date = ?)
+        WHERE LOWER(COALESCE(u.role, '')) NOT IN ('client', 'customer', 'khách hàng', 'khach hang') AND u.id NOT IN (SELECT employee_id FROM hr_attendance WHERE date = ?)
       `).all(today);
 
       return res.json({
@@ -832,9 +1139,9 @@ router.post("/ai-assistant", auth, async (req: any, res: any) => {
 /* ==========================================================================
    12. ORG CHART & WORKFLOW ENGINE
    ========================================================================== */
-router.get("/org-chart", auth, (req: any, res: any) => {
+router.get("/org-chart", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
-    const chart = {
+    const defaultChart = {
       name: "Trần Ánh Dương",
       title: "Luật sư Điều hành / CEO",
       avatar: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150",
@@ -866,9 +1173,28 @@ router.get("/org-chart", auth, (req: any, res: any) => {
         }
       ]
     };
+    const stored = db.prepare("SELECT value FROM settings WHERE key = ?").get("hr_org_chart") as { value?: string } | undefined;
+    const chart = stored?.value ? JSON.parse(stored.value) : defaultChart;
     res.json({ success: true, data: chart });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.put("/org-chart", requirePermission("manageUsers"), (req: any, res: any) => {
+  try {
+    const chart = req.body?.chart;
+    if (!chart || typeof chart.name !== "string" || typeof chart.title !== "string" || !Array.isArray(chart.children)) {
+      return res.status(400).json({ success: false, error: "Cấu trúc sơ đồ tổ chức không hợp lệ." });
+    }
+    const serialized = JSON.stringify(chart);
+    db.prepare(`
+      INSERT INTO settings (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run("hr_org_chart", serialized);
+    res.json({ success: true, data: chart });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
   }
 });
 

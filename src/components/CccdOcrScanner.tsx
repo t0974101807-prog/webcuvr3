@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { Camera, Upload, AlertCircle, CheckCircle2, RotateCcw, Save, FileText, Sparkles } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { fetchApi } from "../utils/api";
+import { formatLocalDateISO } from "../utils/dateFormat";
 
 interface CccdOcrScannerProps {
   language: "vi" | "en";
@@ -260,7 +261,7 @@ export default function CccdOcrScanner({
       description: description,
       status: isDraft ? "Nháp / Chưa hoàn thành" : "Mới tiếp nhận",
       mainAssignee: user?.name || user?.username || "Chuyên viên",
-      date: new Date().toISOString().split("T")[0],
+      date: formatLocalDateISO(),
       isOcrDraft: isDraft,
     };
 

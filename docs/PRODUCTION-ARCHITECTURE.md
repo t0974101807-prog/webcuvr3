@@ -1,5 +1,10 @@
 # LEGAL OS – PRODUCTION ARCHITECTURE & GOVERNANCE MODEL
 
+> **Deployment status:** This is a target-state proposal, not an implementation
+> description. Current persistence is SQLite with a single API replica; there is
+> no active PostgreSQL/Redis cluster or dedicated AI/worker deployment. See
+> [SQLite deployment](./SQLITE-DEPLOYMENT.md) and the checked-in manifests.
+
 ## 1. Executive Summary & Core Principle
 LEGAL OS Enterprise is designed with a **Decoupled Resilient Architecture** based on the fundamental tenet:
 > **PRINCIPLE: The Core System (Authentication, Case Management, Invoicing, Document Storage, Compliance) must NEVER depend on AI availability.**

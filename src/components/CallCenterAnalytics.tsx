@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { 
   Phone, 
   PhoneCall, 
@@ -15,8 +15,6 @@ import {
   Activity, 
   AlertCircle, 
   RefreshCw, 
-  Play, 
-  Pause, 
   Database, 
   Calendar, 
   ArrowRight, 
@@ -48,6 +46,9 @@ import { fetchApi } from "../utils/api";
 import { io } from "socket.io-client";
 import { motion, AnimatePresence } from "motion/react";
 import { isMissedCall, normalizeCallRecords } from "./erp/callHelpers";
+import { getCallCenterGatewayStatus, getCallCenterGatewayStatusLabel, type CallCenterGatewayStatus } from "./callCenterGatewayStatus";
+import { mapRoleToDb } from "../utils/role";
+import { getCallPageData, updateCallPage } from "../modules/calls/calls.analytics";
 
 interface CallCenterStats {
   totalCalls: number;
@@ -123,10 +124,6 @@ interface AnalyticsData {
     count: number;
     pct: number;
   }>;
-  conversionRates: {
-    leadRate: number;
-    caseRate: number;
-  };
 }
 
 interface EmployeeStat {
@@ -180,6 +177,11 @@ interface CallEvent {
 }
 
 export default function CallCenterAnalytics({ user }: { user: any }) {
+  const scopeKey = [user?.id ?? "", user?.username ?? "", mapRoleToDb(user?.role), user?.branch ?? ""].join("|");
+  return <CallCenterAnalyticsForUserScope key={scopeKey} user={user} />;
+}
+
+function CallCenterAnalyticsForUserScope({ user }: { user: any }) {
   // Filters state
   const [startDate, setStartDate] = useState(() => {
     const d = new Date();
@@ -211,8 +213,7 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
   const [loading, setLoading] = useState(false);
   const [selectedCall, setSelectedCall] = useState<CallLog | null>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
-  const [playingAudio, setPlayingAudio] = useState<string | null>(null);
-  const [pbxStatus, setPbxStatus] = useState<"connected" | "degraded" | "disconnected">("connected");
+  const [pbxStatus, setPbxStatus] = useState<CallCenterGatewayStatus>("unknown");
   
   // Missed Call Management Queue
   const [missedQueue, setMissedQueue] = useState<any[]>([]);
@@ -220,6 +221,9 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
   // Call Event Timeline
   const [callEvents, setCallEvents] = useState<CallEvent[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(false);
+  const [aiSummary, setAiSummary] = useState("");
+  const [aiSummaryError, setAiSummaryError] = useState("");
+  const [loadingAiSummary, setLoadingAiSummary] = useState(false);
 
   // QC Evaluation Form state
   const [qcRating, setQcRating] = useState("");
@@ -227,14 +231,23 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
   const [isViolated, setIsViolated] = useState(false);
   const [violatedKeywords, setViolatedKeywords] = useState("");
   const [savingQc, setSavingQc] = useState(false);
+  const loadRequestId = useRef(0);
+  const aiSummaryRequestId = useRef(0);
 
   // Check management level
-  const userRoleMapped = user?.role ? user.role.toLowerCase() : "employee";
-  const isManager = ["admin", "director", "deputydirector", "manager", "head_of_department", "controller", "prosecutor"].includes(userRoleMapped);
+  const userRoleMapped = mapRoleToDb(user?.role) || "employee";
+  const isManager = ["admin", "director", "deputyDirector", "manager", "head_of_department", "controller", "prosecutor"].includes(userRoleMapped);
+  const userScopeKey = [user?.id ?? "", user?.username ?? "", userRoleMapped, user?.branch ?? ""].join("|");
 
   // Load all reports data
   const loadData = useCallback(async (isLoadMore = false, targetCursor = "") => {
+    const requestId = ++loadRequestId.current;
     setLoading(true);
+    if (!isLoadMore) {
+      setCallLogs([]);
+      setNextCursor("");
+      setHasNextPage(false);
+    }
     try {
       // Build query string
       const filterParams = new URLSearchParams();
@@ -272,6 +285,7 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
       const officeStats = await officeStatsRes.json();
       const customerStats = await customerStatsRes.json();
       const liveCallsData = await liveCallsRes.json();
+      if (requestId !== loadRequestId.current) return;
 
       if (statsData) setStats(statsData);
       if (analyticsData) setAnalytics(analyticsData);
@@ -292,27 +306,66 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
       
       const logResRaw = await fetchApi(`/api/calls?${logParams.toString()}`);
       const logRes = await logResRaw.json();
-      if (logRes && logRes.data) {
-        const normalizedLogs = normalizeCallRecords(logRes.data);
-        if (isLoadMore) {
-          setCallLogs(prev => [...prev, ...normalizedLogs]);
-        } else {
-          setCallLogs(normalizedLogs);
-        }
-        setNextCursor(logRes.nextCursor || "");
-        setHasNextPage(logRes.hasNextPage || false);
-      } else if (Array.isArray(logRes)) {
-        setCallLogs(normalizeCallRecords(logRes));
-        setHasNextPage(false);
-      }
+      if (requestId !== loadRequestId.current) return;
+      if (!logResRaw.ok) throw new Error("Unable to load call records.");
+      const normalizedLogs = normalizeCallRecords(getCallPageData(logRes));
+      setCallLogs(prev => updateCallPage(prev, normalizedLogs, isLoadMore));
+      setNextCursor(logRes?.nextCursor || "");
+      setHasNextPage(Boolean(logRes?.hasNextPage));
 
     } catch (err) {
-      console.error("Failed to load call center reports:", err);
-      setPbxStatus("degraded");
+      if (requestId === loadRequestId.current) {
+        console.error("Failed to load call center reports:", err);
+      }
     } finally {
-      setLoading(false);
+      if (requestId === loadRequestId.current) setLoading(false);
     }
-  }, [startDate, endDate, office, employee, direction, status, result, search, timeGroup]);
+  }, [startDate, endDate, office, employee, direction, status, result, search, timeGroup, userScopeKey]);
+
+  useEffect(() => {
+    aiSummaryRequestId.current += 1;
+    setLoadingAiSummary(false);
+    setAiSummary("");
+    setAiSummaryError("");
+  }, [startDate, endDate, office, employee, direction, status, result, search]);
+
+  useEffect(() => {
+    loadRequestId.current += 1;
+    aiSummaryRequestId.current += 1;
+    setStats(null);
+    setAnalytics(null);
+    setEmployees([]);
+    setOffices([]);
+    setCustomers([]);
+    setActiveCalls([]);
+    setCallLogs([]);
+    setAiSummary("");
+    setAiSummaryError("");
+  }, [userScopeKey]);
+
+  const requestAiSummary = async () => {
+    const requestId = ++aiSummaryRequestId.current;
+    setLoadingAiSummary(true);
+    setAiSummary("");
+    setAiSummaryError("");
+    try {
+      const response = await fetchApi("/api/calls/ai-summary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ startDate, endDate, office, employee, direction, status, result, search })
+      });
+      const data = await response.json();
+      if (requestId !== aiSummaryRequestId.current) return;
+      if (!response.ok) throw new Error(data?.error || "Aggregate AI summary is unavailable.");
+      setAiSummary(typeof data.summary === "string" ? data.summary : "");
+    } catch (error: any) {
+      if (requestId === aiSummaryRequestId.current) {
+        setAiSummaryError(error?.message || "Aggregate AI summary is unavailable.");
+      }
+    } finally {
+      if (requestId === aiSummaryRequestId.current) setLoadingAiSummary(false);
+    }
+  };
 
   // Initial Seed for Missed Queue
   useEffect(() => {
@@ -340,7 +393,6 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
       socket = io();
       
       socket.on("live_call_event", (event: any) => {
-        console.log("Real-time call event received:", event);
         if (event.activeCallsCount !== undefined) {
           setStats(prev => prev ? {
             ...prev,
@@ -363,14 +415,6 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
         loadData();
       });
 
-      socket.on("connect_error", () => {
-        setPbxStatus("disconnected");
-      });
-
-      socket.on("connect", () => {
-        setPbxStatus("connected");
-      });
-
     } catch (e) {
       console.error("Socket error", e);
     }
@@ -380,12 +424,35 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
     };
   }, [loadData]);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    fetchApi("/api/telephony/status")
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data?.error || "Không thể tải trạng thái gateway.");
+        }
+        if (!cancelled) setPbxStatus(getCallCenterGatewayStatus(data));
+      })
+      .catch(error => {
+        if (!cancelled) {
+          console.error("Telephony gateway status request failed", error);
+          setPbxStatus("unknown");
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Fetch events timeline for a specific call ID
   const fetchEventsTimeline = async (callId: string) => {
     setLoadingEvents(true);
     setCallEvents([]);
     try {
-      // Mock event logs if empty for realism, but fetch from DB first
+      // Only render events persisted by the call service.
       const logsRaw = await fetchApi(`/api/calls/${callId}`);
       const logs = await logsRaw.json();
       
@@ -395,9 +462,9 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
           event_id: `${callId}-start`,
           call_id: callId,
           event_type: "RINGING",
-          event_time: logs.start_time,
+          event_time: String(logs.start_time),
           employee_id: logs.staffName || "Tổng đài",
-          metadata: logs.caller_number ? `Số gọi: ${logs.caller_number}` : undefined
+          metadata: logs.caller_number ? `Số gọi: ${logs.caller_number}` : ""
         });
       }
       if (logs?.answer_time) {
@@ -405,7 +472,7 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
           event_id: `${callId}-answer`,
           call_id: callId,
           event_type: "CONNECTED",
-          event_time: logs.answer_time,
+          event_time: String(logs.answer_time),
           employee_id: logs.staffName || "Tổng đài",
           metadata: `Thời lượng: ${logs.duration || 0}s`
         });
@@ -516,14 +583,16 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
           <h1 className="text-2xl font-bold text-neutral-950 flex items-center gap-2">
             Báo Cáo & Phân Tích Call Center
             <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border ${
-              pbxStatus === "connected" 
-                ? "bg-green-50 text-green-700 border-green-200" 
-                : pbxStatus === "degraded" 
-                ? "bg-yellow-50 text-yellow-700 border-yellow-200 animate-pulse" 
+              pbxStatus === "configured"
+                ? "bg-green-50 text-green-700 border-green-200"
+                : pbxStatus === "simulation"
+                ? "bg-yellow-50 text-yellow-700 border-yellow-200"
+                : pbxStatus === "unconfigured"
+                ? "bg-neutral-100 text-neutral-600 border-neutral-200"
                 : "bg-red-50 text-red-700 border-red-200"
             }`}>
               <Activity className="h-3 w-3" />
-              PBX Gateway: {pbxStatus === "connected" ? "Hoạt động" : pbxStatus === "degraded" ? "Sự cố nhẹ" : "Mất kết nối"}
+              PBX Gateway: {getCallCenterGatewayStatusLabel(pbxStatus, "vi")}
             </span>
           </h1>
         </div>
@@ -910,11 +979,11 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
           </div>
         </div>
 
-        {/* Compliance & Conversion Funnel Panel */}
+        {/* Scoped Call and Consultation Counts */}
         <div className="lg:col-span-4 bg-white border border-neutral-200 rounded-xl p-5 shadow-sm flex flex-col justify-between">
           <div>
-            <h3 className="text-lg font-bold text-neutral-900">Phễu Chuyển Đổi Call-Center</h3>
-            <p className="text-xs text-neutral-500">Quy trình: Gọi điện → Tạo tư vấn → Thành Lead tiềm năng → Ký kết hợp đồng</p>
+            <h3 className="text-lg font-bold text-neutral-900">Cuộc gọi và ghi nhận tư vấn</h3>
+            <p className="text-xs text-neutral-500">Số liệu trong cùng phạm vi lọc; không suy diễn lead hoặc hồ sơ ký kết.</p>
           </div>
 
           <div className="my-4 flex-1 flex flex-col justify-center gap-2">
@@ -923,7 +992,7 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
                 <div 
                   className="h-10 rounded-lg flex items-center justify-between px-4 text-white font-medium shadow-sm transition-all hover:brightness-95"
                   style={{
-                    backgroundColor: index === 0 ? "#1e293b" : index === 1 ? "#334155" : index === 2 ? "#475569" : "#64748b",
+                    backgroundColor: index === 0 ? "#1e293b" : "#475569",
                     width: `${Math.max(45, item.pct)}%`,
                     marginLeft: "auto",
                     marginRight: "auto"
@@ -935,7 +1004,7 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
                     <span className="text-[10px] bg-white/20 px-1.5 py-0.5 rounded">{item.pct}%</span>
                   </div>
                 </div>
-                {index < 3 && (
+                {index < 1 && (
                   <div className="flex justify-center my-0.5">
                     <ArrowRight className="h-4 w-4 text-neutral-400 rotate-90" />
                   </div>
@@ -944,17 +1013,9 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
             ))}
           </div>
 
-          <div className="border-t border-neutral-100 pt-3 text-xs text-neutral-500 flex justify-between items-center bg-neutral-50 p-2.5 rounded-lg">
-            <div>
-              <span className="block font-medium text-neutral-700">Tỷ lệ chuyển đổi Lead:</span>
-              <span className="text-sm font-bold text-indigo-600">{analytics?.conversionRates.leadRate ?? "0"}%</span>
-            </div>
-            <div className="border-l border-neutral-200 h-8"></div>
-            <div>
-              <span className="block font-medium text-neutral-700">Tỷ lệ ký kết Hợp đồng:</span>
-              <span className="text-sm font-bold text-green-600">{analytics?.conversionRates.caseRate ?? "0"}%</span>
-            </div>
-          </div>
+          <p className="border-t border-neutral-100 pt-3 text-xs text-neutral-500">
+            “Ghi nhận tư vấn” chỉ phản ánh cuộc gọi có nội dung tư vấn đã lưu, không phải chuyển đổi hồ sơ.
+          </p>
         </div>
       </div>
 
@@ -1097,25 +1158,36 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
                   Quy chế hỗ trợ kỹ thuật cuộc gọi
                 </h5>
                 <p className="text-xs text-neutral-600 leading-relaxed mb-3">
-                  Tất cả các cuộc gọi tư vấn trên hệ thống tổng đài Yeastar đều được ghi âm tự động và quét phân tích từ khóa vi phạm thông tin khách hàng, tư vấn sai lệch, hoặc quy chế hành nghề luật. Giám sát viên chất lượng (QC) chịu trách nhiệm đánh giá và ký duyệt xếp hạng định kỳ.
+                  Bảng này hiển thị dữ liệu cuộc gọi do hệ thống tổng đài cung cấp. Ứng dụng không tự ghi âm, chuyển giọng nói thành văn bản hoặc quét nội dung cuộc gọi; đánh giá chất lượng và cờ tuân thủ là dữ liệu do người dùng ghi nhận.
                 </p>
                 <div className="flex gap-2.5">
-                  <span className="text-[10px] bg-white border border-neutral-200 px-2 py-1 rounded text-neutral-500">Mã hóa cuộc gọi: TLS/SRTP</span>
-                  <span className="text-[10px] bg-white border border-neutral-200 px-2 py-1 rounded text-neutral-500">Codec âm thanh: G.711a, OPUS</span>
+                  <span className="text-[10px] bg-white border border-neutral-200 px-2 py-1 rounded text-neutral-500">Không xử lý âm thanh tại đây</span>
+                  <span className="text-[10px] bg-white border border-neutral-200 px-2 py-1 rounded text-neutral-500">Đánh giá QC do giám sát viên nhập</span>
                 </div>
               </div>
 
               <div className="bg-neutral-50 border border-neutral-200 rounded-xl p-5">
                 <h5 className="text-sm font-bold text-neutral-900 mb-2 flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-amber-500" />
-                  Đại lý AI hỗ trợ STT & Tóm tắt
+                  Phân tích tổng hợp bằng AI
                 </h5>
                 <p className="text-xs text-neutral-600 leading-relaxed mb-3">
-                  Khi cuộc gọi kết thúc, AI của Ánh Dương sẽ tự động chuyển đổi từ ghi âm âm thanh sang văn bản (Speech to Text) tiếng Việt, phân tích ngữ cảnh, lưu tóm tắt ý kiến pháp lý vào hồ sơ vụ việc giúp tiết kiệm 85% thời gian thủ công của các Luật sư chuyên trách.
+                  AI chỉ nhận chỉ số tổng hợp ẩn danh và số lượng theo nhóm đánh giá cho phạm vi lọc hiện tại. Không gửi bản ghi, transcript, tên, số điện thoại, mã hồ sơ hoặc từng cuộc gọi.
                 </p>
-                <span className="text-[10px] bg-indigo-50 text-indigo-700 font-medium px-2 py-1 rounded border border-indigo-100">
-                  Model active: Gemini 2.5 Flash
-                </span>
+                <button
+                  type="button"
+                  onClick={requestAiSummary}
+                  disabled={loadingAiSummary}
+                  className="inline-flex items-center gap-2 rounded-lg bg-neutral-900 px-3 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {loadingAiSummary ? "Đang phân tích…" : "Tạo phân tích tổng hợp"}
+                </button>
+                {aiSummaryError && <p role="alert" className="mt-3 text-xs text-rose-700">{aiSummaryError}</p>}
+                {aiSummary && <p role="status" className="mt-3 whitespace-pre-wrap text-xs leading-relaxed text-neutral-700">{aiSummary}</p>}
+                <p className="mt-3 text-[10px] text-neutral-500">
+                  AI không phân tích nội dung cuộc gọi; cờ tuân thủ là dữ liệu đã được ghi nhận, không phải kết luận tự động.
+                </p>
               </div>
             </div>
           </div>
@@ -1607,32 +1679,19 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
                               <Headphones className="h-5 w-5" />
                             </div>
                             <div>
-                              <span className="block text-xs font-bold text-neutral-900">Bản ghi âm cuộc gọi</span>
-                              <span className="text-[10px] text-neutral-400 font-normal">Hệ thống ghi âm Yeastar có thẩm quyền lưu trữ đầy đủ</span>
+                              <span className="block text-xs font-bold text-neutral-900">Phát lại ghi âm</span>
+                              <span className="text-[10px] text-neutral-500 font-normal">Chưa có dịch vụ phát lại được xác thực và cấp quyền.</span>
                             </div>
                           </div>
                           <div>
                             <button
-                              onClick={() => {
-                                if (playingAudio === selectedCall.id) {
-                                  setPlayingAudio(null);
-                                } else {
-                                  setPlayingAudio(selectedCall.id);
-                                }
-                              }}
-                              className="flex items-center gap-2 px-3 py-1.5 bg-neutral-900 text-white rounded-lg text-xs font-bold hover:bg-neutral-800 transition-all"
+                              type="button"
+                              disabled
+                              aria-label="Phát lại ghi âm không khả dụng"
+                              className="flex items-center gap-2 px-3 py-1.5 bg-neutral-200 text-neutral-500 rounded-lg text-xs font-bold cursor-not-allowed"
                             >
-                              {playingAudio === selectedCall.id ? (
-                                <>
-                                  <Pause className="h-3.5 w-3.5" />
-                                  Tạm dừng
-                                </>
-                              ) : (
-                                <>
-                                  <Play className="h-3.5 w-3.5" />
-                                  Phát ghi âm
-                                </>
-                              )}
+                              <Headphones className="h-3.5 w-3.5" />
+                              Không khả dụng
                             </button>
                           </div>
                         </div>
@@ -1666,14 +1725,14 @@ export default function CallCenterAnalytics({ user }: { user: any }) {
                         )}
                       </div>
 
-                      {/* Section D: AI Transcript Text and Speech to Text */}
+                      {/* Section D: Existing stored transcript */}
                       <div>
-                        <h4 className="text-xs font-bold text-neutral-400 tracking-wider uppercase mb-2">Văn Bản Chuyển Đổi Từ Ghi Âm (AI Speech-to-Text Transcript)</h4>
+                        <h4 className="text-xs font-bold text-neutral-400 tracking-wider uppercase mb-2">Transcript được lưu sẵn (không được tạo hoặc phân tích tại đây)</h4>
                         <div className="border border-neutral-200 rounded-lg p-3 bg-neutral-50 text-xs text-neutral-600 max-h-40 overflow-y-auto leading-relaxed shadow-inner">
                           {selectedCall.transcript ? (
                             <p>{selectedCall.transcript}</p>
                           ) : (
-                            <p className="text-neutral-400 italic">Bản ghi này chưa được dịch thuật Speech-to-Text tự động, hoặc cuộc gọi không đàm thoại.</p>
+                            <p className="text-neutral-400 italic">Không có transcript được lưu cho cuộc gọi này.</p>
                           )}
                         </div>
                       </div>

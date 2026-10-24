@@ -4,6 +4,7 @@ import {
   Layers, Code, FileCode, Radio, Database, Server, UserCheck, Trash, Maximize2, Minimize2,
   Lock, Settings, Globe, Link2, BellRing, Terminal, Sliders, ChevronRight
 } from "lucide-react";
+import { fetchApi } from "../utils/api";
 
 interface ApiGatewayDashboardProps {
   isFullscreen?: boolean;
@@ -77,20 +78,16 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
   const [webhookTriggerResult, setWebhookTriggerResult] = useState<any>(null);
 
   // MQTT
-  const [mqttTopic, setMqttTopic] = useState("legalos/device/rfid_reader_01/telemetry");
-  const [mqttPayload, setMqttPayload] = useState(`{
-  "scan_id": "RFID-TAG-9912",
-  "card_holder": "Lê Hoàng Minh",
-  "department": "Hình sự",
-  "gate": "Cổng VIP số 2"
-}`);
+  const [mqttTopic, setMqttTopic] = useState("");
+  const [mqttPayload, setMqttPayload] = useState("{}");
   const [mqttMessages, setMqttMessages] = useState<any[]>([]);
+  const [mqttStatus, setMqttStatus] = useState("MQTT broker chưa được cấu hình.");
 
   // Load Dashboard Stats & Logs
   const fetchDashboardData = async () => {
     try {
       setLoading(true);
-      const res = await fetch("/api/v1/gateway/dashboard");
+      const res = await fetchApi("/api/v1/gateway/dashboard");
       const json = await res.json();
       if (json.success) {
         setGatewayData(json.data);
@@ -116,7 +113,7 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
   // Fetch Webhook config
   const fetchWebhookConfig = async () => {
     try {
-      const res = await fetch("/api/v1/webhooks/config");
+      const res = await fetchApi("/api/v1/webhooks/config");
       const json = await res.json();
       if (json.success) {
         setWebhookConfig(json.data);
@@ -127,12 +124,19 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
   // Fetch MQTT messages
   const fetchMqttTopics = async () => {
     try {
-      const res = await fetch("/api/v1/mqtt/topics");
+      const res = await fetchApi("/api/v1/mqtt/topics");
       const json = await res.json();
       if (json.success) {
         setMqttMessages(json.data);
+        setMqttStatus("");
+      } else {
+        setMqttMessages([]);
+        setMqttStatus(json.message || "MQTT broker chưa được cấu hình.");
       }
-    } catch (err) {}
+    } catch (err) {
+      setMqttMessages([]);
+      setMqttStatus("Không thể kiểm tra trạng thái MQTT.");
+    }
   };
 
   // Generate Default SOAP XML
@@ -159,7 +163,7 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
   // Toggle Rule Status
   const handleToggleRule = async (ruleName: string, currentStatus: boolean) => {
     try {
-      const res = await fetch("/api/v1/gateway/toggle-rule", {
+      const res = await fetchApi("/api/v1/gateway/toggle-rule", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rule: ruleName, status: !currentStatus })
@@ -223,7 +227,7 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
         url = `/api/v1/cases/${restId || "HS-101"}`;
       }
 
-      const res = await fetch(url, options);
+      const res = await fetchApi(url, options);
       let data: any = null;
       if (restMethod !== "HEAD" && res.status !== 204) {
         try {
@@ -263,7 +267,7 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
         parsedVariables = JSON.parse(graphqlVariables);
       } catch (e) {}
 
-      const res = await fetch("/api/v1/graphql", {
+      const res = await fetchApi("/api/v1/graphql", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -297,7 +301,7 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
     setLoading(true);
     setApiResponse(null);
     try {
-      const res = await fetch("/api/v1/grpc", {
+      const res = await fetchApi("/api/v1/grpc", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -331,7 +335,7 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
     setLoading(true);
     setApiResponse(null);
     try {
-      const res = await fetch("/api/v1/soap", {
+      const res = await fetchApi("/api/v1/soap", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -403,7 +407,7 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
   // Webhook Register
   const handleRegisterWebhook = async () => {
     try {
-      const res = await fetch("/api/v1/webhooks/register", {
+      const res = await fetchApi("/api/v1/webhooks/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: webhookUrl, events: [webhookEvent] })
@@ -421,7 +425,7 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
     setLoading(true);
     setWebhookTriggerResult(null);
     try {
-      const res = await fetch("/api/v1/webhooks/trigger-test", {
+      const res = await fetchApi("/api/v1/webhooks/trigger-test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ event: webhookEvent, endpointUrl: webhookUrl })
@@ -448,7 +452,7 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
         parsedPayload = { raw: mqttPayload };
       }
 
-      const res = await fetch("/api/v1/mqtt/publish", {
+      const res = await fetchApi("/api/v1/mqtt/publish", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -464,8 +468,12 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
       if (json.success) {
         fetchMqttTopics();
         fetchDashboardData();
+      } else {
+        setMqttStatus(json.message || "Không gửi được bản tin MQTT.");
       }
-    } catch (e) {} finally {
+    } catch (e) {
+      setMqttStatus(e instanceof Error ? e.message : "Không gửi được bản tin MQTT.");
+    } finally {
       setLoading(false);
     }
   };
@@ -473,7 +481,7 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
   // Fetch MCP tools and audit logs
   const fetchMcpData = async () => {
     try {
-      const resTools = await fetch("/api/v1/mcp/tools");
+      const resTools = await fetchApi("/api/v1/mcp/tools");
       const jsonTools = await resTools.json();
       if (jsonTools.success) {
         setMcpTools(jsonTools.data);
@@ -484,7 +492,7 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
         }
       }
       
-      const resLogs = await fetch("/api/v1/mcp/audit-logs");
+      const resLogs = await fetchApi("/api/v1/mcp/audit-logs");
       const jsonLogs = await resLogs.json();
       if (jsonLogs.success) {
         setMcpAuditLogs(jsonLogs.data);
@@ -544,7 +552,7 @@ export function ApiGatewayDashboard({ isFullscreen = false, onToggleFullscreen }
         return;
       }
 
-      const res = await fetch("/api/v1/mcp/execute", {
+      const res = await fetchApi("/api/v1/mcp/execute", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -1491,6 +1499,7 @@ service CaseService {
                     <Cpu size={14} />
                     <span>MQTT / IoT Client Terminal</span>
                   </h4>
+                  {mqttStatus && <p role="status" className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">{mqttStatus}</p>}
 
                   <div className="space-y-3 text-xs">
                     <div>
@@ -1530,9 +1539,9 @@ service CaseService {
                   <div className="flex justify-between items-center border-b border-slate-800 pb-2 mb-3">
                     <span className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1">
                       <Server size={12} />
-                      <span>LegalOS IoT Broker Topics</span>
+                      <span>MQTT Broker</span>
                     </span>
-                    <span className="text-[9px] text-slate-500">Server: mqtt://gateway.legalos.internal:1883</span>
+                    <span className="text-[9px] text-slate-500">Chưa kết nối</span>
                   </div>
 
                   <div className="space-y-2 max-h-[260px] overflow-y-auto font-mono text-[10.5px]">
@@ -1546,6 +1555,7 @@ service CaseService {
                         <div className="text-[8px] text-slate-500 text-right">QoS: {msg.qos}</div>
                       </div>
                     ))}
+                    {mqttMessages.length === 0 && <p className="py-8 text-center text-xs text-slate-500">Không có topic/bản tin thực từ broker.</p>}
                   </div>
                 </div>
                 <div className="text-[9px] text-slate-500 mt-2 text-right">Hệ thống IoT tích hợp ESP32, Camera OCR và Cảm biến cửa RFID</div>

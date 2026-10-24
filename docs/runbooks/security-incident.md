@@ -1,16 +1,12 @@
-# Runbook: Security Incident & Threat Containment (P1)
+# Security Incident Response
 
-## Symptoms
-- Brute-force login attempts, SQLi/XSS signatures detected by WAF, or unauthorized admin privilege escalation attempt.
+Treat provider/WAF alerts as unverified until confirmed in the actual hosting
+environment. Preserve relevant application and ingress logs using the
+organization's access-controlled incident process. Restrict traffic only through
+an authorized provider control plane.
 
-## Immediate Containment Steps
-1. Block attacking IP subnet at Cloudflare / Ingress WAF level.
-2. Invalidate all active user JWT tokens by rotating `SESSION_SECRET` and flushing session store:
-   ```bash
-   kubectl set env deployment/legal-os-backend -n legal-os SESSION_SECRET="RotatedSecureSecret2026!$(date +%s)"
-   ```
-3. Lock compromised user accounts:
-   ```sql
-   UPDATE users SET is_locked = 1 WHERE username = 'compromised_user';
-   ```
-4. Preserve forensic audit trails from `audit_logs` table.
+Rotate compromised credentials through the approved secret manager; never put
+secret values in shell commands, tickets, or this runbook. Coordinate any
+`SESSION_SECRET` change with the cluster owner because it invalidates existing
+sessions. Do not modify production SQLite records directly during containment;
+use the approved application incident procedure and preserve audit evidence.

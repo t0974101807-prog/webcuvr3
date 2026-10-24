@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { OFFICIAL_BRAND_LOGO_URL } from '../utils/brandIdentity';
 
 export default function SchemaMarkup() {
   useEffect(() => {
@@ -12,7 +13,7 @@ export default function SchemaMarkup() {
           "url": "https://anhduonglaw.vn/",
           "logo": {
             "@type": "ImageObject",
-            "url": "https://anhduonglaw.vn/logo.svg"
+            "url": `https://anhduonglaw.vn${OFFICIAL_BRAND_LOGO_URL}`
           },
           "image": "https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?q=60&w=1280&auto=format&fit=crop",
           "description": "Kiến tạo giải pháp pháp lý toàn diện, đẳng cấp và tận tâm. Đối tác tin cậy cho sự thịnh vượng bền vững.",

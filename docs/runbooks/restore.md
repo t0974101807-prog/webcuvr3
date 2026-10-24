@@ -1,24 +1,12 @@
-# Runbook: Database Restore Execution (P1)
+# SQLite Restore
 
-## Prerequisites
-- Authorized by Incident Commander.
-- Latest verified backup artifact (`.sql.gz.enc`).
+Production restoration is not automated or verified. Do not use old PostgreSQL
+dump commands, static encryption keys, or scale the API to multiple replicas.
 
-## Step-by-Step Restoration
-1. Scale backend to 0 to prevent incoming database writes:
-   ```bash
-   kubectl scale deployment/legal-os-backend -n legal-os --replicas=0
-   ```
-2. Execute restoration script into target volume:
-   ```bash
-   BACKUP_ENCRYPTION_KEY="SecureProductionKey2026!" ./scripts/restore.sh ./backups/latest-backup.sql.gz.enc /var/data/lawfirm.db
-   ```
-3. Run verification integrity checks:
-   ```bash
-   sqlite3 /var/data/lawfirm.db "PRAGMA integrity_check;"
-   ```
-4. Scale backend back up:
-   ```bash
-   kubectl scale deployment/legal-os-backend -n legal-os --replicas=3
-   ```
-5. Run smoke test `/health/ready` to verify 200 OK.
+Before any restore, the authorized service owner must use an independently
+verified SQLite backup, quiesce the single API through the approved deployment
+process, restore and check the data in an isolated environment, and approve the
+recovery. This repository does not currently provide executable restore scripts.
+
+See [Backup and Restore Status](../BACKUP-RESTORE.md) and
+[SQLite deployment](../SQLITE-DEPLOYMENT.md).

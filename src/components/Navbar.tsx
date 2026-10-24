@@ -4,6 +4,7 @@ const Link = ScrollLink as any;
 import { Menu, X, User, LogOut, ChevronDown, Briefcase, LayoutDashboard, Key, Phone, Mail, MapPin, Sun, Moon, Scale, Globe } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { navigateTo, fetchApi } from '../utils/api';
+import { mapRoleToDb } from '../utils/role';
 import { useContactSettings } from '../hooks/useContactSettings';
 import { useLanguage } from '../hooks/useLanguage';
 
@@ -369,18 +370,14 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
   const legalServicesCol2 = activeLegalServices.slice(halfLegalServices);
 
   const translateRole = (role?: string) => {
-    switch (role?.toLowerCase()) {
+    switch (mapRoleToDb(role)) {
       case 'admin':
-      case 'quản trị viên':
         return 'Quản trị viên';
       case 'director':
-      case 'giám đốc':
         return 'Giám đốc';
       case 'lawyer':
-      case 'luật sư':
         return 'Luật sư';
-      case 'client':
-      case 'khách':
+      case 'user':
         return 'Khách hàng';
       default:
         return role || 'Thành viên';
@@ -423,26 +420,23 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
       <nav
         className={`fixed left-0 right-0 z-50 transition-all duration-300 ${
           shouldShowSolid 
-            ? 'top-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-md py-2 border-b border-slate-100 dark:border-slate-800' 
-            : 'top-0 md:top-8 bg-black/10 backdrop-blur-sm py-4 border-b border-white/5'
+            ? 'top-0 bg-[#fffdfb]/90 dark:bg-slate-900/90 backdrop-blur-xl shadow-[0_18px_45px_rgba(15,47,61,0.08)] py-2 border-b border-[#eae1d5] dark:border-slate-800'
+            : 'top-0 md:top-8 bg-[#081d2b]/20 backdrop-blur-md py-3.5 border-b border-white/10'
         }`}
       >
       <div className="max-w-[1500px] mx-auto px-3 sm:px-4 lg:px-6 xl:px-8">
-        <div className="flex justify-between items-center h-12">
+        <div className="flex justify-between items-center h-11 sm:h-12">
           {/* Logo */}
           <div className="flex-shrink-0 flex items-center gap-1.5 sm:gap-2.5">
-            <img 
-              src={settings.logo_url || "/logo.svg"} 
-              alt="Ánh Dương Law Logo" 
-              className="h-9 sm:h-10 w-auto object-contain cursor-pointer"
-              onClick={() => navigateTo('/')}
-              onError={(e) => {
-                const target = e.currentTarget;
-                if (!target.src.endsWith('/logo.svg')) {
-                  target.src = '/logo.svg';
-                }
-              }}
-            />
+            {settings.logo_url && (
+              <img
+                src={settings.logo_url}
+                alt="Ánh Dương Law Logo"
+                className="h-9 sm:h-10 w-auto object-contain cursor-pointer"
+                onClick={() => navigateTo('/')}
+                onError={event => { event.currentTarget.style.display = 'none'; }}
+              />
+            )}
             <a 
               href="/"
               onClick={(e) => { e.preventDefault(); navigateTo('/'); }}
@@ -476,7 +470,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                     </Link>
 
                     {/* Giới thiệu Dropdown Menu */}
-                    <div className="absolute left-1/2 -translate-x-1/2 mt-2 w-[240px] bg-white rounded-2xl shadow-[0_10px_40px_rgba(0,0,0,0.12)] border border-slate-100 p-4 opacity-0 invisible group-hover/abt:opacity-100 group-hover/abt:visible transition-all duration-300 transform origin-top -translate-y-2 group-hover/abt:translate-y-0 z-50 flex flex-col gap-1">
+                    <div className="absolute left-1/2 -translate-x-1/2 mt-2 w-[240px] bg-[#fffdfb] rounded-[20px] shadow-[0_18px_45px_rgba(15,47,61,0.12)] border border-[#e7dfd3] p-4 opacity-0 invisible group-hover/abt:opacity-100 group-hover/abt:visible transition-all duration-300 transform origin-top -translate-y-2 group-hover/abt:translate-y-0 z-50 flex flex-col gap-1">
                       {[
                         { label: "Giới thiệu chung", tab: "overview" },
                         { label: "Tầm nhìn - Sứ mệnh", tab: "values" },
@@ -518,7 +512,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                     </Link>
 
                     {/* Huge Dropdown Menu with 2 columns of items */}
-                    <div className="absolute left-1/2 -translate-x-1/2 mt-2 w-[550px] bg-white rounded-2xl shadow-[0_10px_40px_rgba(0,0,0,0.12)] border border-slate-100 p-6 opacity-0 invisible group-hover/act:opacity-100 group-hover/act:visible transition-all duration-300 transform origin-top -translate-y-2 group-hover/act:translate-y-0 z-50 grid grid-cols-2 gap-x-6 gap-y-1">
+                    <div className="absolute left-1/2 -translate-x-1/2 mt-2 w-[550px] bg-[#fffdfb] rounded-[22px] shadow-[0_18px_45px_rgba(15,47,61,0.12)] border border-[#e7dfd3] p-6 opacity-0 invisible group-hover/act:opacity-100 group-hover/act:visible transition-all duration-300 transform origin-top -translate-y-2 group-hover/act:translate-y-0 z-50 grid grid-cols-2 gap-x-6 gap-y-1">
                       {/* Column 1 */}
                       <div className="flex flex-col">
                         {servicesCol1.map((act) => (
@@ -571,7 +565,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                     </Link>
 
                     {/* Huge Dropdown Menu with 2 columns */}
-                    <div className="absolute left-1/2 -translate-x-1/2 mt-2 w-[650px] bg-white rounded-2xl shadow-[0_10px_40px_rgba(0,0,0,0.12)] border border-slate-100 p-6 opacity-0 invisible group-hover/srv:opacity-100 group-hover/srv:visible transition-all duration-300 transform origin-top -translate-y-2 group-hover/srv:translate-y-0 z-50 grid grid-cols-2 gap-x-6 gap-y-1">
+                    <div className="absolute left-1/2 -translate-x-1/2 mt-2 w-[650px] bg-[#fffdfb] rounded-[22px] shadow-[0_18px_45px_rgba(15,47,61,0.12)] border border-[#e7dfd3] p-6 opacity-0 invisible group-hover/srv:opacity-100 group-hover/srv:visible transition-all duration-300 transform origin-top -translate-y-2 group-hover/srv:translate-y-0 z-50 grid grid-cols-2 gap-x-6 gap-y-1">
                       {/* Column 1 */}
                       <div className="flex flex-col">
                         {legalServicesCol1.map((srv) => (
@@ -743,7 +737,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
 
             {isLoggedIn ? (
               <div className="flex items-center gap-1.5 xl:gap-2.5 flex-nowrap">
-                {user?.role !== 'client' ? (
+                {mapRoleToDb(user?.role) !== 'user' ? (
                   <button
                     onClick={onWorkClick}
                     className={`flex items-center justify-center px-3 xl:px-4 py-1.5 xl:py-2 rounded-full border transition-all hover:bg-[var(--color-primary)] hover:border-[var(--color-primary)] duration-300 hover:text-white group whitespace-nowrap ${
@@ -792,7 +786,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                       <p className="text-[10px] text-gray-500 truncate mt-0.5 uppercase tracking-widest">{user?.title || translateRole(user?.role)}</p>
                     </div>
 
-                    {user?.role !== 'client' && (
+                    {mapRoleToDb(user?.role) !== 'user' && (
                       <button
                         onClick={onWorkClick}
                         className="w-full text-left px-4 py-2 text-xs text-gray-700 hover:bg-gray-50 flex items-center gap-2 font-medium"
@@ -802,7 +796,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                       </button>
                     )}
 
-                    {isLoggedIn && user?.role && user?.role !== 'client' && (
+                    {isLoggedIn && user?.role && mapRoleToDb(user.role) !== 'user' && (
                       <button
                         onClick={onDashboardClick}
                         className="w-full text-left px-4 py-2 text-xs text-gray-700 hover:bg-gray-50 flex items-center gap-2 font-medium"
@@ -817,7 +811,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                       className="w-full text-left px-4 py-2 text-xs text-gray-700 hover:bg-gray-50 flex items-center gap-2 font-medium"
                     >
                       <User size={14} className="text-gray-400" />
-                      {user?.role === 'client' ? 'Hồ sơ pháp lý' : 'Cổng khách hàng'}
+                      {mapRoleToDb(user?.role) === 'user' ? 'Hồ sơ pháp lý' : 'Cổng khách hàng'}
                     </button>
 
                     <div className="border-t border-gray-100 my-1"></div>
@@ -1014,7 +1008,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                       className="w-full py-2.5 rounded-lg bg-amber-50 text-amber-700 font-semibold text-sm hover:bg-amber-100 transition-colors flex items-center justify-center gap-2"
                     >
                       <User size={16} />
-                      {user?.role === 'client' ? 'Hồ sơ của tôi' : 'Cổng khách hàng'}
+                      {mapRoleToDb(user?.role) === 'user' ? 'Hồ sơ của tôi' : 'Cổng khách hàng'}
                     </button>
                   </div>
                 </div>

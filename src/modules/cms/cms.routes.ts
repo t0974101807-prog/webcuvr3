@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { auth, requirePermission } from "../../middleware/auth";
+import { auth, getAccountType, requirePermission, requireRoles } from "../../middleware/auth";
 import db from "../../db/database";
 import { syncRowToFirestore, deleteFromFirestore } from "../../db/firestore-sync";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
@@ -8,8 +8,9 @@ import fs from "fs";
 import path from "path";
 import { upload } from "../../middleware/upload";
 import { extractTextFromFile } from "../../utils/file";
-import { getResolvedAiProvider } from "../ai/ai.routes";
+import { getConfiguredGeminiProvider } from "../ai/ai.routes";
 import { encodeCursor, decodeCursor } from "../../utils/cursor";
+import { mapRoleToDb } from "../../utils/role";
 
 const router = Router();
 const canEditWeb = requirePermission("manageWeb");
@@ -22,17 +23,32 @@ try { db.prepare("ALTER TABLE legal_forms ADD COLUMN is_approved INTEGER DEFAULT
 try { db.prepare("ALTER TABLE judgments ADD COLUMN is_approved INTEGER DEFAULT 1").run(); } catch(e) {}
 try { db.prepare("ALTER TABLE precedents ADD COLUMN is_approved INTEGER DEFAULT 1").run(); } catch(e) {}
 try { db.prepare("ALTER TABLE testimonials ADD COLUMN is_approved INTEGER DEFAULT 1").run(); } catch(e) {}
+try { db.prepare("ALTER TABLE testimonials ADD COLUMN source_type TEXT DEFAULT 'internal'").run(); } catch(e) {}
 try { db.prepare("ALTER TABLE news ADD COLUMN is_approved INTEGER DEFAULT 1").run(); } catch(e) {}
 try { db.prepare("ALTER TABLE services ADD COLUMN is_approved INTEGER DEFAULT 1").run(); } catch(e) {}
 
 const getIsApprovedDefault = (req: any) => {
   const user = req.session?.user;
   if (!user) return 1; // Default to 1 for internal seeding
-  const role = (user.role || "").toLowerCase();
-  if (["admin", "director", "deputy_director", "deputydirector", "prosecutor", "kiểm soát viên", "controller", "kiểm soát chất lượng"].includes(role)) {
+  const role = mapRoleToDb(user.role);
+  if (["admin", "director", "deputyDirector", "prosecutor", "controller"].includes(role)) {
     return 1;
   }
   return 0;
+};
+
+const optionalAuth = (req: any, res: any, next: any) => {
+  if (req.headers.authorization?.startsWith("Bearer ") || req.session?.user) {
+    return auth(req, res, next);
+  }
+  return next();
+};
+
+const canReviewCmsContent = (req: any) => {
+  const user = req.session?.user;
+  if (!user) return false;
+  const role = mapRoleToDb(user.role);
+  return ["admin", "director", "controller", "prosecutor"].includes(role);
 };
 
 // Dynamic CMS approval & real-time sync middleware
@@ -76,19 +92,20 @@ router.use((req: any, res: any, next: any) => {
 });
 
 // Services
-router.get("/services", (req: any, res: any) => {
+router.get("/services", optionalAuth, (req: any, res: any) => {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
 
-    let query = "SELECT * FROM services";
+    const canReview = canReviewCmsContent(req);
+    let query = `SELECT * FROM services${canReview ? "" : " WHERE is_approved = 1"}`;
     const params: any = {};
 
     if (limit !== null) {
       if (cursorStr) {
         const cursor = decodeCursor(cursorStr);
         if (cursor && cursor.id) {
-          query += " WHERE id < :cursorId";
+          query += `${canReview ? " WHERE" : " AND"} id < :cursorId`;
           params.cursorId = cursor.id;
         }
       }
@@ -128,8 +145,8 @@ router.get("/services", (req: any, res: any) => {
 router.post("/services", canEditWeb, async (req: any, res: any) => {
   const { title, description, content, icon, file_url, file_name, category } = req.body;
   try {
-    const result = db.prepare(`INSERT INTO services (title, description, content, icon, file_url, file_name, category) VALUES (?,?,?,?,?,?,?)`)
-      .run(val(title), val(description), val(content), val(icon), val(file_url), val(file_name), val(category));
+    const result = db.prepare(`INSERT INTO services (title, description, content, icon, file_url, file_name, category, is_approved) VALUES (?,?,?,?,?,?,?,?)`)
+      .run(val(title), val(description), val(content), val(icon), val(file_url), val(file_name), val(category), getIsApprovedDefault(req));
     await syncRowToFirestore("services", Number(result.lastInsertRowid));
     res.json({ success: true });
   } catch (err: any) {
@@ -141,8 +158,8 @@ router.post("/services", canEditWeb, async (req: any, res: any) => {
 router.put("/services/:id", canEditWeb, async (req: any, res: any) => {
   const { title, description, content, icon, file_url, file_name, category } = req.body;
   try {
-    db.prepare(`UPDATE services SET title=?, description=?, content=?, icon=?, file_url=?, file_name=?, category=? WHERE id=?`)
-      .run(val(title), val(description), val(content), val(icon), val(file_url), val(file_name), val(category), req.params.id);
+    db.prepare(`UPDATE services SET title=?, description=?, content=?, icon=?, file_url=?, file_name=?, category=?, is_approved=? WHERE id=?`)
+      .run(val(title), val(description), val(content), val(icon), val(file_url), val(file_name), val(category), getIsApprovedDefault(req), req.params.id);
     await syncRowToFirestore("services", req.params.id);
     res.json({ success: true });
   } catch (err: any) {
@@ -306,7 +323,7 @@ router.delete("/recruitment/:id", canEditWeb, async (req: any, res: any) => {
 });
 
 // News
-router.get("/news", (req: any, res: any) => {
+router.get("/news", optionalAuth, (req: any, res: any) => {
   try {
     try { db.prepare("ALTER TABLE news ADD COLUMN related_service TEXT").run(); } catch(e) {}
     try { db.prepare("ALTER TABLE news ADD COLUMN video_url TEXT").run(); } catch(e) {}
@@ -314,14 +331,15 @@ router.get("/news", (req: any, res: any) => {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
 
-    let query = "SELECT id, title, excerpt as description, content, date as created_at, image as file_url, category, related_service, video_url FROM news";
+    const canReview = canReviewCmsContent(req);
+    let query = `SELECT id, title, excerpt as description, content, date as created_at, image as file_url, category, related_service, video_url FROM news${canReview ? "" : " WHERE is_approved = 1"}`;
     const params: any = {};
 
     if (limit !== null) {
       if (cursorStr) {
         const cursor = decodeCursor(cursorStr);
         if (cursor && cursor.date && cursor.id) {
-          query += " WHERE date < :cursorDate OR (date = :cursorDate AND id < :cursorId)";
+          query += `${canReview ? " WHERE" : " AND"} (date < :cursorDate OR (date = :cursorDate AND id < :cursorId))`;
           params.cursorDate = cursor.date;
           params.cursorId = cursor.id;
         }
@@ -365,8 +383,8 @@ router.post("/news", canEditWeb, async (req: any, res: any) => {
   try {
     try { db.prepare("ALTER TABLE news ADD COLUMN related_service TEXT").run(); } catch(e) {}
     try { db.prepare("ALTER TABLE news ADD COLUMN video_url TEXT").run(); } catch(e) {}
-    const result = db.prepare(`INSERT INTO news (title, excerpt, content, date, image, category, related_service, video_url) VALUES (?,?,?,?,?,?,?,?)`)
-      .run(val(title), val(description), val(content), val(date), val(file_url), val(category), val(related_service), val(video_url));
+    const result = db.prepare(`INSERT INTO news (title, excerpt, content, date, image, category, related_service, video_url, is_approved) VALUES (?,?,?,?,?,?,?,?,?)`)
+      .run(val(title), val(description), val(content), val(date), val(file_url), val(category), val(related_service), val(video_url), getIsApprovedDefault(req));
     await syncRowToFirestore("news", Number(result.lastInsertRowid));
     res.json({ success: true });
   } catch (err: any) {
@@ -380,8 +398,8 @@ router.put("/news/:id", canEditWeb, async (req: any, res: any) => {
   try {
     try { db.prepare("ALTER TABLE news ADD COLUMN related_service TEXT").run(); } catch(e) {}
     try { db.prepare("ALTER TABLE news ADD COLUMN video_url TEXT").run(); } catch(e) {}
-    db.prepare(`UPDATE news SET title=?, excerpt=?, content=?, date=?, image=?, category=?, related_service=?, video_url=? WHERE id=?`)
-      .run(val(title), val(description), val(content), val(date), val(file_url), val(category), val(related_service), val(video_url), req.params.id);
+    db.prepare(`UPDATE news SET title=?, excerpt=?, content=?, date=?, image=?, category=?, related_service=?, video_url=?, is_approved=? WHERE id=?`)
+      .run(val(title), val(description), val(content), val(date), val(file_url), val(category), val(related_service), val(video_url), getIsApprovedDefault(req), req.params.id);
     await syncRowToFirestore("news", req.params.id);
     res.json({ success: true });
   } catch (err: any) {
@@ -559,19 +577,20 @@ router.delete("/offices/:id", canEditWeb, async (req: any, res: any) => {
 });
 
 // Legal Forms
-router.get("/legal-forms", (req: any, res: any) => {
+router.get("/legal-forms", optionalAuth, (req: any, res: any) => {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
 
-    let query = "SELECT * FROM legal_forms";
+    const canReview = canReviewCmsContent(req);
+    let query = `SELECT * FROM legal_forms${canReview ? "" : " WHERE is_approved = 1"}`;
     const params: any = {};
 
     if (limit !== null) {
       if (cursorStr) {
         const cursor = decodeCursor(cursorStr);
         if (cursor && cursor.id) {
-          query += " WHERE id < :cursorId";
+          query += `${canReview ? " WHERE" : " AND"} id < :cursorId`;
           params.cursorId = cursor.id;
         }
       }
@@ -610,8 +629,8 @@ router.get("/legal-forms", (req: any, res: any) => {
 router.post("/legal-forms", canEditWeb, async (req: any, res: any) => {
   const { title, category, description, content } = req.body;
   try {
-    const result = db.prepare(`INSERT INTO legal_forms (title, category, description, content) VALUES (?,?,?,?)`)
-      .run(val(title), val(category), val(description), val(content));
+    const result = db.prepare(`INSERT INTO legal_forms (title, category, description, content, is_approved) VALUES (?,?,?,?,?)`)
+      .run(val(title), val(category), val(description), val(content), getIsApprovedDefault(req));
     await syncRowToFirestore("legal_forms", Number(result.lastInsertRowid));
     res.json({ success: true, id: Number(result.lastInsertRowid) });
   } catch (err: any) {
@@ -622,8 +641,8 @@ router.post("/legal-forms", canEditWeb, async (req: any, res: any) => {
 router.put("/legal-forms/:id", canEditWeb, async (req: any, res: any) => {
   const { title, category, description, content } = req.body;
   try {
-    db.prepare(`UPDATE legal_forms SET title=?, category=?, description=?, content=? WHERE id=?`)
-      .run(val(title), val(category), val(description), val(content), req.params.id);
+    db.prepare(`UPDATE legal_forms SET title=?, category=?, description=?, content=?, is_approved=? WHERE id=?`)
+      .run(val(title), val(category), val(description), val(content), getIsApprovedDefault(req), req.params.id);
     await syncRowToFirestore("legal_forms", req.params.id);
     res.json({ success: true });
   } catch (err: any) {
@@ -642,19 +661,20 @@ router.delete("/legal-forms/:id", canEditWeb, async (req: any, res: any) => {
 });
 
 // Judgments
-router.get("/judgments", (req: any, res: any) => {
+router.get("/judgments", optionalAuth, (req: any, res: any) => {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
 
-    let query = "SELECT * FROM judgments";
+    const canReview = canReviewCmsContent(req);
+    let query = `SELECT * FROM judgments${canReview ? "" : " WHERE is_approved = 1"}`;
     const params: any = {};
 
     if (limit !== null) {
       if (cursorStr) {
         const cursor = decodeCursor(cursorStr);
         if (cursor && cursor.date && cursor.id) {
-          query += " WHERE date < :cursorDate OR (date = :cursorDate AND id < :cursorId)";
+          query += `${canReview ? " WHERE" : " AND"} (date < :cursorDate OR (date = :cursorDate AND id < :cursorId))`;
           params.cursorDate = cursor.date;
           params.cursorId = cursor.id;
         }
@@ -695,8 +715,8 @@ router.get("/judgments", (req: any, res: any) => {
 router.post("/judgments", canEditWeb, async (req: any, res: any) => {
   const { code, title, court, date, category, summary, content } = req.body;
   try {
-    const result = db.prepare(`INSERT INTO judgments (code, title, court, date, category, summary, content) VALUES (?,?,?,?,?,?,?)`)
-      .run(val(code), val(title), val(court), val(date), val(category), val(summary), val(content));
+    const result = db.prepare(`INSERT INTO judgments (code, title, court, date, category, summary, content, is_approved) VALUES (?,?,?,?,?,?,?,?)`)
+      .run(val(code), val(title), val(court), val(date), val(category), val(summary), val(content), getIsApprovedDefault(req));
     await syncRowToFirestore("judgments", Number(result.lastInsertRowid));
     res.json({ success: true, id: Number(result.lastInsertRowid) });
   } catch (err: any) {
@@ -707,8 +727,8 @@ router.post("/judgments", canEditWeb, async (req: any, res: any) => {
 router.put("/judgments/:id", canEditWeb, async (req: any, res: any) => {
   const { code, title, court, date, category, summary, content } = req.body;
   try {
-    db.prepare(`UPDATE judgments SET code=?, title=?, court=?, date=?, category=?, summary=?, content=? WHERE id=?`)
-      .run(val(code), val(title), val(court), val(date), val(category), val(summary), val(content), req.params.id);
+    db.prepare(`UPDATE judgments SET code=?, title=?, court=?, date=?, category=?, summary=?, content=?, is_approved=? WHERE id=?`)
+      .run(val(code), val(title), val(court), val(date), val(category), val(summary), val(content), getIsApprovedDefault(req), req.params.id);
     await syncRowToFirestore("judgments", req.params.id);
     res.json({ success: true });
   } catch (err: any) {
@@ -727,19 +747,20 @@ router.delete("/judgments/:id", canEditWeb, async (req: any, res: any) => {
 });
 
 // Precedents
-router.get("/precedents", (req: any, res: any) => {
+router.get("/precedents", optionalAuth, (req: any, res: any) => {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
 
-    let query = "SELECT * FROM precedents";
+    const canReview = canReviewCmsContent(req);
+    let query = `SELECT * FROM precedents${canReview ? "" : " WHERE is_approved = 1"}`;
     const params: any = {};
 
     if (limit !== null) {
       if (cursorStr) {
         const cursor = decodeCursor(cursorStr);
         if (cursor && cursor.approvedDate && cursor.id) {
-          query += " WHERE approved_date < :cursorApprovedDate OR (approved_date = :cursorApprovedDate AND id < :cursorId)";
+          query += `${canReview ? " WHERE" : " AND"} (approved_date < :cursorApprovedDate OR (approved_date = :cursorApprovedDate AND id < :cursorId))`;
           params.cursorApprovedDate = cursor.approvedDate;
           params.cursorId = cursor.id;
         }
@@ -780,8 +801,8 @@ router.get("/precedents", (req: any, res: any) => {
 router.post("/precedents", canEditWeb, async (req: any, res: any) => {
   const { code, title, approved_date, summary, law_issue, solution } = req.body;
   try {
-    const result = db.prepare(`INSERT INTO precedents (code, title, approved_date, summary, law_issue, solution) VALUES (?,?,?,?,?,?)`)
-      .run(val(code), val(title), val(approved_date), val(summary), val(law_issue), val(solution));
+    const result = db.prepare(`INSERT INTO precedents (code, title, approved_date, summary, law_issue, solution, is_approved) VALUES (?,?,?,?,?,?,?)`)
+      .run(val(code), val(title), val(approved_date), val(summary), val(law_issue), val(solution), getIsApprovedDefault(req));
     await syncRowToFirestore("precedents", Number(result.lastInsertRowid));
     res.json({ success: true, id: Number(result.lastInsertRowid) });
   } catch (err: any) {
@@ -792,8 +813,8 @@ router.post("/precedents", canEditWeb, async (req: any, res: any) => {
 router.put("/precedents/:id", canEditWeb, async (req: any, res: any) => {
   const { code, title, approved_date, summary, law_issue, solution } = req.body;
   try {
-    db.prepare(`UPDATE precedents SET code=?, title=?, approved_date=?, summary=?, law_issue=?, solution=? WHERE id=?`)
-      .run(val(code), val(title), val(approved_date), val(summary), val(law_issue), val(solution), req.params.id);
+    db.prepare(`UPDATE precedents SET code=?, title=?, approved_date=?, summary=?, law_issue=?, solution=?, is_approved=? WHERE id=?`)
+      .run(val(code), val(title), val(approved_date), val(summary), val(law_issue), val(solution), getIsApprovedDefault(req), req.params.id);
     await syncRowToFirestore("precedents", req.params.id);
     res.json({ success: true });
   } catch (err: any) {
@@ -812,20 +833,39 @@ router.delete("/precedents/:id", canEditWeb, async (req: any, res: any) => {
 });
 
 // Testimonials
-router.get("/testimonials", (req: any, res: any) => {
+router.get("/testimonials", optionalAuth, (req: any, res: any) => {
   try {
-    const data = db.prepare(`SELECT * FROM testimonials`).all();
+    const approvalFilter = canReviewCmsContent(req) ? "" : " WHERE is_approved = 1";
+    const data = db.prepare(`SELECT * FROM testimonials${approvalFilter} ORDER BY id DESC`).all();
     res.json(data);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
 });
 
-router.post("/testimonials", canEditWeb, async (req: any, res: any) => {
+// Public customer submission. New reviews remain hidden until CMS approval.
+router.post("/testimonials/public", async (req: any, res: any) => {
   const { name, role, rating, content, avatar, company } = req.body;
+  if (!name || !content) {
+    return res.status(400).json({ success: false, error: "Tên và nội dung đánh giá là bắt buộc." });
+  }
   try {
-    const result = db.prepare(`INSERT INTO testimonials (name, role, rating, content, avatar, company) VALUES (?,?,?,?,?,?)`)
-      .run(val(name), val(role), Number(rating) || 5, val(content), val(avatar), val(company));
+    const result = db.prepare(`
+      INSERT INTO testimonials (name, role, rating, content, avatar, company, is_approved, source_type)
+      VALUES (?, ?, ?, ?, ?, ?, 0, 'web')
+    `).run(val(name), val(role || "Khách hàng"), Math.min(5, Math.max(1, Number(rating) || 5)), val(content), val(avatar), val(company));
+    await syncRowToFirestore("testimonials", Number(result.lastInsertRowid));
+    res.status(201).json({ success: true, id: Number(result.lastInsertRowid), status: "pending" });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post("/testimonials", canEditWeb, async (req: any, res: any) => {
+  const { name, role, rating, content, avatar, company, source_type } = req.body;
+  try {
+    const result = db.prepare(`INSERT INTO testimonials (name, role, rating, content, avatar, company, source_type, is_approved) VALUES (?,?,?,?,?,?,?,?)`)
+      .run(val(name), val(role), Number(rating) || 5, val(content), val(avatar), val(company), source_type || 'internal', getIsApprovedDefault(req));
     await syncRowToFirestore("testimonials", Number(result.lastInsertRowid));
     res.json({ success: true, id: Number(result.lastInsertRowid) });
   } catch (err: any) {
@@ -834,10 +874,10 @@ router.post("/testimonials", canEditWeb, async (req: any, res: any) => {
 });
 
 router.put("/testimonials/:id", canEditWeb, async (req: any, res: any) => {
-  const { name, role, rating, content, avatar, company } = req.body;
+  const { name, role, rating, content, avatar, company, source_type } = req.body;
   try {
-    db.prepare(`UPDATE testimonials SET name=?, role=?, rating=?, content=?, avatar=?, company=? WHERE id=?`)
-      .run(val(name), val(role), Number(rating) || 5, val(content), val(avatar), val(company), req.params.id);
+    db.prepare(`UPDATE testimonials SET name=?, role=?, rating=?, content=?, avatar=?, company=?, is_approved=?, source_type=? WHERE id=?`)
+      .run(val(name), val(role), Number(rating) || 5, val(content), val(avatar), val(company), getIsApprovedDefault(req), source_type || 'internal', req.params.id);
     await syncRowToFirestore("testimonials", req.params.id);
     res.json({ success: true });
   } catch (err: any) {
@@ -850,16 +890,6 @@ router.delete("/testimonials/:id", canEditWeb, async (req: any, res: any) => {
     db.prepare(`DELETE FROM testimonials WHERE id=?`).run(req.params.id);
     await deleteFromFirestore("testimonials", req.params.id);
     res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Land Prices
-router.get("/land-prices", (req: any, res: any) => {
-  try {
-    const data = db.prepare(`SELECT * FROM land_prices`).all();
-    res.json(data);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -883,9 +913,10 @@ function getProvinceCode(name: string): string {
 }
 
 // Land Prices
-router.get("/land-prices", (req: any, res: any) => {
+router.get("/land-prices", optionalAuth, (req: any, res: any) => {
   try {
-    const data = db.prepare(`SELECT * FROM land_prices ORDER BY id DESC`).all();
+    const approvalFilter = canReviewCmsContent(req) ? "" : " WHERE is_approved = 1";
+    const data = db.prepare(`SELECT * FROM land_prices${approvalFilter} ORDER BY id DESC`).all();
     res.json(data);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -926,11 +957,11 @@ router.put("/land-prices/:id", canEditWeb, async (req: any, res: any) => {
     db.prepare(`
       UPDATE land_prices SET 
         province_code=?, province_name=?, district_id=?, district_name=?, ward_name=?, street_name=?, price=?, 
-        residential_price=?, commercial_price=?, non_agricultural_price=?, agricultural_price=? 
+        residential_price=?, commercial_price=?, non_agricultural_price=?, agricultural_price=?, is_approved=?
       WHERE id=?
     `).run(
       val(code), val(province_name), val(district_id), val(district_name), val(ward_name), val(street_name), Number(price) || 0, 
-      val(residential_price), val(commercial_price), val(non_agricultural_price), val(agricultural_price), req.params.id
+      val(residential_price), val(commercial_price), val(non_agricultural_price), val(agricultural_price), getIsApprovedDefault(req), req.params.id
     );
     await syncRowToFirestore("land_prices", req.params.id);
     res.json({ success: true });
@@ -950,9 +981,10 @@ router.delete("/land-prices/:id", canEditWeb, async (req: any, res: any) => {
 });
 
 // Subdivision Limits
-router.get("/subdivision-limits", (req: any, res: any) => {
+router.get("/subdivision-limits", optionalAuth, (req: any, res: any) => {
   try {
-    const data = db.prepare(`SELECT * FROM subdivision_limits ORDER BY id DESC`).all();
+    const approvalFilter = canReviewCmsContent(req) ? "" : " WHERE is_approved = 1";
+    const data = db.prepare(`SELECT * FROM subdivision_limits${approvalFilter} ORDER BY id DESC`).all();
     res.json(data);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -978,9 +1010,9 @@ router.put("/subdivision-limits/:id", canEditWeb, async (req: any, res: any) => 
   const { province_name, district_name, ward_name, subdivision_area, residential_limit } = req.body;
   try {
     db.prepare(`
-      UPDATE subdivision_limits SET province_name=?, district_name=?, ward_name=?, subdivision_area=?, residential_limit=? 
+      UPDATE subdivision_limits SET province_name=?, district_name=?, ward_name=?, subdivision_area=?, residential_limit=?, is_approved=?
       WHERE id=?
-    `).run(val(province_name), val(district_name), val(ward_name), val(subdivision_area), val(residential_limit), req.params.id);
+    `).run(val(province_name), val(district_name), val(ward_name), val(subdivision_area), val(residential_limit), getIsApprovedDefault(req), req.params.id);
     await syncRowToFirestore("subdivision_limits", req.params.id);
     res.json({ success: true });
   } catch (err: any) {
@@ -1030,7 +1062,7 @@ router.post("/scan-land-prices", canEditWeb, upload.any(), async (req: any, res:
       return res.status(400).json({ error: "Không tìm thấy nội dung văn bản để phân tích." });
     }
 
-    const aiProvider = getResolvedAiProvider("all");
+    const aiProvider = getConfiguredGeminiProvider() || { api_key: "" };
     let apiKey = aiProvider.api_key || process.env.GEMINI_API_KEY;
     if (apiKey === 'MY_GEMINI_API_KEY' || apiKey === 'dummy' || apiKey === 'your_api_key_here') {
       apiKey = undefined;
@@ -1164,7 +1196,7 @@ router.post("/scan-subdivision-limits", canEditWeb, upload.any(), async (req: an
       return res.status(400).json({ error: "Không tìm thấy nội dung văn bản để phân tích." });
     }
 
-    const aiProvider = getResolvedAiProvider("all");
+    const aiProvider = getConfiguredGeminiProvider() || { api_key: "" };
     let apiKey = aiProvider.api_key || process.env.GEMINI_API_KEY;
     if (apiKey === 'MY_GEMINI_API_KEY' || apiKey === 'dummy' || apiKey === 'your_api_key_here') {
       apiKey = undefined;
@@ -1333,7 +1365,7 @@ router.post("/save-land-document", canEditWeb, upload.any(), async (req: any, re
 
     // ALSO AUTOMATICALLY trigger AI extraction into land_prices / subdivision_limits as well so they are in sync!
     try {
-      const aiProvider = getResolvedAiProvider("all");
+      const aiProvider = getConfiguredGeminiProvider() || { api_key: "" };
       let apiKey = aiProvider.api_key || process.env.GEMINI_API_KEY;
       if (apiKey === 'MY_GEMINI_API_KEY' || apiKey === 'dummy' || apiKey === 'your_api_key_here') {
         apiKey = undefined;
@@ -1503,15 +1535,19 @@ router.delete("/land-documents/:id", canEditWeb, async (req: any, res: any) => {
 // POST /api/cms/query-land-document
 router.post("/query-land-document", async (req: any, res: any) => {
   try {
-    const { province_name, query } = req.body;
-    if (!province_name || !query) {
+    const provinceName = String(req.body?.province_name || "").trim();
+    const query = String(req.body?.query || "").trim();
+    if (!provinceName || !query) {
       return res.status(400).json({ error: "Thiếu province_name hoặc query." });
+    }
+    if (query.length > 2000) {
+      return res.status(413).json({ error: "Câu hỏi vượt quá 2000 ký tự." });
     }
 
     // Get all documents for this province
-    const docs = db.prepare("SELECT file_name, content FROM land_documents WHERE province_name = ?").all(province_name) as any[];
+    const docs = db.prepare("SELECT file_name, content FROM land_documents WHERE province_name = ?").all(provinceName) as any[];
     if (docs.length === 0) {
-      return res.json({ success: true, answer: `Hiện tại chưa có tài liệu cơ sở dữ liệu đất đai nào được tải lên cho **${province_name}**. Bạn vui lòng tải lên tài liệu văn bản để AI có thể phân tích và trả lời.` });
+      return res.json({ success: true, answer: `Hiện tại chưa có tài liệu cơ sở dữ liệu đất đai nào được tải lên cho **${provinceName}**. Bạn vui lòng tải lên tài liệu văn bản để AI có thể phân tích và trả lời.` });
     }
 
     // Combine contents
@@ -1520,7 +1556,7 @@ router.post("/query-land-document", async (req: any, res: any) => {
       combinedContent += `--- TÀI LIỆU ${idx + 1}: ${doc.file_name} ---\n${doc.content}\n\n`;
     });
 
-    const aiProvider = getResolvedAiProvider("all");
+    const aiProvider = getConfiguredGeminiProvider() || { api_key: "" };
     let apiKey = aiProvider.api_key || process.env.GEMINI_API_KEY;
     if (apiKey === 'MY_GEMINI_API_KEY' || apiKey === 'dummy' || apiKey === 'your_api_key_here') {
       apiKey = undefined;
@@ -1535,7 +1571,7 @@ router.post("/query-land-document", async (req: any, res: any) => {
       }
     });
 
-    const prompt = `Bạn là trợ lý AI chuyên nghiệp phân tích đất đai Việt Nam. Dưới đây là các tài liệu cơ sở dữ liệu đất đai được tải lên cho địa phương "${province_name}":
+    const prompt = `Bạn là trợ lý AI chuyên nghiệp phân tích đất đai Việt Nam. Dưới đây là các tài liệu cơ sở dữ liệu đất đai được tải lên cho địa phương "${provinceName}":
 """
 ${combinedContent.substring(0, 15000)} // Safe limit
 """
@@ -1561,7 +1597,7 @@ Nếu trong tài liệu không có thông tin để trả lời, hãy báo cho n
 // =========================================================================
 
 // GET Pending CMS approvals
-router.get("/pending-approvals", (req: any, res: any) => {
+router.get("/pending-approvals", requireRoles("admin", "director", "controller", "prosecutor"), (req: any, res: any) => {
   try {
     const pending: any[] = [];
     const tables = ["legal_forms", "judgments", "precedents", "testimonials", "news", "services", "land_prices", "subdivision_limits"];
@@ -1607,9 +1643,12 @@ router.get("/pending-approvals", (req: any, res: any) => {
 });
 
 // POST Approve CMS Content
-router.post("/approve-content", async (req: any, res: any) => {
+router.post("/approve-content", requireRoles("admin", "director", "controller", "prosecutor"), async (req: any, res: any) => {
   const { type, id } = req.body;
   try {
+    if (!["legal_forms", "judgments", "precedents", "testimonials", "news", "services", "land_prices", "subdivision_limits"].includes(String(type))) {
+      return res.status(400).json({ error: "Unsupported content type" });
+    }
     db.prepare(`UPDATE ${type} SET is_approved = 1 WHERE id = ?`).run(id);
     await syncRowToFirestore(type, id);
     res.json({ success: true });
@@ -1619,9 +1658,12 @@ router.post("/approve-content", async (req: any, res: any) => {
 });
 
 // POST Reject/Delete CMS Content
-router.post("/reject-content", async (req: any, res: any) => {
+router.post("/reject-content", requireRoles("admin", "director", "controller", "prosecutor"), async (req: any, res: any) => {
   const { type, id } = req.body;
   try {
+    if (!["legal_forms", "judgments", "precedents", "testimonials", "news", "services", "land_prices", "subdivision_limits"].includes(String(type))) {
+      return res.status(400).json({ error: "Unsupported content type" });
+    }
     db.prepare(`DELETE FROM ${type} WHERE id = ?`).run(id);
     await deleteFromFirestore(type, id);
     res.json({ success: true });
@@ -1631,13 +1673,24 @@ router.post("/reject-content", async (req: any, res: any) => {
 });
 
 // GET Attendance log
-router.get("/attendance", (req: any, res: any) => {
+router.get("/attendance", auth, (req: any, res: any) => {
   try {
+    const user = req.user || req.session?.user;
+    const role = mapRoleToDb(user?.role);
+    const permissions = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = ?").get(role) as { viewAllRecords?: number } | undefined;
+    const canViewAll = Boolean(permissions?.viewAllRecords) || ["admin", "director"].includes(role);
     const { userId, date } = req.query;
     let query = "SELECT * FROM attendance";
     const params: any[] = [];
-    
-    if (userId && date) {
+
+    if (!canViewAll) {
+      query += " WHERE user_id = ?";
+      params.push(user.id);
+      if (date) {
+        query += " AND date = ?";
+        params.push(date);
+      }
+    } else if (userId && date) {
       query += " WHERE user_id = ? AND date = ?";
       params.push(userId, date);
     } else if (userId) {
@@ -1656,16 +1709,30 @@ router.get("/attendance", (req: any, res: any) => {
 });
 
 // POST Staff Check-in
-router.post("/attendance/check-in", (req: any, res: any) => {
-  const { userId, staffCode, staffName, role, date, status, checkInTime, explanation, proofFile } = req.body;
+router.post("/attendance/check-in", auth, (req: any, res: any) => {
   try {
+    const user = req.user || req.session?.user;
+    if (getAccountType(user) !== "INTERNAL") {
+      return res.status(403).json({ error: "internal account required" });
+    }
+    const staff = db.prepare("SELECT id, staff_code, name, username, role FROM users WHERE id = ?").get(user.id) as any;
+    if (!staff) return res.status(403).json({ error: "staff account not found" });
+    const now = new Date();
+    const dateParts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+    const dateValues = Object.fromEntries(dateParts.map(part => [part.type, part.value]));
+    const date = `${dateValues.year}-${dateValues.month}-${dateValues.day}`;
+    const checkInTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+    const status = checkInTime > "08:00" ? "late" : "present";
+    const explanation = String(req.body?.explanation || "").slice(0, 2000);
+    const proofFile = String(req.body?.proofFile || "").slice(0, 1000);
+    const userId = staff.id;
     const existing = db.prepare("SELECT * FROM attendance WHERE user_id = ? AND date = ?").get(userId, date) as any;
     if (existing) {
       db.prepare(`UPDATE attendance SET status = ?, check_in_time = ?, explanation = ?, proof_file = ?, approved_by_controller = 0 WHERE id = ?`)
         .run(status, checkInTime, val(explanation), val(proofFile), existing.id);
     } else {
       db.prepare(`INSERT INTO attendance (user_id, staff_code, staff_name, role, date, status, check_in_time, explanation, proof_file, approved_by_controller) VALUES (?,?,?,?,?,?,?,?,?,0)`)
-        .run(userId, val(staffCode), val(staffName), val(role), date, status, checkInTime, val(explanation), val(proofFile));
+        .run(userId, val(staff.staff_code), val(staff.name || staff.username), val(staff.role), date, status, checkInTime, val(explanation), val(proofFile));
     }
     res.json({ success: true });
   } catch (err: any) {
@@ -1674,7 +1741,7 @@ router.post("/attendance/check-in", (req: any, res: any) => {
 });
 
 // POST Bulk Attendance by Admin/Controller
-router.post("/attendance/bulk", (req: any, res: any) => {
+router.post("/attendance/bulk", requirePermission("manageUsers"), (req: any, res: any) => {
   const { date, role, status, checkInTime } = req.body;
   try {
     const targetUsers = SharedDirectoryService.listAttendanceTargets(role);
@@ -1696,11 +1763,12 @@ router.post("/attendance/bulk", (req: any, res: any) => {
 });
 
 // POST Approve/Reject Late Check-in
-router.post("/attendance/approve-late", (req: any, res: any) => {
+router.post("/attendance/approve-late", requireRoles("admin", "director", "deputyDirector", "controller", "prosecutor"), (req: any, res: any) => {
   const { id, approve } = req.body;
   try {
-    const status = approve ? "Present" : "Late_Rejected";
-    const valApproved = approve ? 1 : -1;
+    const approved = approve === true || String(req.body?.status || "").toLowerCase() === "approved";
+    const status = approved ? "Present" : "Late_Rejected";
+    const valApproved = approved ? 1 : -1;
     db.prepare("UPDATE attendance SET status = ?, approved_by_controller = ? WHERE id = ?").run(status, valApproved, id);
     res.json({ success: true });
   } catch (err: any) {

@@ -1,3 +1,5 @@
+import { fetchApi } from "../utils/api";
+
 export const api = {
   async req(endpoint: string, options: { method?: string; body?: any; headers?: any } | string = "GET", body?: any) {
     let method = "GET";
@@ -36,16 +38,12 @@ export const api = {
       fetchOptions.body = typeof reqBody === "string" ? reqBody : JSON.stringify(reqBody);
     }
 
-    const response = await fetch(endpoint, fetchOptions);
+    const response = await fetchApi(endpoint, fetchOptions);
     const text = await response.text();
     const isHtml = text.trim().startsWith("<") || text.trim().startsWith("<!doctype") || text.trim().startsWith("<!DOCTYPE");
 
     if (isHtml) {
       console.warn(`[API] Intercepted HTML response for ${endpoint}. Returning safe fallback.`);
-      if (endpoint.includes("/devices")) return { success: true, devices: [] };
-      if (endpoint.includes("/weather")) return { success: true, weather: { temperature: 28.5, humidity: 65, air_quality: 42, pressure: 1012, weather_condition: "Nắng nhẹ" } };
-      if (endpoint.includes("/attendance-events")) return { success: true, events: [] };
-      if (endpoint.includes("/users")) return [];
       return { success: false, error: "HTML response", message: "API endpoint returned HTML instead of JSON" };
     }
 
@@ -62,11 +60,7 @@ export const api = {
       return JSON.parse(text);
     } catch (err) {
       console.warn(`[API] JSON parse error for ${endpoint}:`, err);
-      if (endpoint.includes("/devices")) return { success: true, devices: [] };
-      if (endpoint.includes("/weather")) return { success: true, weather: { temperature: 28.5, humidity: 65, air_quality: 42, pressure: 1012, weather_condition: "Nắng nhẹ" } };
-      if (endpoint.includes("/attendance-events")) return { success: true, events: [] };
-      if (endpoint.includes("/users")) return [];
-      return {};
+      return { success: false, error: "Invalid JSON response", message: "API endpoint returned invalid JSON" };
     }
   }
 };

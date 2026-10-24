@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchesClientRecord } from './clientRecordLink';
+import { matchesClientRecord, matchesLinkedCaseId } from './clientRecordLink';
 
 test('matches a client record by phone and case id', () => {
   const user = { name: 'Khách hàng', phone: '0206896759', username: '0206896759', case_id: 'HS-2026-001' };
@@ -35,4 +35,25 @@ test('does not match unrelated client records', () => {
   };
 
   assert.equal(matchesClientRecord(record, user), false);
+});
+
+test('matches a linked case by stable case identifiers only', () => {
+  const record = { id: 'CASE-1', clientPhone: '0901234567' };
+
+  assert.equal(matchesLinkedCaseId(record, { case_id: 'case-1' }), true);
+  assert.equal(matchesLinkedCaseId(record, { case_id: '', phone: '0901234567' }), false);
+});
+
+test('does not use name fallback when the record has a conflicting identity card', () => {
+  const user = {
+    name: 'Nguyễn Văn A',
+    phone: '',
+    idCard: '012345678901',
+  };
+  const record = {
+    client: 'Nguyễn Văn A',
+    clientIdCard: '987654321098',
+  };
+
+  assert.equal(matchesClientRecord(record, user, { allowNameFallback: true }), false);
 });

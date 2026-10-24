@@ -4,9 +4,11 @@ import fs from "fs";
 import path from "path";
 import { v4 as uuidv4 } from "uuid";
 import { SystemDataAccess, mapCategoryToDomain } from "../system/data-access/SystemDataAccess";
+import { debugLog } from "../utils/logger";
 
 export interface TrashItem {
   id: string;
+  systemId?: string;
   originalTable: string;
   data: any;
   deletedAt: string;
@@ -30,6 +32,98 @@ export interface AuditLogEntry {
 
 export class TrashService {
   private static io: any = null;
+  private static isPurging = false;
+
+  private static removeUploadedFile(filePath?: string) {
+    if (!filePath) return;
+    try {
+      const uploadRoot = path.resolve(process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads"));
+      const absolutePath = path.resolve(uploadRoot, path.basename(filePath));
+      if (absolutePath.startsWith(`${uploadRoot}${path.sep}`) && fs.existsSync(absolutePath)) {
+        fs.unlinkSync(absolutePath);
+      }
+    } catch (err) {
+      console.error("[TrashService] Error deleting uploaded file:", err);
+    }
+  }
+
+  private static deleteCaseLinkedPaymentData(caseIds: string[], caseCodes: string[] = []) {
+    const ids = Array.from(new Set(caseIds.map(value => String(value).trim()).filter(Boolean)));
+    const codes = Array.from(new Set(caseCodes.map(value => String(value).trim()).filter(Boolean)));
+    if (!ids.length && !codes.length) return;
+
+    const inClause = (values: string[]) => values.map(() => "?").join(", ");
+    const idCondition = ids.length ? `case_id IN (${inClause(ids)})` : "";
+    const codeCondition = codes.length ? `case_code IN (${inClause(codes)})` : "";
+    const directConditions = [idCondition, codeCondition].filter(Boolean).join(" OR ");
+    const directParams = [...ids, ...codes];
+    const paymentIds = (db.prepare(
+      `SELECT id FROM payments WHERE ${directConditions}`
+    ).all(...directParams) as Array<{ id: string }>).map(row => String(row.id));
+    const paymentIdCondition = paymentIds.length ? `payment_id IN (${inClause(paymentIds)})` : "";
+    const paymentRefCondition = paymentIds.length ? `payment_ref IN (${inClause(paymentIds)})` : "";
+    const schedules = db.prepare(`
+      SELECT id, payment_ref, qr_token
+      FROM payment_schedules
+      WHERE ${[directConditions, paymentIdCondition, paymentRefCondition].filter(Boolean).map(value => `(${value})`).join(" OR ")}
+    `).all(...directParams, ...paymentIds, ...paymentIds) as Array<{
+      id: string;
+      payment_ref?: string;
+      qr_token?: string;
+    }>;
+    const scheduleIds = schedules.map(row => String(row.id));
+    const paymentRefs = Array.from(new Set([
+      ...paymentIds,
+      ...schedules.map(row => row.payment_ref || "")
+    ].filter(Boolean)));
+    const scheduleQrTokens = schedules.map(row => row.qr_token || "").filter(Boolean);
+    const scheduleIdCondition = scheduleIds.length ? `schedule_id IN (${inClause(scheduleIds)})` : "";
+    const paymentRefsCondition = paymentRefs.length ? `payment_ref IN (${inClause(paymentRefs)})` : "";
+    const qrTokenCondition = scheduleQrTokens.length ? `token IN (${inClause(scheduleQrTokens)})` : "";
+
+    db.transaction(() => {
+      db.prepare(`
+        DELETE FROM payment_transactions
+        WHERE ${[idCondition, scheduleIdCondition, paymentRefsCondition].filter(Boolean).map(value => `(${value})`).join(" OR ")}
+      `).run(...ids, ...scheduleIds, ...paymentRefs);
+      db.prepare(`
+        DELETE FROM payment_events
+        WHERE ${[idCondition, paymentRefsCondition].filter(Boolean).map(value => `(${value})`).join(" OR ")}
+      `).run(...ids, ...paymentRefs);
+      db.prepare(`
+        DELETE FROM payment_schedules
+        WHERE ${[directConditions, paymentIdCondition, paymentRefsCondition].filter(Boolean).map(value => `(${value})`).join(" OR ")}
+      `).run(...directParams, ...paymentIds, ...paymentRefs);
+      db.prepare(`
+        DELETE FROM case_qr_tokens
+        WHERE ${[idCondition, qrTokenCondition].filter(Boolean).map(value => `(${value})`).join(" OR ")}
+      `).run(...ids, ...scheduleQrTokens);
+      db.prepare(`
+        DELETE FROM payments
+        WHERE ${directConditions}${paymentIds.length ? ` OR id IN (${inClause(paymentIds)})` : ""}
+      `).run(...directParams, ...paymentIds);
+    })();
+  }
+
+  private static redactCaseAuditEntries(caseIdentities: string[]) {
+    const identities = Array.from(new Set(caseIdentities.map(value => String(value).trim()).filter(Boolean)));
+    if (!identities.length) return;
+
+    const placeholders = identities.map(() => "?").join(", ");
+    db.prepare(`
+      UPDATE audit_logs
+      SET entityId = 'redacted',
+          reason = 'Case data permanently erased',
+          details = ?
+      WHERE entityId IN (${placeholders})
+        AND entityType IN (
+          'cases', 'erp_records', 'litigation_cases', 'consultation_cases',
+          'representation_cases', 'compliance_cases', 'arbitration_cases',
+          'recycle_bin', 'payments', 'payment_schedules',
+          'payment_transactions', 'payment_events', 'case_qr_tokens'
+        )
+    `).run(JSON.stringify({ caseDataErased: true }), ...identities);
+  }
 
   static setSocketServer(io: any) {
     this.io = io;
@@ -64,21 +158,7 @@ export class TrashService {
 
       if (this.io) {
         try {
-          const logPayload = {
-            id,
-            user,
-            action: entry.action,
-            entityType: entry.entityType,
-            entityId: entry.entityId,
-            performedBy: entry.performedBy,
-            performedAt: time,
-            time,
-            reason: entry.reason || "",
-            result: entry.result,
-            details: typeof entry.details === "object" ? entry.details : detailsStr
-          };
-          this.io.emit("activity_log_created", logPayload);
-          this.io.emit("audit_log_created", logPayload);
+          this.io.to("audit_viewers").emit("activity_log_created", { id });
         } catch (ioErr) {
           console.error("[TrashService] Socket emit error:", ioErr);
         }
@@ -110,6 +190,27 @@ export class TrashService {
       for (const item of expired) {
         const id = String(item.id);
 
+        if (item.original_table === "files") {
+          const file = db.prepare("SELECT path FROM files WHERE id = ?").get(id) as { path?: string } | undefined;
+          this.removeUploadedFile(file?.path);
+          db.prepare("DELETE FROM files WHERE id = ?").run(id);
+          db.prepare("DELETE FROM case_text WHERE file_id = ?").run(id);
+          db.prepare("DELETE FROM recycle_bin WHERE id = ? OR master_id = ?").run(id, id);
+          await deleteFromFirestore("recycle_bin", id);
+          try { await deleteFromFirestore("files", id); } catch (e) {}
+          this.logAudit({
+            action: "PERMANENT_DELETE_FILE",
+            entityType: "files",
+            entityId: id,
+            performedBy: "SYSTEM_AUTO_PURGE_30_DAYS",
+            performedAt: new Date().toISOString(),
+            reason: `Tự động dọn dẹp sau ${days} ngày trong thùng rác`,
+            result: "SUCCESS",
+            details: item.data
+          });
+          continue;
+        }
+
         if (item.original_table === "chat_channels") {
           db.prepare("DELETE FROM chat_channels WHERE id = ?").run(id);
           db.prepare("DELETE FROM chat_channel_members WHERE channel_id = ?").run(id);
@@ -131,8 +232,22 @@ export class TrashService {
         }
 
         // Remove from erp_records, cases, and recycle_bin
+        const attachedFiles = db.prepare("SELECT id, path FROM files WHERE case_id = ? OR id = ?").all(id, id) as Array<{ id: string; path?: string }>;
+        for (const file of attachedFiles) {
+          this.removeUploadedFile(file.path);
+          db.prepare("DELETE FROM case_text WHERE file_id = ?").run(file.id);
+          try { await deleteFromFirestore("files", file.id); } catch (e) {}
+        }
         SystemDataAccess.deleteRecord(id);
         db.prepare("DELETE FROM cases WHERE id = ?").run(id);
+        db.prepare("DELETE FROM files WHERE case_id = ? OR id = ?").run(id, id);
+        db.prepare("DELETE FROM court_schedule WHERE case_id = ?").run(id);
+        try { db.prepare("DELETE FROM splits WHERE case_id = ?").run(id); } catch (e) {}
+        try { db.prepare("DELETE FROM invoices WHERE case_id = ?").run(id); } catch (e) {}
+        db.prepare("DELETE FROM finance_transactions WHERE description LIKE ? OR description LIKE ?").run(
+          `Doanh thu từ hồ sơ ${id}:%`,
+          `Ghi nhận doanh thu từ hồ sơ quét CCCD ${id}:%`
+        );
         db.prepare("DELETE FROM recycle_bin WHERE id = ?").run(id);
 
         await deleteFromFirestore("recycle_bin", id);
@@ -145,13 +260,14 @@ export class TrashService {
         this.logAudit({
           action: "PERMANENT_DELETE_CASE",
           entityType: item.original_table || "erp_records",
-          entityId: id,
+          entityId: "redacted",
           performedBy: "SYSTEM_AUTO_PURGE_30_DAYS",
           performedAt: new Date().toISOString(),
           reason: `Tự động dọn dẹp sau ${days} ngày trong thùng rác`,
           result: "SUCCESS",
-          details: item.data
+          details: { caseDataErased: true }
         });
+        this.redactCaseAuditEntries([id]);
       }
 
       return expired.length;
@@ -246,6 +362,68 @@ export class TrashService {
     return candidates[0] || fallbackId;
   }
 
+  static resolveSystemId(data: any, fallbackId: string): string {
+    const value = data?.systemId ?? data?.system_id ?? fallbackId ?? data?.masterId ?? data?.id;
+    return String(value || "").trim();
+  }
+  private static getIdentityValues(...records: any[]): string[] {
+    const values = records.flatMap(record => record && typeof record === "object" ? [
+      record.id,
+      record.master_id,
+      record.masterId,
+      record.systemId,
+      record.system_id,
+      record.originalId,
+      record.original_id,
+      record.contractId,
+      record.authContractId,
+      record.caseId,
+      record.case_id,
+      record.recordId,
+      record.code
+    ] : []);
+    return Array.from(new Set(values
+      .filter((value: any) => value !== undefined && value !== null)
+      .map((value: any) => String(value).trim())
+      .filter(Boolean)));
+  }
+
+  static findRecycleBinRowsByAnyIdentity(targetId: string): any[] {
+    const normalizedTarget = String(targetId || "").trim();
+    if (!normalizedTarget) return [];
+
+    const aliasSet = new Set<string>([normalizedTarget]);
+    const matchedRecord = SystemDataAccess.getAllRecords().find((record: any) => {
+      const identities = this.getIdentityValues(record);
+      return identities.includes(normalizedTarget);
+    });
+
+    if (matchedRecord) {
+      for (const value of this.getIdentityValues(matchedRecord)) aliasSet.add(value);
+    }
+
+    const allBinRows = db.prepare("SELECT * FROM recycle_bin").all() as any[];
+    const matchingRows: any[] = [];
+    for (const row of allBinRows) {
+      let data: any = {};
+      try {
+        data = typeof row.data === "string" ? JSON.parse(row.data) : (row.data || {});
+      } catch (e) {}
+
+      const rowIdentities = this.getIdentityValues(row, data);
+
+      if (rowIdentities.some(identity => aliasSet.has(identity))) {
+        matchingRows.push(row);
+      }
+    }
+
+    return matchingRows;
+  }
+
+  static findRecycleBinRowByAnyIdentity(targetId: string): any {
+    return this.findRecycleBinRowsByAnyIdentity(targetId)[0] || null;
+  }
+
   /**
    * Perform Soft Delete on a record (ACTIVE -> TRASHED)
    */
@@ -256,14 +434,14 @@ export class TrashService {
     fallbackData?: any
   ): Promise<any> {
     const stringId = String(id).trim();
-      console.log(`[TRASH DEBUG] softDelete called for ID: ${stringId}, performedBy: ${performedBy}, reason: ${reason}`);
+    debugLog(`[TRASH DEBUG] softDelete called for ID: ${stringId}, performedBy: ${performedBy}, reason: ${reason}`);
     let originalData: any = null;
 
     // 1. Check existing record in erp_records by exact ID
     const existingRecord = SystemDataAccess.getRecordById(stringId);
     if (existingRecord) {
       originalData = existingRecord;
-        console.log("[TRASH DEBUG] Found record in specialized/domain repositories:", existingRecord.id);
+      debugLog("[TRASH DEBUG] Found record in specialized/domain repositories:", existingRecord.id);
     }
 
     // 1b. If not found by exact ID, search erp_records by parsing JSON
@@ -279,7 +457,7 @@ export class TrashService {
               String((parsed as any).authContractId) === stringId
             ) {
               originalData = parsed;
-                console.log("[TRASH DEBUG] Found matching record by alias scan:", parsed.id);
+              debugLog("[TRASH DEBUG] Found matching record by alias scan:", parsed.id);
               break;
             }
           } catch (e) {}
@@ -290,7 +468,7 @@ export class TrashService {
     // 2. Check fallbackData if provided
     if (!originalData && fallbackData) {
       originalData = { ...fallbackData };
-        console.log("[TRASH DEBUG] Using fallbackData as originalData source");
+      debugLog("[TRASH DEBUG] Using fallbackData as originalData source");
     }
 
     // 3b. Check cases table if exists
@@ -298,16 +476,20 @@ export class TrashService {
       try {
         const caseRow = db.prepare("SELECT * FROM cases WHERE id = ?").get(stringId) as any;
         if (caseRow) {
+          const fallbackStatus = caseRow.status && caseRow.status !== "TRASHED"
+            ? caseRow.status
+            : (caseRow.previous_status || caseRow.previousStatus || "Đang xử lý");
+
           originalData = {
             id: stringId,
             systemId: stringId,
             title: caseRow.name || `Hồ sơ ${stringId}`,
             client: caseRow.client || "Khách hàng",
             feeAmount: caseRow.fee || 0,
-            status: "Đang xử lý",
+            status: fallbackStatus,
             date: new Date().toLocaleDateString("vi-VN")
           };
-            console.log("[TRASH DEBUG] Synthesized originalData from cases table:", stringId);
+          debugLog("[TRASH DEBUG] Synthesized originalData from cases table:", stringId);
         }
       } catch (caseQueryErr) {}
     }
@@ -322,14 +504,24 @@ export class TrashService {
         status: "Đang xử lý",
         date: new Date().toLocaleDateString("vi-VN")
       };
-        console.log("[TRASH DEBUG] Created default fallback originalData structure");
+      debugLog("[TRASH DEBUG] Created default fallback originalData structure");
     }
 
     // Determine resolved masterId with strict priority (HS-E2E-001 over HD001/UQ001)
     const resolvedMasterId = this.resolveMasterId(originalData, stringId);
-      console.log(`[TRASH DEBUG] Resolved masterId: ${resolvedMasterId}`);
+    const systemId = this.resolveSystemId(originalData, resolvedMasterId);
+    debugLog(`[TRASH DEBUG] Resolved masterId: ${resolvedMasterId}`);
 
-    // Collect all alias IDs associated with this record
+    const sameSystemRecords = SystemDataAccess.getAllRecords().filter((record: any) =>
+      String(record.systemId ?? record.system_id ?? "").trim() === systemId
+    );
+    const recordById = new Map<string, any>();
+    for (const record of sameSystemRecords) {
+      if (record.id) recordById.set(String(record.id), record);
+    }
+    if (originalData.id) recordById.set(String(originalData.id), originalData);
+
+    // Include every stored copy of the same logical record, not only the selected row's aliases.
     const aliasIds = Array.from(
       new Set(
         [
@@ -338,7 +530,14 @@ export class TrashService {
           originalData.id ? String(originalData.id) : null,
           originalData.systemId ? String(originalData.systemId) : null,
           originalData.contractId ? String(originalData.contractId) : null,
-          originalData.authContractId ? String(originalData.authContractId) : null
+          originalData.authContractId ? String(originalData.authContractId) : null,
+          ...sameSystemRecords.flatMap((record: any) => [
+            record.id,
+            record.masterId,
+            record.master_id,
+            record.contractId,
+            record.authContractId
+          ])
         ].filter(Boolean) as string[]
       )
     );
@@ -356,18 +555,6 @@ export class TrashService {
         const finCheck = db.prepare("SELECT COUNT(*) as count FROM finance_transactions WHERE case_id = ?").get(aId) as { count: number };
         if (finCheck && finCheck.count > 0) {
           throw new Error(`KHÔNG THỂ XÓA: Hồ sơ này đã phát sinh các chứng từ thù lao, chi phí hoặc hóa đơn dịch vụ pháp lý tại Module Finance. Bạn phải truy cập Module Finance để hủy gỡ các liên kết tài chính trước.`);
-        }
-      } catch (err: any) {
-        if (err.message && err.message.includes("KHÔNG THỂ XÓA")) throw err;
-      }
-    }
-
-    // 3. Kiểm tra ràng buộc công việc (Module Workflow)
-    for (const aId of aliasIds) {
-      try {
-        const taskCheck = db.prepare("SELECT COUNT(*) as count FROM tasks WHERE case_id = ?").get(aId) as { count: number };
-        if (taskCheck && taskCheck.count > 0) {
-          throw new Error("KHÔNG THỂ XÓA: Module Workflow đang ghi nhận có Lịch tòa, lịch làm việc hoặc Nhiệm vụ kiểm soát chất lượng (QC Rules) gắn liền với hồ sơ vụ việc này. Vui lòng dọn sạch danh mục công việc trước.");
         }
       } catch (err: any) {
         if (err.message && err.message.includes("KHÔNG THỂ XÓA")) throw err;
@@ -409,7 +596,7 @@ export class TrashService {
       ...originalData,
       id: resolvedMasterId,
       masterId: resolvedMasterId,
-      systemId: resolvedMasterId,
+      systemId,
       deleted: true,
       is_deleted: true,
       deletedAt: now,
@@ -427,7 +614,7 @@ export class TrashService {
     };
 
     const dataJson = JSON.stringify(trashedData);
-      console.log("[TRASH DEBUG] List of associated alias IDs to mark as soft-deleted:", aliasIds);
+    debugLog("[TRASH DEBUG] List of associated alias IDs to mark as soft-deleted:", aliasIds);
 
     // ATOMIC TRANSACTION: (1) read record (done), (2) identify masterId (done), (3) insert recycle_bin, (4) update cases, (5) update related data
     const softDeleteTx = db.transaction(() => {
@@ -439,7 +626,7 @@ export class TrashService {
         resolvedMasterId,
         resolvedMasterId,
         resolvedMasterId,
-        resolvedMasterId,
+        systemId,
         resolvedMasterId,
         dataJson,
         now,
@@ -450,6 +637,34 @@ export class TrashService {
 
       // Save soft-deleted state to erp_records and recycle_bin for all associated IDs
       for (const aId of aliasIds) {
+        const sourceRecord = recordById.get(aId) || originalData;
+        const sourceStatus = sourceRecord.status || sourceRecord.currentStatus;
+        const aliasPreviousStatus =
+          sourceStatus && sourceStatus !== "TRASHED"
+            ? sourceStatus
+            : sourceRecord.previousStatus || previousStatus;
+        const aliasTrashedData = {
+          ...sourceRecord,
+          id: sourceRecord.id || resolvedMasterId,
+          masterId: resolvedMasterId,
+          systemId,
+          deleted: true,
+          is_deleted: true,
+          deletedAt: now,
+          deleted_at: now,
+          deletedBy: performedBy,
+          deleted_by: performedBy,
+          status: "TRASHED",
+          previousStatus: aliasPreviousStatus,
+          deleteReason: reason,
+          domain_type: domainType,
+          domain_name: domainName,
+          title: sourceRecord.title || sourceRecord.name || `Hồ sơ ${resolvedMasterId}`,
+          client: sourceRecord.client || sourceRecord.customer || "Khách hàng",
+          practice_area: sourceRecord.category || sourceRecord.practice_area || rawCategory
+        };
+        const aliasDataJson = JSON.stringify(aliasTrashedData);
+
         if (aId !== resolvedMasterId) {
           db.prepare(`
             INSERT OR REPLACE INTO recycle_bin (id, master_id, masterId, systemId, originalId, original_table, data, deleted_at, deleted_by, reason, previous_status)
@@ -458,20 +673,19 @@ export class TrashService {
             aId,
             resolvedMasterId,
             resolvedMasterId,
-            resolvedMasterId,
+            systemId,
             aId,
-            dataJson,
+            aliasDataJson,
             now,
             performedBy,
             reason,
-            previousStatus
+            aliasPreviousStatus
           );
         }
 
-        const parsedRecord = JSON.parse(dataJson);
-        parsedRecord.id = aId;
-        parsedRecord.masterId = resolvedMasterId;
-        SystemDataAccess.saveRecord(parsedRecord);
+        if (recordById.has(aId)) {
+          SystemDataAccess.saveRecord({ ...aliasTrashedData, id: aId });
+        }
 
         // Update cases table with hidden fields is_deleted, deleted_at, domain_type, domain_name
         const caseExists = db.prepare("SELECT id FROM cases WHERE id = ?").get(aId);
@@ -481,7 +695,7 @@ export class TrashService {
             SET is_deleted = 1, deleted_at = ?, deleted_by = ?, delete_reason = ?, domain_type = ?, domain_name = ?
             WHERE id = ?
           `).run(now, performedBy, reason, domainType, domainName, aId);
-            console.log(`[TRASH DEBUG] Updated is_deleted=1 in cases table for ID: ${aId}`);
+          debugLog(`[TRASH DEBUG] Updated is_deleted=1 in cases table for ID: ${aId}`);
         } else if (aId === resolvedMasterId) {
           db.prepare(`
             INSERT INTO cases (id, name, client, fee, is_deleted, deleted_at, deleted_by, delete_reason, domain_type, domain_name)
@@ -497,52 +711,21 @@ export class TrashService {
             domainType,
             domainName
           );
-            console.log(`[TRASH DEBUG] Inserted soft-deleted record in cases table for ID: ${resolvedMasterId}`);
+          debugLog(`[TRASH DEBUG] Inserted soft-deleted record in cases table for ID: ${resolvedMasterId}`);
         }
 
-        // TỰ ĐỘNG DỌN DẸP FILE ĐÍNH KÈM VẬT LÝ VÀ CHUYỂN TRẠNG THÁI TÀI LIỆU SANG XÓA MỀM (DOCUMENT Subsystem Cleanup)
+        // Keep attachment bytes intact while the parent record is in the recycle bin.
         try {
-          const uploadDir = process.env.UPLOAD_DIR || "/app/uploads";
-
-          // 1. Quét bảng legal_documents
-          const legalDocs = db.prepare("SELECT id, file_path FROM legal_documents WHERE case_id = ? AND is_deleted = 0").all(aId) as any[];
-          for (const docRow of legalDocs) {
-            if (docRow.file_path) {
-              const absPath = path.resolve(uploadDir, path.basename(docRow.file_path));
-              if (fs.existsSync(absPath)) {
-                try {
-                  fs.unlinkSync(absPath);
-                    console.log(`[AI Document Cleanup] Deleted physical document from legal_documents: ${absPath}`);
-                } catch (unlinkErr) {}
-              }
-            }
-          }
-          db.prepare("UPDATE legal_documents SET is_deleted = 1, deleted_at = ?, deleted_by = ? WHERE case_id = ?").run(now, performedBy, aId);
-
-          // 2. Quét bảng files (chứa hồ sơ scan đính kèm)
-          const filesRows = db.prepare("SELECT id, path FROM files WHERE case_id = ? AND is_deleted = 0").all(aId) as any[];
-          for (const fRow of filesRows) {
-            if (fRow.path) {
-              const absPath = path.resolve(uploadDir, path.basename(fRow.path));
-              if (fs.existsSync(absPath)) {
-                try {
-                  fs.unlinkSync(absPath);
-                    console.log(`[AI Document Cleanup] Deleted physical file from files: ${absPath}`);
-                } catch (unlinkErr) {}
-              }
-            }
-          }
           db.prepare("UPDATE files SET is_deleted = 1, deleted_at = ?, deleted_by = ?, delete_reason = ? WHERE case_id = ?").run(now, performedBy, reason, aId);
-
         } catch (cleanupErr) {
-          console.error("[AI Document Cleanup Error] Failed to auto cleanup physical files:", cleanupErr);
+          console.error("[TrashService] Failed to mark attached files as deleted:", cleanupErr);
         }
       }
     });
 
     try {
       softDeleteTx();
-        console.log(`[TRASH DEBUG] Soft delete transaction committed successfully for ${resolvedMasterId}`);
+      debugLog(`[TRASH DEBUG] Soft delete transaction committed successfully for ${resolvedMasterId}`);
     } catch (txErr) {
       console.error("[TRASH DEBUG] Soft delete transaction failed, rolled back:", txErr);
       throw txErr;
@@ -552,9 +735,11 @@ export class TrashService {
     for (const aId of aliasIds) {
       try {
         const domain = mapCategoryToDomain(trashedData.practice_area || trashedData.category);
+        await syncRowToFirestore("erp_records", aId);
         await syncRowToFirestore(`${domain}_cases`, aId);
-        await syncRowToFirestore("recycle_bin", aId);
         await syncRowToFirestore("cases", aId);
+        await deleteFromFirestore("recycle_bin", aId);
+        debugLog(`[TRASH DEBUG] Synced restored ID ${aId} to Firestore.`);
       } catch (fsErr) {
         console.error("[TrashService] Firestore sync error for id:", aId, fsErr);
       }
@@ -572,7 +757,7 @@ export class TrashService {
       details: { title: trashedData.title, client: trashedData.client, previousStatus, aliasIds }
     });
 
-      console.log(`[TRASH DEBUG] softDelete process completed successfully for ID: ${stringId}`);
+    debugLog(`[TRASH DEBUG] softDelete process completed successfully for ID: ${stringId}`);
     return trashedData;
   }
 
@@ -591,6 +776,8 @@ export class TrashService {
     if (!chanRow) {
       throw new Error("Không tìm thấy kênh trò chuyện để xóa");
     }
+    const channelMemberIds = (db.prepare("SELECT user_id FROM chat_channel_members WHERE channel_id = ?").all(channelId) as Array<{ user_id: number }>)
+      .map((member) => Number(member.user_id));
 
     const chanData = {
       ...chanRow,
@@ -646,7 +833,14 @@ export class TrashService {
     // Emit socket
     if (this.io) {
       try {
-        this.io.emit("chat_channel_deleted", { id: sId, channel: chanData });
+        if (Number(chanData.is_private) === 1) {
+          for (const userId of channelMemberIds) this.io.to(`chat_user_${userId}`).emit("chat_channel_deleted", { id: sId });
+          const roomName = `chat_channel_${sId}`;
+          this.io.to(roomName).emit("chat_channel_deleted", { id: sId });
+          this.io.in(roomName).socketsLeave(roomName);
+        } else {
+          this.io.emit("chat_channel_deleted", { id: sId, channel: chanData });
+        }
         this.io.emit("recycle_bin_updated", { action: "add", id: sId });
       } catch (e) {}
     }
@@ -659,13 +853,22 @@ export class TrashService {
    */
   static async restore(id: string, performedBy: string): Promise<any> {
     const stringId = String(id).trim();
-    console.log(`[TRASH DEBUG] restore called for ID: ${stringId}, performedBy: ${performedBy}`);
+    debugLog(`[TRASH DEBUG] restore called for ID: ${stringId}, performedBy: ${performedBy}`);
     let recordData: any = null;
 
-    // 1. Check in recycle_bin table by exact ID or by master_id
-    let binRow = db.prepare("SELECT * FROM recycle_bin WHERE id = ?").get(stringId) as any;
+    // 1. Check in recycle_bin by any stable identity, including legacy row IDs and systemId values.
+    const matchingBinRows = this.findRecycleBinRowsByAnyIdentity(stringId);
+    let binRow = matchingBinRows[0] || null;
     if (!binRow) {
-      binRow = db.prepare("SELECT * FROM recycle_bin WHERE master_id = ?").get(stringId) as any;
+      const legacyExact = db.prepare("SELECT * FROM recycle_bin WHERE id = ?").get(stringId) as any;
+      if (legacyExact) binRow = legacyExact;
+    }
+    if (!binRow) {
+      const legacyMaster = db.prepare("SELECT * FROM recycle_bin WHERE master_id = ?").get(stringId) as any;
+      if (legacyMaster) binRow = legacyMaster;
+    }
+    if (binRow && !matchingBinRows.some(row => String(row.id) === String(binRow.id))) {
+      matchingBinRows.push(binRow);
     }
 
     if (binRow && binRow.original_table === "chat_channels") {
@@ -700,8 +903,20 @@ export class TrashService {
 
       if (this.io) {
         try {
-          this.io.emit("chat_channel_created", { ...chanData, is_deleted: 0 });
-          this.io.emit("chat_channel_restored", { id: stringId, channel: chanData });
+          const restoredChannel = { ...chanData, is_deleted: 0 };
+          if (Number(restoredChannel.is_private) === 1) {
+            const memberIds = db.prepare("SELECT user_id FROM chat_channel_members WHERE channel_id = ?").all(stringId) as Array<{ user_id: number }>;
+            const recipientIds = new Set([Number(restoredChannel.created_by), ...memberIds.map((member) => Number(member.user_id))]);
+            for (const userId of recipientIds) {
+              const userRoom = `chat_user_${userId}`;
+              this.io.to(userRoom).emit("chat_channel_created", restoredChannel);
+              this.io.to(userRoom).emit("chat_channel_restored", { id: stringId });
+              this.io.in(userRoom).socketsJoin(`chat_channel_${stringId}`);
+            }
+          } else {
+            this.io.emit("chat_channel_created", restoredChannel);
+            this.io.emit("chat_channel_restored", { id: stringId, channel: chanData });
+          }
           this.io.emit("recycle_bin_updated", { action: "restore", id: stringId });
         } catch (e) {}
       }
@@ -773,6 +988,23 @@ export class TrashService {
       throw new Error("Không tìm thấy hồ sơ trong thùng rác hoặc hồ sơ đã hết hạn tự xóa.");
     }
 
+    const recordIdentityValues = [recordData.id, recordData.masterId, recordData.systemId, recordData.contractId]
+      .filter(Boolean)
+      .map((value: any) => String(value).trim());
+    const authoritativeRecord = SystemDataAccess.getAllRecords().find((record: any) => {
+      const identities = [record.id, record.masterId, record.systemId, record.contractId, record.authContractId]
+        .filter(Boolean)
+        .map((value: any) => String(value).trim());
+      return identities.some((identity: string) => identity === stringId || recordIdentityValues.includes(identity));
+    });
+    if (authoritativeRecord) {
+      recordData = {
+        ...recordData,
+        ...authoritativeRecord,
+        previousStatus: recordData.previousStatus || authoritativeRecord.previousStatus
+      };
+    }
+
     const previousStatus = recordData.previousStatus || "Đang xử lý";
     const now = new Date().toISOString();
 
@@ -783,13 +1015,15 @@ export class TrashService {
       recordData.id ||
       stringId
     ).trim();
-    console.log(`[TRASH DEBUG] restore resolving masterId: ${resolvedMasterId}`);
+    const resolvedSystemId = this.resolveSystemId(authoritativeRecord || recordData, stringId);
+    debugLog(`[TRASH DEBUG] restore resolving masterId: ${resolvedMasterId}`);
 
     // Clean soft delete flags
     const restoredData = {
       ...recordData,
       id: stringId,
       masterId: resolvedMasterId,
+      systemId: resolvedSystemId,
       deleted: false,
       is_deleted: false,
       deletedAt: null,
@@ -809,34 +1043,40 @@ export class TrashService {
           recordData.systemId ? String(recordData.systemId) : null,
           recordData.contractId ? String(recordData.contractId) : null,
           recordData.authContractId ? String(recordData.authContractId) : null,
-          resolvedMasterId
+          resolvedMasterId,
+          ...matchingBinRows.flatMap((row: any) => {
+            let rowData: any = {};
+            try {
+              rowData = typeof row.data === "string" ? JSON.parse(row.data) : (row.data || {});
+            } catch (error) {
+              console.error("[TrashService] Unable to read recycle-bin alias during restore:", error);
+            }
+            return [row.id, row.originalId, rowData.id].filter(Boolean).map(String);
+          })
         ].filter(Boolean) as string[]
       )
     );
 
-    // Expand to include all possible prefix variations (e.g., HS-test-delete-1, test-delete-1, HS001, HS-001)
-    const aliasIdsSet = new Set<string>();
-    for (const idVal of aliasIdsRaw) {
-      const cleanId = idVal.trim();
-      aliasIdsSet.add(cleanId);
-      if (cleanId.startsWith("HS-")) {
-        aliasIdsSet.add(cleanId.substring(3));
-        aliasIdsSet.add("HS" + cleanId.substring(3));
-      } else if (cleanId.toUpperCase().startsWith("HS")) {
-        const withoutHS = cleanId.substring(2);
-        aliasIdsSet.add(withoutHS);
-        if (withoutHS.startsWith("-")) {
-          aliasIdsSet.add(withoutHS.substring(1));
-        } else {
-          aliasIdsSet.add("HS-" + withoutHS);
+    const aliasIds = aliasIdsRaw;
+    const trashedRecordByAlias = new Map<string, any>();
+    const storedRecordIds = new Set(
+      SystemDataAccess.getAllRecords().map((record: any) => String(record.id))
+    );
+    for (const row of matchingBinRows) {
+      try {
+        const rowData = typeof row.data === "string" ? JSON.parse(row.data) : (row.data || {});
+        for (const alias of [row.id, row.originalId, rowData.id].filter(Boolean)) {
+          trashedRecordByAlias.set(String(alias), rowData);
         }
-      } else {
-        aliasIdsSet.add(`HS-${cleanId}`);
-        aliasIdsSet.add(`HS${cleanId}`);
+      } catch (error) {
+        console.error("[TrashService] Unable to read recycle-bin record during restore:", error);
       }
     }
-    const aliasIds = Array.from(aliasIdsSet);
-    console.log("[TRASH DEBUG] List of associated alias IDs to restore and clean up:", aliasIds);
+    debugLog("[TRASH DEBUG] List of associated alias IDs to restore and clean up:", aliasIds);
+
+    for (const row of matchingBinRows) {
+      db.prepare("DELETE FROM recycle_bin WHERE id = ?").run(row.id);
+    }
 
     // Comprehensive cleanup from recycle_bin for all alias IDs and master ID
     db.prepare("DELETE FROM recycle_bin WHERE id = ? OR master_id = ? OR masterId = ? OR systemId = ?").run(
@@ -855,14 +1095,32 @@ export class TrashService {
       );
 
       // Restore record details specific to this loop alias ID
-      const activeRecord = { ...restoredData, id: aId };
+      const trashedAliasRecord = trashedRecordByAlias.get(aId) || restoredData;
+      const activeRecord = {
+        ...restoredData,
+        ...trashedAliasRecord,
+        id: aId,
+        masterId: resolvedMasterId,
+        systemId: resolvedSystemId,
+        deleted: false,
+        is_deleted: false,
+        deletedAt: null,
+        deleted_at: null,
+        deletedBy: null,
+        deleted_by: null,
+        status: trashedAliasRecord.previousStatus || previousStatus,
+        previousStatus: null,
+        deleteReason: null
+      };
       // Update erp_records
-      SystemDataAccess.saveRecord(activeRecord);
+      if (storedRecordIds.has(aId) || aId === resolvedMasterId) {
+        SystemDataAccess.saveRecord(activeRecord);
+      }
 
       // Update or insert into cases table
-      const caseName = restoredData.title || restoredData.description?.slice(0, 50) || `Hồ sơ ${aId}`;
-      const client = restoredData.client || "Chưa rõ";
-      const fee = Number(restoredData.feeAmount || restoredData.revenue || 0);
+      const caseName = activeRecord.title || activeRecord.description?.slice(0, 50) || `Hồ sơ ${aId}`;
+      const client = activeRecord.client || "Chưa rõ";
+      const fee = Number(activeRecord.feeAmount || activeRecord.revenue || 0);
 
       try {
         const caseExists = db.prepare("SELECT id FROM cases WHERE id = ?").get(aId);
@@ -872,19 +1130,18 @@ export class TrashService {
             SET name = ?, client = ?, fee = ?, is_deleted = 0, deleted_at = NULL, deleted_by = NULL, delete_reason = NULL
             WHERE id = ?
           `).run(caseName, client, fee, aId);
-          console.log(`[TRASH DEBUG] Restored (updated is_deleted=0) in cases table for ID: ${aId}`);
-        } else {
+          debugLog(`[TRASH DEBUG] Restored (updated is_deleted=0) in cases table for ID: ${aId}`);
+        } else if (aId === resolvedMasterId) {
           db.prepare(`
             INSERT INTO cases (id, name, client, fee, is_deleted, deleted_at, deleted_by, delete_reason) 
             VALUES (?, ?, ?, ?, 0, NULL, NULL, NULL)
           `).run(aId, caseName, client, fee);
-          console.log(`[TRASH DEBUG] Restored (inserted is_deleted=0) in cases table for ID: ${aId}`);
+          debugLog(`[TRASH DEBUG] Restored (inserted is_deleted=0) in cases table for ID: ${aId}`);
         }
 
-        // Restore associated files and legal_documents
-        db.prepare("UPDATE legal_documents SET is_deleted = 0, deleted_at = NULL, deleted_by = NULL WHERE case_id = ?").run(aId);
+        // Restore associated uploaded files. legal_documents has no case ownership columns in this schema.
         db.prepare("UPDATE files SET is_deleted = 0, deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE case_id = ?").run(aId);
-        console.log(`[TRASH DEBUG] Restored associated legal_documents and files for ID: ${aId}`);
+        debugLog(`[TRASH DEBUG] Restored associated files for ID: ${aId}`);
 
       } catch (caseErr) {
         console.error("[TrashService] Error updating cases and associated docs for restore:", caseErr);
@@ -892,11 +1149,12 @@ export class TrashService {
 
       // Sync with Firestore
       try {
-        const domain = mapCategoryToDomain(restoredData.category || restoredData.practice_area);
+        const domain = mapCategoryToDomain(activeRecord.category || activeRecord.practice_area);
+        await syncRowToFirestore("erp_records", aId);
         await syncRowToFirestore(`${domain}_cases`, aId);
         await syncRowToFirestore("cases", aId);
         await deleteFromFirestore("recycle_bin", aId);
-        console.log(`[TRASH DEBUG] Synced restored ID ${aId} to Firestore.`);
+        debugLog(`[TRASH DEBUG] Synced restored ID ${aId} to Firestore.`);
       } catch (fsErr) {
         console.error("[TrashService] Firestore sync restore error:", fsErr);
       }
@@ -906,7 +1164,14 @@ export class TrashService {
     try {
       const allErp = SystemDataAccess.getAllRecords();
       for (const erp of allErp) {
-        if (erp.id === resolvedMasterId || erp.masterId === resolvedMasterId || erp.systemId === resolvedMasterId || aliasIds.includes(String(erp.id))) {
+        if (
+          erp.id === resolvedMasterId ||
+          erp.masterId === resolvedMasterId ||
+          erp.systemId === resolvedSystemId ||
+          erp.system_id === resolvedSystemId ||
+          aliasIds.includes(String(erp.id))
+        ) {
+          const baseStatus = erp.status === "TRASHED" ? (erp.previousStatus || "Đang xử lý") : (erp.status || "Đang xử lý");
           SystemDataAccess.saveRecord({
             ...erp,
             deleted: false,
@@ -915,10 +1180,13 @@ export class TrashService {
             deleted_at: null,
             deletedBy: null,
             deleted_by: null,
-            status: "Đang xử lý",
+            status: baseStatus,
             previousStatus: null,
             deleteReason: null
           });
+          const domain = mapCategoryToDomain(erp.category || erp.practice_area);
+          await syncRowToFirestore("erp_records", String(erp.id));
+          await syncRowToFirestore(`${domain}_cases`, String(erp.id));
         }
       }
     } catch (erpUpdErr) {}
@@ -935,7 +1203,7 @@ export class TrashService {
       details: { title: restoredData.title, client: restoredData.client, restoredStatus: restoredData.status }
     });
 
-    console.log(`[TRASH DEBUG] restore process completed successfully for ID: ${stringId}`);
+    debugLog(`[TRASH DEBUG] restore process completed successfully for ID: ${stringId}`);
     return restoredData;
   }
 
@@ -943,32 +1211,58 @@ export class TrashService {
    * Permanent Delete (Recycle Bin / TRASHED -> PERMANENTLY_DELETED)
    */
   static async permanentDelete(id: string, performedBy: string): Promise<boolean> {
-    let stringId = String(id).trim();
-    console.log(`[TRASH DEBUG] permanentDelete called for ID: ${stringId}, performedBy: ${performedBy}`);
+    const requestedId = String(id).trim();
+    let stringId = requestedId;
+    debugLog(`[TRASH DEBUG] permanentDelete called for ID: ${requestedId}, performedBy: ${performedBy}`);
     const now = new Date().toISOString();
+    const allBinRows = db.prepare("SELECT * FROM recycle_bin").all() as any[];
 
-    // Check if it's a file or channel
-    let binRow = db.prepare("SELECT * FROM recycle_bin WHERE id = ? OR master_id = ?").get(stringId, stringId) as any;
+    let binRow = db.prepare(`
+      SELECT * FROM recycle_bin
+      WHERE id = ? OR master_id = ? OR masterId = ? OR systemId = ? OR originalId = ?
+      LIMIT 1
+    `).get(requestedId, requestedId, requestedId, requestedId, requestedId) as any;
     if (!binRow) {
-      const candidates = new Set<string>([stringId]);
-      if (stringId.startsWith("HS-")) {
-        candidates.add(stringId.slice(3));
-        candidates.add(`HS${stringId.slice(3)}`);
-      } else if (stringId.startsWith("HS")) {
-        candidates.add(stringId.slice(2).replace(/^[-]/, ""));
-        candidates.add(`HS-${stringId.slice(2).replace(/^[-]/, "")}`);
-      } else {
-        candidates.add(`HS-${stringId}`);
-        candidates.add(`HS${stringId}`);
-      }
-      for (const candidate of candidates) {
-        binRow = db.prepare("SELECT * FROM recycle_bin WHERE id = ? OR master_id = ?").get(candidate, candidate) as any;
-        if (binRow) {
-          stringId = String(binRow.id);
-          break;
-        }
+      binRow = allBinRows.find((row) => {
+        let data: any = {};
+        try { data = typeof row.data === "string" ? JSON.parse(row.data) : row.data || {}; } catch (e) {}
+        return [row.id, row.master_id, row.masterId, row.systemId, row.originalId, data.id, data.masterId, data.systemId, data.contractId]
+          .some(value => value !== undefined && value !== null && String(value).trim() === requestedId);
+      });
+    }
+
+    let binData: any = {};
+    if (binRow) {
+      try { binData = typeof binRow.data === "string" ? JSON.parse(binRow.data) : binRow.data || {}; } catch (e) {}
+    }
+    const trashedRecord = SystemDataAccess.getAllRecords().find((record: any) => {
+      const matchesId = [record.id, record.masterId, record.systemId, record.contractId, record.authContractId]
+        .some(value => value !== undefined && value !== null && String(value).trim() === requestedId);
+      return matchesId && (record.deleted === true || record.deleted === 1 || record.is_deleted === true || record.is_deleted === 1 || record.status === "TRASHED");
+    });
+    if (trashedRecord) {
+      binData = { ...binData, ...trashedRecord };
+      if (!binRow) {
+        binRow = {
+          id: trashedRecord.id || requestedId,
+          master_id: trashedRecord.masterId || trashedRecord.systemId || requestedId,
+          masterId: trashedRecord.masterId || trashedRecord.systemId || requestedId,
+          systemId: trashedRecord.systemId || requestedId,
+          originalId: trashedRecord.id || requestedId,
+          original_table: "cases",
+          data: JSON.stringify(trashedRecord)
+        };
       }
     }
+
+    if (!binRow) {
+      throw new Error(`Không tìm thấy hồ sơ đã xóa mềm có mã hệ thống ${requestedId}.`);
+    }
+
+    const systemId = this.resolveSystemId(trashedRecord || binData, binRow.systemId || binRow.masterId || binRow.master_id || requestedId);
+    stringId = binRow.original_table === "files" || binRow.original_table === "chat_channels"
+      ? String(binRow.id)
+      : systemId;
 
     if (binRow && binRow.original_table === "chat_channels") {
       let chanData: any = {};
@@ -979,7 +1273,7 @@ export class TrashService {
       db.prepare("DELETE FROM chat_channels WHERE id = ?").run(stringId);
       db.prepare("DELETE FROM chat_channel_members WHERE channel_id = ?").run(stringId);
       db.prepare("DELETE FROM chat_messages WHERE channel_id = ?").run(stringId);
-      db.prepare("DELETE FROM recycle_bin WHERE id = ? OR master_id = ?").run(stringId, stringId);
+      db.prepare("DELETE FROM recycle_bin WHERE id = ? OR master_id = ? OR masterId = ? OR systemId = ? OR originalId = ?").run(stringId, systemId, systemId, systemId, stringId);
 
       this.logAudit({
         action: "PERMANENT_DELETE_CHAT_CHANNEL",
@@ -993,14 +1287,14 @@ export class TrashService {
       });
 
       try {
-        await deleteFromFirestore("recycle_bin", stringId);
+        await deleteFromFirestore("recycle_bin", String(binRow.id));
         await deleteFromFirestore("chat_channels", stringId);
       } catch (e) {}
 
       if (this.io) {
         try {
-          this.io.emit("chat_channel_permanently_deleted", { id: stringId });
-          this.io.emit("recycle_bin_updated", { action: "permanent_delete", id: stringId });
+          this.io.emit("chat_channel_permanently_deleted", { id: stringId, systemId });
+          this.io.emit("recycle_bin_updated", { action: "permanent_delete", id: systemId });
         } catch (e) {}
       }
 
@@ -1013,20 +1307,12 @@ export class TrashService {
         fileData = typeof binRow.data === "string" ? JSON.parse(binRow.data) : binRow.data;
       } catch (e) {}
 
-      // Delete physical file from disk
-      try {
-        const fileRow = db.prepare("SELECT path FROM files WHERE id = ?").get(stringId) as any;
-        const filePath = fileRow?.path || fileData?.path;
-        if (filePath && fs.existsSync(filePath)) {
-          fs.unlinkSync(filePath);
-        }
-      } catch (err) {
-        console.error("[TrashService] Error unlinking physical file:", err);
-      }
+      const fileRow = db.prepare("SELECT path FROM files WHERE id = ?").get(stringId) as any;
+      this.removeUploadedFile(fileRow?.path || fileData?.path);
 
       db.prepare("DELETE FROM files WHERE id = ?").run(stringId);
       db.prepare("DELETE FROM case_text WHERE file_id = ?").run(stringId);
-      db.prepare("DELETE FROM recycle_bin WHERE id = ? OR master_id = ?").run(stringId, stringId);
+      db.prepare("DELETE FROM recycle_bin WHERE id = ? OR master_id = ? OR masterId = ? OR systemId = ? OR originalId = ?").run(stringId, systemId, systemId, systemId, stringId);
 
       this.logAudit({
         action: "PERMANENT_DELETE_FILE",
@@ -1039,41 +1325,60 @@ export class TrashService {
         details: fileData
       });
 
+      await deleteFromFirestore("recycle_bin", String(binRow.id));
       return true;
     }
 
-    // Fetch existing info for audit log and aliases before deletion
-    let existingInfo: any = null;
-    try {
-      existingInfo = SystemDataAccess.getRecordById(stringId);
-    } catch (e) {}
-
-    if (!existingInfo && binRow && binRow.data) {
-      try {
-        existingInfo = typeof binRow.data === "string" ? JSON.parse(binRow.data) : binRow.data;
-      } catch (e) {}
+    // Fetch existing info for audit log and aliases before deletion.
+    let existingInfo: any = trashedRecord || SystemDataAccess.getRecordById(stringId);
+    if (!existingInfo) {
+      existingInfo = SystemDataAccess.getAllRecords().find((record: any) =>
+        [record.systemId, record.masterId, record.id].some(value => value && String(value).trim() === systemId)
+      ) || null;
     }
+    if (!existingInfo) existingInfo = binData;
 
-    const resolvedMasterId = String(
-      existingInfo?.masterId ||
-      existingInfo?.systemId ||
-      existingInfo?.id ||
-      stringId
-    ).trim();
-    console.log(`[TRASH DEBUG] permanentDelete resolvedMasterId: ${resolvedMasterId}`);
-
+    const resolvedMasterId = systemId;
+    const matchingSystemRecords = SystemDataAccess.getAllRecords().filter((record: any) => {
+      const recordSystemId = String(record.systemId ?? record.system_id ?? "").trim();
+      return recordSystemId === systemId;
+    });
     const aliasIdsRaw = Array.from(
       new Set(
         [
+          requestedId,
           stringId,
+          binRow.id ? String(binRow.id) : null,
+          binRow.master_id ? String(binRow.master_id) : null,
+          binRow.masterId ? String(binRow.masterId) : null,
+          binRow.systemId ? String(binRow.systemId) : null,
+          binRow.originalId ? String(binRow.originalId) : null,
           existingInfo?.id ? String(existingInfo.id) : null,
           existingInfo?.systemId ? String(existingInfo.systemId) : null,
+          existingInfo?.masterId ? String(existingInfo.masterId) : null,
           existingInfo?.contractId ? String(existingInfo.contractId) : null,
           existingInfo?.authContractId ? String(existingInfo.authContractId) : null,
-          resolvedMasterId
+          resolvedMasterId,
+          ...matchingSystemRecords.flatMap((record: any) => [
+            record.id,
+            record.masterId,
+            record.master_id,
+            record.contractId,
+            record.authContractId
+          ])
         ].filter(Boolean) as string[]
       )
     );
+    const binRowIds = allBinRows.filter((row) => {
+      let data: any = {};
+      try { data = typeof row.data === "string" ? JSON.parse(row.data) : row.data || {}; } catch (e) {}
+      const identities = [row.id, row.master_id, row.masterId, row.systemId, row.originalId, data.id, data.masterId, data.systemId, data.contractId]
+        .filter(value => value !== undefined && value !== null)
+        .map(value => String(value).trim());
+      return identities.includes(systemId) || identities.some(value => aliasIdsRaw.includes(value));
+    }).map(row => String(row.id));
+    aliasIdsRaw.push(...binRowIds.filter(value => !aliasIdsRaw.includes(value)));
+    debugLog(`[TRASH DEBUG] permanentDelete resolvedMasterId: ${resolvedMasterId}`);
 
     // Expand to include all possible prefix variations (e.g., HS-test-delete-1, test-delete-1, HS001, HS-001)
     const aliasIdsSet = new Set<string>();
@@ -1097,7 +1402,25 @@ export class TrashService {
       }
     }
     const aliasIds = Array.from(aliasIdsSet);
-    console.log("[TRASH DEBUG] List of associated alias IDs to physically delete:", aliasIds);
+    debugLog("[TRASH DEBUG] List of associated alias IDs to physically delete:", aliasIds);
+    const caseCodes = new Set<string>();
+    for (const record of [existingInfo, ...matchingSystemRecords]) {
+      for (const value of [record?.code, record?.caseCode, record?.case_code]) {
+        if (value !== undefined && value !== null && String(value).trim()) caseCodes.add(String(value).trim());
+      }
+    }
+    for (const aliasId of aliasIds) {
+      const caseRow = db.prepare("SELECT code FROM cases WHERE id = ?").get(aliasId) as { code?: string } | undefined;
+      if (caseRow?.code) caseCodes.add(String(caseRow.code).trim());
+    }
+    this.deleteCaseLinkedPaymentData(aliasIds, Array.from(caseCodes));
+    this.redactCaseAuditEntries([...aliasIds, ...caseCodes]);
+
+    for (const binId of binRowIds) {
+      db.prepare("DELETE FROM recycle_bin WHERE id = ?").run(binId);
+    }
+    db.prepare("DELETE FROM recycle_bin WHERE master_id = ? OR masterId = ? OR systemId = ? OR originalId = ?")
+      .run(systemId, systemId, systemId, systemId);
 
     // Delete all related records from recycle_bin table
     db.prepare("DELETE FROM recycle_bin WHERE id = ? OR master_id = ? OR masterId = ? OR systemId = ?").run(
@@ -1117,9 +1440,13 @@ export class TrashService {
       );
       SystemDataAccess.deleteRecord(aId);
       db.prepare("DELETE FROM cases WHERE id = ?").run(aId);
+      const attachedFiles = db.prepare("SELECT id, path FROM files WHERE case_id = ?").all(aId) as Array<{ id: string; path?: string }>;
+      for (const file of attachedFiles) {
+        this.removeUploadedFile(file.path);
+        db.prepare("DELETE FROM case_text WHERE file_id = ?").run(file.id);
+      }
       db.prepare("DELETE FROM files WHERE case_id = ?").run(aId);
       db.prepare("DELETE FROM court_schedule WHERE case_id = ?").run(aId);
-      db.prepare("DELETE FROM tasks WHERE employee_id = ?").run(aId);
       db.prepare("DELETE FROM splits WHERE case_id = ?").run(aId);
       db.prepare("DELETE FROM invoices WHERE case_id = ?").run(aId);
       db.prepare("DELETE FROM finance_transactions WHERE description LIKE ? OR description LIKE ?").run(
@@ -1129,6 +1456,7 @@ export class TrashService {
 
       // Sync deletion to Firestore
       try {
+        await deleteFromFirestore("erp_records", aId);
         await deleteFromFirestore("recycle_bin", aId);
         if (existingInfo) {
           const domain = mapCategoryToDomain(existingInfo.category || existingInfo.practice_area);
@@ -1147,15 +1475,15 @@ export class TrashService {
     this.logAudit({
       action: "PERMANENT_DELETE_CASE",
       entityType: "erp_records",
-      entityId: stringId,
+      entityId: "redacted",
       performedBy: performedBy,
       performedAt: now,
       reason: "Xóa vĩnh viễn hồ sơ khỏi hệ thống",
       result: "SUCCESS",
-      details: existingInfo
+      details: { caseDataErased: true, deletedAliasCount: aliasIds.length }
     });
 
-    console.log(`[TRASH DEBUG] permanentDelete process completed successfully for ID: ${stringId}`);
+    debugLog(`[TRASH DEBUG] permanentDelete process completed successfully for ID: ${stringId}`);
     return true;
   }
 
@@ -1163,11 +1491,22 @@ export class TrashService {
    * Synchronizes soft-deleted items across tables (cases, erp_records) into recycle_bin
    */
   static async syncAndBackfillTrash() {
+    if (this.isPurging) return;
     await this.cleanupExpired(30);
+    if (this.isPurging) return;
 
-    const seenIds = new Set(
-      (db.prepare("SELECT id FROM recycle_bin").all() as any[]).map(r => String(r.id))
-    );
+    const seenIds = new Set<string>();
+    const rememberIdentities = (...records: any[]) => {
+      for (const identity of this.getIdentityValues(...records)) seenIds.add(identity);
+    };
+    const hasSeenIdentity = (...records: any[]) =>
+      this.getIdentityValues(...records).some(identity => seenIds.has(identity));
+
+    for (const row of db.prepare("SELECT * FROM recycle_bin").all() as any[]) {
+      let data: any = {};
+      try { data = typeof row.data === "string" ? JSON.parse(row.data) : row.data || {}; } catch (e) {}
+      rememberIdentities(row, data);
+    }
 
     // Check erp_records
     try {
@@ -1175,8 +1514,7 @@ export class TrashService {
       for (const r of allErp) {
         if (r.deleted === true || r.deleted === 1 || r.status === "TRASHED" || (r as any).is_deleted === true || (r as any).is_deleted === 1) {
           const sId = String(r.id);
-          if (!seenIds.has(sId)) {
-            seenIds.add(sId);
+          if (!hasSeenIdentity(r)) {
             const delAt = r.deletedAt || (r as any).deleted_at || new Date().toISOString();
             const delBy = r.deletedBy || (r as any).deleted_by || "Quản trị viên";
             const delReason = r.deleteReason || (r as any).delete_reason || "Xóa hồ sơ";
@@ -1186,6 +1524,7 @@ export class TrashService {
               INSERT OR REPLACE INTO recycle_bin (id, master_id, original_table, data, deleted_at, deleted_by, reason, previous_status)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             `).run(sId, resolvedMasterId, "erp_records", JSON.stringify(r), delAt, delBy, delReason, prevStatus);
+            rememberIdentities(r, { id: sId, masterId: resolvedMasterId });
           }
         }
       }
@@ -1198,8 +1537,7 @@ export class TrashService {
       const trashedCases = db.prepare("SELECT * FROM cases WHERE is_deleted = 1").all() as any[];
       for (const c of trashedCases) {
         const sId = String(c.id);
-        if (!seenIds.has(sId)) {
-          seenIds.add(sId);
+        if (!hasSeenIdentity(c)) {
           const caseData = {
             id: sId,
             title: c.name || `Hồ sơ ${sId}`,
@@ -1215,6 +1553,7 @@ export class TrashService {
             INSERT OR REPLACE INTO recycle_bin (id, master_id, original_table, data, deleted_at, deleted_by, reason, previous_status)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
           `).run(sId, sId, "cases", JSON.stringify(caseData), c.deleted_at || new Date().toISOString(), c.deleted_by || "Quản trị viên", c.delete_reason || "Xóa hồ sơ", "Đang xử lý");
+          rememberIdentities(c, caseData);
         }
       }
     } catch (e) {}
@@ -1224,8 +1563,7 @@ export class TrashService {
       const trashedChannels = db.prepare("SELECT * FROM chat_channels WHERE is_deleted = 1").all() as any[];
       for (const ch of trashedChannels) {
         const sId = String(ch.id);
-        if (!seenIds.has(sId)) {
-          seenIds.add(sId);
+        if (!hasSeenIdentity(ch)) {
           const chanData = {
             id: sId,
             title: ch.name || `Kênh ${sId}`,
@@ -1246,71 +1584,186 @@ export class TrashService {
             INSERT OR REPLACE INTO recycle_bin (id, master_id, original_table, data, deleted_at, deleted_by, reason, previous_status)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
           `).run(sId, sId, "chat_channels", JSON.stringify(chanData), ch.deleted_at || new Date().toISOString(), ch.deleted_by || "Quản trị viên", ch.delete_reason || "Xóa kênh trò chuyện", "Hoạt động");
+          rememberIdentities(ch, chanData);
         }
       }
     } catch (chanErr) {}
+
+    // Preserve standalone files in the same local recycle-bin source as cases and channels.
+    try {
+      const trashedFiles = db.prepare("SELECT * FROM files WHERE is_deleted = 1").all() as any[];
+      for (const file of trashedFiles) {
+        const fileId = String(file.id);
+        if (hasSeenIdentity(file)) continue;
+        const fileData = {
+          ...file,
+          id: fileId,
+          title: file.filename || `Tệp ${fileId}`,
+          filename: file.filename || "",
+          case_id: file.case_id || "",
+          path: file.path || "",
+          status: "TRASHED",
+          deletedAt: file.deleted_at || new Date().toISOString(),
+          deletedBy: file.deleted_by || "Quản trị viên",
+          deleteReason: file.delete_reason || "Xóa tệp"
+        };
+        db.prepare(`
+          INSERT OR REPLACE INTO recycle_bin (id, original_table, data, deleted_at, deleted_by, reason, previous_status)
+          VALUES (?, 'files', ?, ?, ?, ?, 'Hoạt động')
+        `).run(fileId, JSON.stringify(fileData), fileData.deletedAt, fileData.deletedBy, fileData.deleteReason);
+        rememberIdentities(file, fileData);
+      }
+    } catch (fileErr) {
+      console.error("[TrashService] syncAndBackfillTrash files error:", fileErr);
+    }
   }
 
   /**
    * Empty / purge all items in the recycle bin
    */
   static async emptyTrash(performedBy: string = "Quản trị viên") {
-    const allBins = db.prepare("SELECT id, master_id, masterId, systemId, data FROM recycle_bin").all() as any[];
-    const ids = new Set<string>();
-    const sourceDataById = new Map<string, any>();
+    if (this.isPurging) throw new Error("Thùng rác đang được dọn. Vui lòng thử lại sau.");
+    await this.syncAndBackfillTrash();
+    if (this.isPurging) throw new Error("Thùng rác đang được dọn. Vui lòng thử lại sau.");
+    this.isPurging = true;
 
-    for (const item of allBins) {
-      for (const value of [item.id, item.master_id, item.masterId, item.systemId]) {
-        if (value) ids.add(String(value));
-      }
-      try {
-        const data = typeof item.data === "string" ? JSON.parse(item.data) : item.data;
-        if (data && typeof data === "object") {
-          sourceDataById.set(String(item.id), data);
-        }
-        for (const value of [data?.id, data?.masterId, data?.systemId, data?.contractId, data?.authContractId]) {
+    try {
+      const allBins = db.prepare("SELECT id, master_id, masterId, systemId, original_table, data FROM recycle_bin").all() as any[];
+      const ids = new Set<string>();
+      const sourceDataById = new Map<string, any>();
+      const sourceTableById = new Map<string, string>();
+      const cloudDeletes = new Set<string>();
+
+      for (const item of allBins) {
+        for (const value of [item.id, item.master_id, item.masterId, item.systemId]) {
           if (value) ids.add(String(value));
         }
-      } catch {}
-    }
-
-    const deletedCases = db.prepare("SELECT id FROM cases WHERE is_deleted = 1").all() as any[];
-    deletedCases.forEach((row) => ids.add(String(row.id)));
-    const deletedRecords = db.prepare("SELECT id FROM erp_records WHERE json_extract(data, '$.deleted') IN (1, true) OR json_extract(data, '$.is_deleted') IN (1, true) OR json_extract(data, '$.status') = 'TRASHED'").all() as any[];
-    deletedRecords.forEach((row) => ids.add(String(row.id)));
-
-    for (const id of ids) {
-      SystemDataAccess.deleteRecord(id);
-      db.prepare("DELETE FROM cases WHERE id = ?").run(id);
-      db.prepare("DELETE FROM files WHERE case_id = ?").run(id);
-      db.prepare("DELETE FROM court_schedule WHERE case_id = ?").run(id);
-      db.prepare("DELETE FROM recycle_bin WHERE id = ? OR master_id = ? OR masterId = ? OR systemId = ?").run(id, id, id, id);
-      try {
-        const sourceData = sourceDataById.get(String(id)) ?? {};
-        const domain = mapCategoryToDomain(sourceData?.category || sourceData?.practice_area);
-        await deleteFromFirestore("recycle_bin", id);
-        await deleteFromFirestore("erp_records", id);
-        await deleteFromFirestore("cases", id);
-        await deleteFromFirestore(`${domain}_cases`, id);
-      } catch (syncError) {
-        console.error("[TrashService] Failed to remove purged item from Firestore:", id, syncError);
+        sourceTableById.set(String(item.id), String(item.original_table || "cases"));
+        try {
+          const data = typeof item.data === "string" ? JSON.parse(item.data) : item.data;
+          if (data && typeof data === "object") sourceDataById.set(String(item.id), data);
+          for (const value of [data?.id, data?.masterId, data?.systemId, data?.contractId, data?.authContractId]) {
+            if (value) ids.add(String(value));
+          }
+        } catch {}
       }
-    }
 
-    const remaining = db.prepare("SELECT COUNT(*) AS count FROM recycle_bin").get() as { count: number };
-    db.prepare("DELETE FROM recycle_bin").run();
-    this.io?.emit("recycle_bin_updated", { action: "empty_all" });
-    this.logAudit({
-      action: "EMPTY_RECYCLE_BIN",
-      entityType: "recycle_bin",
-      entityId: "all",
-      performedBy,
-      performedAt: new Date().toISOString(),
-      reason: "Dọn sạch toàn bộ thùng rác hệ thống",
-      result: "SUCCESS",
-      details: { deletedIds: Array.from(ids), remainingBeforeCleanup: remaining.count }
-    });
-    return allBins.length;
+      const addIds = (rows: any[]) => rows.forEach(row => row.id && ids.add(String(row.id)));
+      addIds(db.prepare("SELECT id FROM cases WHERE is_deleted = 1").all() as any[]);
+      addIds(db.prepare("SELECT id FROM files WHERE is_deleted = 1").all() as any[]);
+      addIds(db.prepare("SELECT id FROM chat_channels WHERE is_deleted = 1").all() as any[]);
+      addIds(db.prepare(`
+        SELECT id FROM erp_records
+        WHERE json_extract(data, '$.deleted') IN (1, true)
+          OR json_extract(data, '$.is_deleted') IN (1, true)
+          OR json_extract(data, '$.status') = 'TRASHED'
+      `).all() as any[]);
+
+      const attachedFilesStmt = db.prepare("SELECT id, path FROM files WHERE case_id = ? OR id = ?");
+      const deleteTrashAliases = db.prepare("DELETE FROM recycle_bin WHERE id = ? OR master_id = ? OR masterId = ? OR systemId = ?");
+
+      // Finish local mutations before awaiting optional cloud sync, so a concurrent refresh cannot backfill stale rows.
+      for (const id of ids) {
+        const sourceTable = sourceTableById.get(id);
+        const sourceData = sourceDataById.get(id) ?? {};
+        const caseRow = db.prepare("SELECT code FROM cases WHERE id = ?").get(id) as { code?: string } | undefined;
+        const isCase = sourceTable === "cases" || Boolean(caseRow) || Boolean(SystemDataAccess.getRecordById(id));
+        if (isCase) {
+          const codes = [sourceData.code, sourceData.caseCode, sourceData.case_code, caseRow?.code]
+            .filter((value): value is string => typeof value === "string" && Boolean(value.trim()));
+          this.deleteCaseLinkedPaymentData([id], codes);
+          this.redactCaseAuditEntries([id, ...codes]);
+        }
+
+        const channelExists = db.prepare("SELECT id FROM chat_channels WHERE id = ?").get(id);
+        if (sourceTable === "chat_channels" || channelExists) {
+          db.prepare("DELETE FROM chat_channel_members WHERE channel_id = ?").run(id);
+          db.prepare("DELETE FROM chat_messages WHERE channel_id = ?").run(id);
+          db.prepare("DELETE FROM chat_channels WHERE id = ?").run(id);
+        }
+
+        if (sourceTable === "files") {
+          const file = db.prepare("SELECT path FROM files WHERE id = ?").get(id) as { path?: string } | undefined;
+          this.removeUploadedFile(file?.path || sourceData.path);
+          db.prepare("DELETE FROM files WHERE id = ?").run(id);
+          db.prepare("DELETE FROM case_text WHERE file_id = ?").run(id);
+        }
+
+        for (const file of attachedFilesStmt.all(id, id) as Array<{ id: string; path?: string }>) {
+          this.removeUploadedFile(file.path);
+          db.prepare("DELETE FROM case_text WHERE file_id = ?").run(file.id);
+        }
+        SystemDataAccess.deleteRecord(id);
+        db.prepare("DELETE FROM cases WHERE id = ?").run(id);
+        db.prepare("DELETE FROM files WHERE case_id = ? OR id = ?").run(id, id);
+        db.prepare("DELETE FROM court_schedule WHERE case_id = ?").run(id);
+        db.prepare("DELETE FROM recycle_bin WHERE id = ?").run(id);
+        deleteTrashAliases.run(id, id, id, id);
+
+        cloudDeletes.add(`recycle_bin\u0000${id}`);
+        cloudDeletes.add(`erp_records\u0000${id}`);
+        cloudDeletes.add(`cases\u0000${id}`);
+        if (sourceTable === "files") cloudDeletes.add(`files\u0000${id}`);
+        if (sourceTable === "chat_channels" || channelExists) cloudDeletes.add(`chat_channels\u0000${id}`);
+        const domain = mapCategoryToDomain(sourceData.category || sourceData.practice_area);
+        cloudDeletes.add(`${domain}_cases\u0000${id}`);
+      }
+
+      // Sweep any legacy orphaned soft-delete flags that were not represented by a recycle_bin row.
+      for (const record of SystemDataAccess.getAllRecords()) {
+        if (record.deleted === true || record.deleted === 1 || record.status === "TRASHED" || (record as any).is_deleted === true || (record as any).is_deleted === 1) {
+          SystemDataAccess.deleteRecord(String(record.id));
+        }
+      }
+      for (const row of db.prepare("SELECT id, path FROM files WHERE is_deleted = 1").all() as Array<{ id: string; path?: string }>) {
+        this.removeUploadedFile(row.path);
+        db.prepare("DELETE FROM case_text WHERE file_id = ?").run(row.id);
+        db.prepare("DELETE FROM files WHERE id = ?").run(row.id);
+      }
+      for (const row of db.prepare("SELECT id FROM cases WHERE is_deleted = 1").all() as Array<{ id: string }>) {
+        db.prepare("DELETE FROM cases WHERE id = ?").run(row.id);
+      }
+      for (const row of db.prepare("SELECT id FROM chat_channels WHERE is_deleted = 1").all() as Array<{ id: string }>) {
+        db.prepare("DELETE FROM chat_channel_members WHERE channel_id = ?").run(row.id);
+        db.prepare("DELETE FROM chat_messages WHERE channel_id = ?").run(row.id);
+        db.prepare("DELETE FROM chat_channels WHERE id = ?").run(row.id);
+      }
+
+      db.prepare("DELETE FROM recycle_bin").run();
+      this.io?.emit("recycle_bin_updated", { action: "empty_all" });
+      this.logAudit({
+        action: "EMPTY_RECYCLE_BIN",
+        entityType: "recycle_bin",
+        entityId: "all",
+        performedBy,
+        performedAt: new Date().toISOString(),
+        reason: "Dọn sạch toàn bộ thùng rác hệ thống",
+        result: "SUCCESS",
+        details: { deletedCount: ids.size, itemsBeforePurge: allBins.length }
+      });
+
+      for (const key of cloudDeletes) {
+        const [table, id] = key.split("\u0000");
+        try {
+          await deleteFromFirestore(table, id);
+        } catch (syncError) {
+          console.error("[TrashService] Failed to remove purged item from Firestore:", table, id, syncError);
+        }
+      }
+
+      const remainingBin = (db.prepare("SELECT COUNT(*) AS count FROM recycle_bin").get() as { count: number }).count;
+      const remainingCases = (db.prepare("SELECT COUNT(*) AS count FROM cases WHERE is_deleted = 1").get() as { count: number }).count;
+      const remainingFiles = (db.prepare("SELECT COUNT(*) AS count FROM files WHERE is_deleted = 1").get() as { count: number }).count;
+      const remainingChannels = (db.prepare("SELECT COUNT(*) AS count FROM chat_channels WHERE is_deleted = 1").get() as { count: number }).count;
+      const remainingRecords = SystemDataAccess.getAllRecords().filter(record =>
+        record.deleted === true || record.deleted === 1 || record.status === "TRASHED" || (record as any).is_deleted === true || (record as any).is_deleted === 1
+      ).length;
+      const remaining = remainingBin + remainingCases + remainingFiles + remainingChannels + remainingRecords;
+      if (remaining !== 0) throw new Error(`Dọn rác chưa hoàn tất: còn ${remaining} trạng thái xóa mềm trong SQLite.`);
+      return allBins.length;
+    } finally {
+      this.isPurging = false;
+    }
   }
 
   /**
@@ -1322,6 +1775,15 @@ export class TrashService {
 
     // 2. Fetch all records from recycle_bin table
     const binRows = db.prepare("SELECT * FROM recycle_bin ORDER BY deleted_at DESC").all() as any[];
+    const allErpRecords = SystemDataAccess.getAllRecords();
+    const erpRecordsByIdentity = new Map<string, any>();
+    for (const record of allErpRecords) {
+      for (const value of [record.id, record.masterId, record.systemId, record.contractId, record.authContractId]) {
+        if (value !== undefined && value !== null && String(value).trim()) {
+          erpRecordsByIdentity.set(String(value).trim(), record);
+        }
+      }
+    }
 
     const itemsMap = new Map<string, TrashItem>();
     const seenEntityKeys = new Set<string>();
@@ -1340,13 +1802,24 @@ export class TrashService {
           masterId = this.ensureHsPrefix(resolved, parsed);
         }
 
-        if (seenEntityKeys.has(masterId)) continue;
-        seenEntityKeys.add(masterId);
+        const sourceRecord = isCaseRecord
+          ? [parsed.systemId, parsed.masterId, parsed.id, parsed.contractId, r.systemId, r.master_id, masterId]
+              .map(value => value === undefined || value === null ? "" : String(value).trim())
+              .map(value => erpRecordsByIdentity.get(value))
+              .find(Boolean)
+          : null;
+        const systemId = isCaseRecord
+          ? this.resolveSystemId(sourceRecord || parsed, r.systemId || r.system_id || r.master_id || masterId)
+          : stringId;
+        const stableItemId = isCaseRecord ? systemId : stringId;
+        if (seenEntityKeys.has(stableItemId)) continue;
+        seenEntityKeys.add(stableItemId);
 
-        itemsMap.set(masterId, {
-          id: masterId,
+        itemsMap.set(stableItemId, {
+          id: stableItemId,
+          systemId,
           originalTable: r.original_table || "cases",
-          data: { ...parsed, id: masterId, masterId: masterId, systemId: masterId },
+          data: { ...parsed, id: parsed.id || masterId, masterId, systemId },
           deletedAt: r.deleted_at || parsed.deletedAt || new Date().toISOString(),
           deletedBy: r.deleted_by || parsed.deletedBy || "Chưa rõ",
           reason: r.reason || parsed.deleteReason || "Xóa hồ sơ",
@@ -1363,13 +1836,14 @@ export class TrashService {
       for (const c of trashedCases) {
         const stringId = String(c.id);
         const masterId = this.ensureHsPrefix(stringId, c);
-        if (seenEntityKeys.has(masterId)) continue;
-        seenEntityKeys.add(masterId);
+        const systemId = this.resolveSystemId(c, stringId);
+        if (seenEntityKeys.has(systemId)) continue;
+        seenEntityKeys.add(systemId);
 
         const caseData = {
           id: masterId,
           masterId: masterId,
-          systemId: masterId,
+          systemId,
           title: c.name || `Hồ sơ ${masterId}`,
           client: c.client || "Chưa rõ",
           feeAmount: c.fee || 0,
@@ -1379,8 +1853,9 @@ export class TrashService {
           deleteReason: c.delete_reason || "Xóa hồ sơ",
           practice_area: "tranh_tung"
         };
-        itemsMap.set(masterId, {
-          id: masterId,
+        itemsMap.set(systemId, {
+          id: systemId,
+          systemId,
           originalTable: "cases",
           data: caseData,
           deletedAt: c.deleted_at || new Date().toISOString(),
@@ -1427,6 +1902,38 @@ export class TrashService {
       }
     } catch (chanErr) {}
 
+    // Recover files whose recycle-bin row was lost while their SQLite soft-delete flag remains set.
+    try {
+      const trashedFiles = db.prepare("SELECT * FROM files WHERE is_deleted = 1").all() as any[];
+      for (const file of trashedFiles) {
+        const stringId = String(file.id);
+        if (seenEntityKeys.has(stringId)) continue;
+        seenEntityKeys.add(stringId);
+        const fileData = {
+          ...file,
+          id: stringId,
+          title: file.filename || `Tệp ${stringId}`,
+          filename: file.filename || "",
+          case_id: file.case_id || "",
+          status: "TRASHED",
+          deletedAt: file.deleted_at || new Date().toISOString(),
+          deletedBy: file.deleted_by || "Chưa rõ",
+          deleteReason: file.delete_reason || "Xóa tệp"
+        };
+        itemsMap.set(stringId, {
+          id: stringId,
+          originalTable: "files",
+          data: fileData,
+          deletedAt: fileData.deletedAt,
+          deletedBy: fileData.deletedBy,
+          reason: fileData.deleteReason,
+          previousStatus: "Hoạt động"
+        });
+      }
+    } catch (fileQueryErr) {
+      console.error("[TrashService] listTrash files query error:", fileQueryErr);
+    }
+
     let items = Array.from(itemsMap.values());
     items.sort((a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime());
 
@@ -1439,7 +1946,7 @@ export class TrashService {
       );
     }
 
-    console.log(`[TrashService] Returning ${items.length} trash items`);
+    debugLog(`[TrashService] Returning ${items.length} trash items`);
     return items;
   }
 }

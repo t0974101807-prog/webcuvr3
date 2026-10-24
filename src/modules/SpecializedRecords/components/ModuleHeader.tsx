@@ -59,6 +59,10 @@ export const ModuleHeader: React.FC<ModuleHeaderProps> = ({
         console.error(err);
         if (err.message === "no_data") {
           alert(language === "vi" ? "File không có dữ liệu!" : "File contains no data!");
+        } else if (err.message === "invalid_date") {
+          alert(language === "vi"
+            ? "Ngày trong file không hợp lệ. Vui lòng dùng định dạng DD/MM/YYYY hoặc YYYY-MM-DD."
+            : "The spreadsheet contains an invalid date. Use DD/MM/YYYY or YYYY-MM-DD.");
         } else {
           alert(language === "vi" ? "Đã có lỗi xảy ra khi đọc file!" : "Error parsing file!");
         }

@@ -3,24 +3,26 @@ import { Shield, MessageCircle, FileText, Clock, CheckCircle, AlertCircle, Send,
 import { fetchApi } from '../utils/api';
 import { motion } from 'motion/react';
 import { io, Socket } from 'socket.io-client';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
-import { db } from '../firebase';
 import ClientManagement from './ClientManagement';
 import { useContactSettings } from '../hooks/useContactSettings';
 import DocumentSigning from './DocumentSigning';
 import { useFullscreen } from '../hooks/useFullscreen';
 import { matchesClientRecord } from '../utils/clientRecordLink';
+import { getClientCaseSummary, getClientCaseTitle } from '../utils/clientCasePresentation';
+import { isExternalAccount } from '../utils/accountType';
 
 interface ClientPortalProps {
   user: any;
   onBack: () => void;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export default function ClientPortal({ user, onBack }: ClientPortalProps) {
   const { settings: contactSettings } = useContactSettings();
-  const accountType = String(user?.account_type || user?.accountType || '').toUpperCase();
-  const isExternalUser = accountType === 'CUSTOMER' || accountType === 'PARTNER' || ['client', 'customer', 'partner'].includes(String(user?.role || '').toLowerCase());
-  if (!isExternalUser) {
+  if (!isExternalAccount(user)) {
     return <ClientManagement language="vi" onBack={onBack} />;
   }
 
@@ -43,6 +45,26 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
   const [isBookingAppt, setIsBookingAppt] = useState(false);
 
   const portalId = user?.username || `client_${user?.id}`;
+
+  useEffect(() => {
+    const userId = Number(user?.id);
+    if (!Number.isSafeInteger(userId) || userId <= 0) return;
+
+    const sendPresenceHeartbeat = async () => {
+      try {
+        const response = await fetchApi('/api/clients/presence', { method: 'POST' });
+        if (!response.ok) {
+          throw new Error(`Client presence heartbeat failed: HTTP ${response.status}`);
+        }
+      } catch (error) {
+        console.error('Failed to update client portal presence', error);
+      }
+    };
+
+    void sendPresenceHeartbeat();
+    const intervalId = window.setInterval(() => void sendPresenceHeartbeat(), 20_000);
+    return () => window.clearInterval(intervalId);
+  }, [user?.id]);
 
   const casesTabRef = useRef<HTMLDivElement>(null);
   const messagesTabRef = useRef<HTMLDivElement>(null);
@@ -69,10 +91,20 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
     fetchApi('/api/erp-records')
       .then(res => res.json())
       .then(data => {
-        const records = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
-        if (records.length > 0 || data?.success) {
+        const response = isRecord(data) ? data : undefined;
+        const rawRecords = Array.isArray(data)
+          ? data
+          : Array.isArray(response?.data)
+            ? response.data
+            : [];
+        const records = rawRecords.filter(
+          (record): record is Record<string, unknown> => isRecord(record),
+        );
+        if (records.length > 0 || response?.success) {
           const userCases = records.filter((record) => matchesClientRecord(record, user));
-          const deduplicated = Array.from(new Map(userCases.map(c => [c.systemId || c.id, c])).values());
+          const deduplicated = Array.from(
+            new Map(userCases.map(record => [record.systemId ?? record.id, record])).values(),
+          );
           setCases(deduplicated);
         }
       })
@@ -264,14 +296,14 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
                             <Clock size={14} /> Cập nhật: {c.updatedAt ? new Date(c.updatedAt).toLocaleDateString('vi-VN') : 'Gần đây'}
                           </span>
                         </div>
-                        <h4 className="text-xl font-bold text-slate-900 mb-1">{c.caseName || c.systemId || "Hồ sơ Tư vấn"}</h4>
+                        <h4 className="text-xl font-bold text-slate-900 mb-1">{getClientCaseTitle(c)}</h4>
                         <p className="text-slate-600 text-sm">Luật sư phụ trách: <span className="font-medium text-slate-800">{c.lawyer || c.mainAssignee || 'Đang chờ phân công'}</span></p>
                       </div>
                     </div>
                     
                     <div className="bg-slate-50 p-6 flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
                       <div className="text-sm text-slate-600 max-w-2xl w-full">
-                        <p className="line-clamp-2 mb-4">{c.content || c.background || "Đang trong quá trình thu thập tài liệu và nghiên cứu pháp lý. Vui lòng liên hệ nếu có thông tin bổ sung."}</p>
+                        <p className="line-clamp-2 mb-4">{getClientCaseSummary(c)}</p>
                         
                         {(() => {
                           let clientFiles: any[] = [];
@@ -315,15 +347,15 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
                                       rel="noreferrer"
                                       onClick={async () => {
                                         try {
-                                          await addDoc(collection(db, 'portal_activities'), {
-                                            type: 'document_access',
-                                            clientName: user?.name || 'Khách hàng',
-                                            clientId: user?.username || `client_${user?.id || 'unknown'}`,
-                                            documentTitle: att.name || 'Tài liệu báo cáo',
-                                            timestamp: serverTimestamp()
+                                          await fetchApi('/api/portal-activities/client', {
+                                            method: 'POST',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify({
+                                              documentTitle: att.name || 'Tài liệu báo cáo'
+                                            })
                                           });
                                         } catch (err) {
-                                          console.error("Failed to log document access to Firestore:", err);
+                                          console.error("Failed to log document access:", err);
                                         }
                                       }}
                                       className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 rounded-md text-xs font-medium hover:bg-blue-100 transition-colors whitespace-nowrap self-start sm:self-auto"

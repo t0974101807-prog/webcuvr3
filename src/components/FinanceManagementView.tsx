@@ -7,6 +7,8 @@ import {
 } from "lucide-react";
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Legend, PieChart, Pie, Cell } from "recharts";
 import { fetchApi } from "../utils/api";
+import { mapRoleToDb } from "../utils/role";
+import { formatLocalDateISO } from "../utils/dateFormat";
 
 interface FinanceManagementViewProps {
   language: "vi" | "en";
@@ -41,9 +43,9 @@ export default function FinanceManagementView({
   const [performance, setPerformance] = useState({ revenue: 0, expense: 0, profit: 0 });
 
   // Form States
-  const [txForm, setTxForm] = useState({ type: "thu", amount: "", category: "Phí dịch vụ", description: "", date: new Date().toISOString().split("T")[0] });
-  const [assetForm, setAssetForm] = useState({ name: "", value: "", purchase_date: new Date().toISOString().split("T")[0], description: "" });
-  const [debtForm, setDebtForm] = useState({ debtor_name: "", type: "phai_thu", amount: "", due_date: new Date().toISOString().split("T")[0], status: "chua_thanh_toan", description: "" });
+  const [txForm, setTxForm] = useState({ type: "thu", amount: "", category: "Phí dịch vụ", description: "", date: formatLocalDateISO() });
+  const [assetForm, setAssetForm] = useState({ name: "", value: "", purchase_date: formatLocalDateISO(), description: "" });
+  const [debtForm, setDebtForm] = useState({ debtor_name: "", type: "phai_thu", amount: "", due_date: formatLocalDateISO(), status: "chua_thanh_toan", description: "" });
   const [taxForm, setTaxForm] = useState({ period: "Quý 3", year: "2026", tax_type: "Thuế GTGT (VAT)", amount: "", status: "pending", submission_date: "", notes: "" });
   const [budgetForm, setBudgetForm] = useState({ period: "Tháng 8", year: "2026", budget_amount: "", expected_revenue: "", expected_expense: "", notes: "" });
   
@@ -136,7 +138,7 @@ export default function FinanceManagementView({
             : (language === "vi" ? "Ghi giao dịch thành công!" : "Transaction successfully recorded!")
         );
         setShowAddTx(false);
-        setTxForm({ type: "thu", amount: "", category: "Phí dịch vụ", description: "", date: new Date().toISOString().split("T")[0] });
+        setTxForm({ type: "thu", amount: "", category: "Phí dịch vụ", description: "", date: formatLocalDateISO() });
         fetchData();
       } else {
         alert(data.error || "Error");
@@ -175,7 +177,7 @@ export default function FinanceManagementView({
       });
       if (res.ok) {
         setShowAddAsset(false);
-        setAssetForm({ name: "", value: "", purchase_date: new Date().toISOString().split("T")[0], description: "" });
+        setAssetForm({ name: "", value: "", purchase_date: formatLocalDateISO(), description: "" });
         fetchData();
       }
     } catch (err) {}
@@ -191,7 +193,7 @@ export default function FinanceManagementView({
       });
       if (res.ok) {
         setShowAddDebt(false);
-        setDebtForm({ debtor_name: "", type: "phai_thu", amount: "", due_date: new Date().toISOString().split("T")[0], status: "chua_thanh_toan", description: "" });
+        setDebtForm({ debtor_name: "", type: "phai_thu", amount: "", due_date: formatLocalDateISO(), status: "chua_thanh_toan", description: "" });
         fetchData();
       }
     } catch (err) {}
@@ -372,7 +374,7 @@ export default function FinanceManagementView({
             </div>
           </div>
           <p className="text-xs text-slate-400 mt-3">
-            {language === "vi" ? "Ghi nhận từ dịch vụ pháp lý & giao dịch thu" : "Recorded from services & revenue transactions"}
+            {language === "vi" ? "Từ giao dịch thu hoàn tất và giao dịch ngân hàng đã đối soát; không cộng giá trị hợp đồng chưa thu" : "Completed income and reconciled bank receipts; excludes unpaid contract value"}
           </p>
         </div>
 
@@ -612,7 +614,7 @@ export default function FinanceManagementView({
                             )}
                           </td>
                           <td className="p-3 text-right">
-                            {tx.status === "pending_approval" && (user?.role === "director" || user?.role === "Giám đốc" || user?.role === "admin" || user?.role === "accountant" || user?.role === "Kế toán") ? (
+                            {tx.status === "pending_approval" && ["director", "admin", "accountant", "deputyDirector"].includes(mapRoleToDb(user?.role)) ? (
                               <div className="flex items-center justify-end gap-1.5">
                                 <button
                                   onClick={() => handleApproveTx(tx.id, "approve")}
@@ -960,7 +962,7 @@ export default function FinanceManagementView({
                           </td>
                           <td className="p-3 text-right">
                             <div className="flex justify-end gap-1.5">
-                              {so.status === "pending_approval" && (user?.role === "director" || user?.role === "Giám đốc" || user?.role === "admin" || user?.role === "accountant" || user?.role === "Kế toán") && (
+                              {so.status === "pending_approval" && ["director", "admin", "accountant", "deputyDirector"].includes(mapRoleToDb(user?.role)) && (
                                 <button
                                   onClick={() => handleApproveSalaryOrder(so.id)}
                                   className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg transition text-[10px]"
