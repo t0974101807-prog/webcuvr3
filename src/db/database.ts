@@ -1,37 +1,19 @@
-import Database from "better-sqlite3";
 import fs from "fs";
+import path from "node:path";
 import bcrypt from "bcrypt";
 import { findUniqueQaStaff } from "../utils/qualityAssurance";
+import { openSqliteDatabase } from "../utils/sqliteDatabase";
+import { resolveSqliteDatabasePath } from "../utils/sqliteDatabasePath";
 
-// In Cloud Run or production environments without a writable volume, we must write to /tmp
-const dbPath = process.env.NODE_ENV === "production" ? "/tmp/lawfirm.db" : "lawfirm.db";
+const dbPath = resolveSqliteDatabasePath();
+fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
-let db: Database.Database;
-try {
-  db = new Database(dbPath);
-  db.pragma('journal_mode = WAL');
-  db.pragma('synchronous = NORMAL');
-  db.pragma('temp_store = MEMORY');
-  db.pragma('cache_size = 10000');
-} catch (err: any) {
-  if (err && err.message && (err.message.includes("malformed") || err.message.includes("corrupt"))) {
-    console.error("Database disk image is malformed or corrupt. Deleting and recreating...", err);
-    try {
-      if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath);
-      if (fs.existsSync(`${dbPath}-wal`)) fs.unlinkSync(`${dbPath}-wal`);
-      if (fs.existsSync(`${dbPath}-shm`)) fs.unlinkSync(`${dbPath}-shm`);
-    } catch (unlinkErr) {
-      console.error("Failed to delete corrupt database files:", unlinkErr);
-    }
-    db = new Database(dbPath);
-    db.pragma('journal_mode = WAL');
-    db.pragma('synchronous = NORMAL');
-    db.pragma('temp_store = MEMORY');
-    db.pragma('cache_size = 10000');
-  } else {
-    throw err;
-  }
-}
+const db = openSqliteDatabase(dbPath, [
+  'journal_mode = WAL',
+  'synchronous = NORMAL',
+  'temp_store = MEMORY',
+  'cache_size = 10000',
+]);
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS employees(id TEXT, name TEXT, position TEXT, salary INTEGER, dependents INTEGER);

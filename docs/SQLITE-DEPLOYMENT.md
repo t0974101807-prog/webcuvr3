@@ -5,6 +5,18 @@ backend instance against the persistent data volume; do not scale the backend
 or run the worker as a second copy of the server. PostgreSQL and Redis variables
 in `.env.example` are legacy and are not connected to the application.
 
+The main database and domain databases now resolve their storage location from
+`SQLITE_DATA_DIR`; the main database also honors `SQLITE_DB_PATH`. Database
+open failures are fail-closed and do not delete or recreate existing files.
+
+> **Existing deployment migration gate:** older production code ignored
+> `SQLITE_DATA_DIR` for the main database and used `/tmp/lawfirm.db`; domain
+> databases used `/tmp/data`. Before deploying the corrected path behavior,
+> stop writes, take a verified backup, and reconcile/migrate every database and
+> uploaded file into the durable volume. There is no automatic migration from
+> those legacy paths. Do not approve a deployment that starts against an empty
+> `/app/data` volume in place of existing business data.
+
 ## Dual-site target: not implemented
 
 The requested target is an on-premises server and a company-controlled VPS,

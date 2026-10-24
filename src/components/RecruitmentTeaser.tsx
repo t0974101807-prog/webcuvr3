@@ -2,8 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { Briefcase, MapPin, Clock, Coins, ArrowRight, Heart, Users, Award, Loader2 } from 'lucide-react';
 import { navigateTo, fetchApi } from '../utils/api';
-import { db } from '../firebase';
-import { collection, getDocs } from 'firebase/firestore';
 
 export default function RecruitmentTeaser() {
   const [jobs, setJobs] = useState<any[]>([]);
@@ -15,39 +13,16 @@ export default function RecruitmentTeaser() {
       setLoading(true);
       let loadedJobs: any[] = [];
 
-      // 1. Fetch directly from Firestore 'recruitment' collection
       try {
-        const querySnap = await getDocs(collection(db, 'recruitment'));
-        if (!querySnap.empty) {
-          querySnap.forEach((doc) => {
-            const data = doc.data();
-            loadedJobs.push({
-              id: doc.id,
-              title: data.title,
-              location: data.location,
-              type: data.type || "Toàn thời gian",
-              salary: data.salary || "Thỏa thuận",
-              description: data.description || ""
-            });
-          });
+        const res = await fetchApi(`/api/recruitment?t=${Date.now()}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) loadedJobs = data;
+        } else {
+          throw new Error(`Recruitment request failed with status ${res.status}`);
         }
       } catch (err) {
-        console.warn("Firestore recruitment fetch attempt:", err);
-      }
-
-      // 2. If Firestore is empty or errored, fetch from API endpoint
-      if (loadedJobs.length === 0) {
-        try {
-          const res = await fetchApi(`/api/recruitment?t=${Date.now()}`);
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data)) {
-              loadedJobs = data;
-            }
-          }
-        } catch (err) {
-          console.error('Failed to fetch recruitment positions for teaser', err);
-        }
+        console.error('Failed to fetch recruitment positions for teaser', err);
       }
 
       if (isMounted) {

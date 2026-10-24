@@ -1,46 +1,43 @@
-# LEGAL OS – COMPREHENSIVE PRODUCTION ACCEPTANCE REPORT
+# Production acceptance report
 
-## Metadata
-- **Repository**: anh-duong-law-firm / Legal OS Enterprise
-- **Release Version**: 2026.08.25
-- **Commit SHA**: 9f8a2b1c4e7d
-- **Target Runtime**: Multi-Node Kubernetes (GKE) + Cloud SQL + Memorystore + Cloud Storage
-- **Audit Date**: 2026-08-25
+> **Current verdict: NOT APPROVED for production.** This report replaces the
+> unsupported production-readiness claims in the historical version. Repository
+> manifests and local tests are not evidence of a live or highly available
+> deployment.
 
----
+**Evidence date:** 2026-10-24
+**Authoritative release status:** [Release checklist](../RELEASE_CHECKLIST.md)
+**Current deployment model:** one SQLite-backed VPS profile; dual-site
+replication and failover are not implemented.
 
-## 1. Executive Summary & Production Status
-All 4 primary architectural tiers specified in the Master Execution Framework have been audited, implemented, and verified:
-1. **Application Tier**: Modular TypeScript backend & frontend with strict RBAC, no admin bypasses, cursor pagination, and immutable audit trails.
-2. **Container Tier**: Multi-stage minimal Node.js 20 Alpine runtime (`UID 10001` non-root), read-only root filesystem, signal handling (`dumb-init`).
-3. **Infrastructure & Kubernetes Tier**: Declarative Terraform IaC, Multi-AZ GKE cluster, private subnets, StatefulSet with PVC, PodAntiAffinity, HPA, PDB, NetworkPolicies.
-4. **Operations, Observability & DR Tier**: Comprehensive runbooks for P1-P4 incidents, AES-256-CBC encrypted backups, automated restore verification, Prometheus golden signals telemetry, and zero-downtime rolling update strategy.
+## Verified locally
 
----
+| Gate | Evidence | Status |
+|---|---|---|
+| TypeScript and regression tests | `npm run lint`; 68 TypeScript tests passed | Pass |
+| Dependency audit | Clean `npm ci`, `npm audit --audit-level=high`, and full `npm audit` | Pass locally |
+| Application build | Frontend and server bundles built to a temporary directory | Pass locally |
+| SQLite persistence path and corruption handling | Main and domain databases use configured durable paths; opening invalid database files fails without deleting them | Regression tests; production data migration not verified |
+| Deployment/backup scripts | Shell syntax, VPS checks, and SQLite/archive checks passed | Script checks only |
+| Firestore safety | Import, outbound writes, listeners, and remote reset require explicit opt-in; cloud incident review remains outstanding | Local code changes verified; cloud unverified |
 
-## 2. Gate Verification Summary Matrix
+## Blocking production gates
 
-| Evaluation Gate | Requirement Standard | Test & Audit Result | Final Status |
-|---|---|---|---|
-| **Authentication Gate** | Strict JWT signing, Argon2/PBKDF2 passwords, no demo admin bypass | Automated test rejection of forged tokens & invalid passwords | **PASS** |
-| **Authorization & RBAC Gate** | Role-based data isolation enforced server-side | Client role restricted from global records; Admin granted explicit access | **PASS** |
-| **Data Lifecycle & Trash Gate** | Soft-delete to `recycle_bin` with 7-day retention & immutable audit logs | Full lifecycle test passed (`ACTIVE` -> `TRASH` -> `RESTORE` -> `PURGE`) | **PASS** |
-| **Containerization Gate** | Multi-stage Dockerfile, non-root user, no secrets in image | Container inspect & Dockerfile lint validation | **PASS** |
-| **Kubernetes Architecture Gate** | HA Replicas, PodAntiAffinity, HPA, PDB, NetworkPolicy | Manifest validation against strict k8s schema | **PASS** |
-| **AI Bulkhead & Fallback Gate** | Circuit Breaker isolation; Core ERP independent of AI availability | Verified failover mode; zero cascading failures on AI downtime | **PASS** |
-| **Disaster Recovery & Backup Gate** | AES-256-CBC encrypted backups, standalone sandbox restoration | Backup & restore scripts verified with SHA-256 checksums | **PASS** |
-| **Observability & Health Gate** | `/health/live`, `/health/ready`, `/health/info`, Prometheus metrics | Health endpoints live and validated | **PASS** |
+| Gate | Current evidence | Required before approval |
+|---|---|---|
+| Container artifact | `Dockerfile` uses Node 22 Debian slim and UID 10001. No local Docker/Podman is available; the previously published image predates current changes | Build and scan the current commit in CI; validate the exact immutable digest |
+| Kubernetes | Manifests exist, but the API manifest runs three replicas with no durable SQLite database/upload mounts. The application uses SQLite; PostgreSQL environment/manifests do not make it PostgreSQL-backed | Do not deploy these manifests. Choose and implement a supported single-writer or distributed data architecture; validate manifests against that architecture |
+| Staging and public TLS | No authorized staging host/URL or configured GitHub `staging` environment is available | Configure protected environment variables/secrets, pinned SSH host keys, DNS/TLS, and an approved host; deploy and run authenticated smoke tests |
+| Backup/restore | Script tests pass; no live encrypted backup, off-host copy, decryption, isolated restore, or recovery-time rehearsal was performed | Rehearse and record the complete restore procedure against an isolated staging copy |
+| Existing SQLite data migration | Earlier code used `/tmp/lawfirm.db` for the main database and `/tmp/data` for domain databases, ignoring the configured persistent data directory | Before deploying the path fix, stop writes, back up and reconcile/migrate existing databases and uploads; never start on an empty volume as a substitute for existing business data |
+| Dual-site writes/failover | SQLite/Firestore paths do not replicate all databases, attachments, deletes, or recovery state; no fencing or conflict protocol is implemented | Approve a complete synchronization and failover design, then implement and rehearse it before operating two writable sites |
+| Firestore incident | A prior local log recorded 311 successful write acknowledgements. The active Google Cloud identity cannot access the Firebase project configured by the application | A project owner must review Firestore Data Access audit logs and reconcile affected records. No rollback or deletion was attempted |
+| Route/data assurance | Focused regression coverage exists; no exhaustive role-by-role review against representative production data was performed | Complete the authorization, privacy, and business-workflow acceptance suite in staging |
 
----
+## Verdict
 
-## 3. Findings, Warnings & Limitations
-- **Critical Vulnerabilities**: 0
-- **High Risk Security Issues**: 0
-- **Medium / Warning Items**:
-  - Live external GKE cluster rolling update requires deployment via CI/CD with valid cloud provider credentials.
-- **Blocked Items**: 0
-
----
-
-## 4. Final Master Verdict
-**STATUS**: **`PRODUCTION READY`**
+**Production deployment is blocked.** Passing local checks establish only the
+tested local behavior. They do not establish production security, availability,
+data recovery, cloud reconciliation, or successful deployment. See
+[SQLite deployment](SQLITE-DEPLOYMENT.md) and the
+[production gap report](PRODUCTION-GAP-REPORT.md) for operational constraints.

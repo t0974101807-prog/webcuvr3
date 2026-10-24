@@ -43,6 +43,7 @@ import { setPaymentSocketServer } from "./modules/payment/payment.socket";
 import { TrashService } from "./services/trash.service";
 import { retryFirestoreSync } from "./db/firestore-sync";
 import { domainRecordEvents } from "./domain/events/domainRecordEvents";
+import { verifyDatabaseReadiness } from "./utils/databaseReadiness";
 
 const app = express();
 app.set('trust proxy', 1);
@@ -224,17 +225,15 @@ app.get("/health/live", (req, res) => {
 app.get("/health/ready", (req, res) => {
   // Readiness probe: checks core database availability
   try {
-    const isDbAlive = db ? true : false;
-    if (isDbAlive) {
-      return res.status(200).json({ 
-        status: "ready", 
-        database: "connected",
-        memory: process.memoryUsage().heapUsed 
-      });
-    }
-    return res.status(503).json({ status: "degraded", error: "Database not ready" });
+    verifyDatabaseReadiness(db);
+    return res.status(200).json({
+      status: "ready",
+      database: "connected",
+      memory: process.memoryUsage().heapUsed,
+    });
   } catch (err: any) {
-    return res.status(503).json({ status: "degraded", error: err.message });
+    console.error("Readiness database check failed:", err);
+    return res.status(503).json({ status: "degraded", error: "Database not ready" });
   }
 });
 app.get("/health/info", (req, res) => {

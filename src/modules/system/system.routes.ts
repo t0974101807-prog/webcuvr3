@@ -1170,10 +1170,10 @@ router.get("/memory/events", requireSystemMonitorAccess, (req: any, res: any) =>
 // Endpoint to reset and clear all simulated / mock data
 router.post("/reset-mock-data", requirePermission("manageUsers"), async (req, res) => {
   try {
-    // 1. Clear all documents in Firestore collections
+    let firestoreCleared = false;
     try {
       const { clearAllFirestoreCollections } = await import("../../db/firestore-sync");
-      await clearAllFirestoreCollections();
+      firestoreCleared = await clearAllFirestoreCollections();
     } catch (fsErr: any) {
       console.warn("Failed to clear some or all Firestore collections:", fsErr.message);
     }
@@ -1234,7 +1234,13 @@ router.post("/reset-mock-data", requirePermission("manageUsers"), async (req, re
       }
     } catch(se) {}
 
-    res.json({ success: true, message: "Tất cả dữ liệu mô phỏng trên Local và Cloud đã được xóa thành công." });
+    res.json({
+      success: true,
+      firestoreCleared,
+      message: firestoreCleared
+        ? "Dữ liệu mô phỏng trên Local và Firestore đã được xóa."
+        : "Dữ liệu mô phỏng trên Local đã được xóa; Firestore được giữ nguyên hoặc chưa xóa đầy đủ.",
+    });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }
