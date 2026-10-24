@@ -4,6 +4,7 @@ import bcrypt from "bcrypt";
 import { findUniqueQaStaff } from "../utils/qualityAssurance";
 import { openSqliteDatabase } from "../utils/sqliteDatabase";
 import { resolveSqliteDatabasePath } from "../utils/sqliteDatabasePath";
+import { ensureUniqueRecordIdentities } from "../utils/sqliteSyncIdentity";
 
 const dbPath = resolveSqliteDatabasePath();
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -2237,6 +2238,21 @@ const SYNCED_TABLES = [
   "quality_assurance_evaluations",
   "call_events"
 ];
+
+if (process.env.MULTISITE_SYNC_IDENTITY_MIGRATION === "true") {
+  const identityColumnsByTable: Record<string, string[]> = {
+    splits: ["case_id", "employee_id"],
+    payrolls: ["employee_id"],
+    case_text: ["file_id"],
+    role_permissions: ["role"],
+    contact_settings: ["key"],
+    call_events: ["event_id"],
+  };
+  const identities = Object.fromEntries(
+    SYNCED_TABLES.map(tableName => [tableName, identityColumnsByTable[tableName] || ["id"]])
+  );
+  ensureUniqueRecordIdentities(db, identities);
+}
 
 // Initialize table and triggers for real-time sync tracking
 try {

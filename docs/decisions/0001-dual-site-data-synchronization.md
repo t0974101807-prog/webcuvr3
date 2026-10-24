@@ -43,8 +43,11 @@ implementation can safely claim to satisfy the target.
 
 1. Define and backfill stable unique identities for every replicated row.
    Existing tables such as `employees`, `clients`, and `cases` do not declare
-   primary-key constraints, so idempotent replay and conflict targeting need a
-   schema/data migration plan.
+   primary-key constraints. The opt-in `MULTISITE_SYNC_IDENTITY_MIGRATION`
+   validates the current Firestore-synced table identities and adds unique
+   indexes only when existing rows are unambiguous; it aborts without changing
+   rows on missing or duplicate identities. Tables outside that list still need
+   an identity inventory before multi-site replication.
 2. Define delete/tombstone retention and how a deleted row is prevented from
    being resurrected by a stale replica.
 3. Define atomicity and conflict policy for uploaded files and their database

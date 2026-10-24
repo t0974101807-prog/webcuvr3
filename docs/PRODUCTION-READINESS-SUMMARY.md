@@ -8,7 +8,7 @@
 
 ## What is verified
 
-- Local TypeScript check, 68 TypeScript tests, and frontend/server builds pass.
+- Local TypeScript check, 72 TypeScript tests, and frontend/server builds pass.
 - Clean dependency installation and complete npm audit report zero known
   vulnerabilities at the time of the local check.
 - The supported VPS profile is a single backend using durable local SQLite and
@@ -16,6 +16,9 @@
   automated checks.
 - SQLite path resolution now honors the configured persistent volume, and a
   failed database open no longer deletes or recreates the existing file.
+- A separate opt-in migration validates identities in the current Firestore
+  sync table set and creates unique indexes only when existing rows are
+  unambiguous; it does not enable replication.
 - Firestore synchronization operations are opt-in and disabled by default.
 
 ## What is not verified or not implemented

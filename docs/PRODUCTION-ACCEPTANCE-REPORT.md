@@ -14,10 +14,10 @@ replication and failover are not implemented.
 
 | Gate | Evidence | Status |
 |---|---|---|
-| TypeScript and regression tests | `npm run lint`; 68 TypeScript tests passed | Pass |
+| TypeScript and regression tests | `npm run lint`; 72 TypeScript tests passed | Pass |
 | Dependency audit | Clean `npm ci`, `npm audit --audit-level=high`, and full `npm audit` | Pass locally |
 | Application build | Frontend and server bundles built to a temporary directory | Pass locally |
-| SQLite persistence path and corruption handling | Main and domain databases use configured durable paths; opening invalid database files fails without deleting them | Regression tests; production data migration not verified |
+| SQLite persistence path and corruption handling | Main and domain databases use configured durable paths; opening invalid database files fails without deleting them; opt-in identity migration passes against a clean seeded schema and rejects ambiguous identity fixtures | Regression tests; production data migration not verified |
 | Deployment/backup scripts | Shell syntax, VPS checks, and SQLite/archive checks passed | Script checks only |
 | Firestore safety | Import, outbound writes, listeners, and remote reset require explicit opt-in; cloud incident review remains outstanding | Local code changes verified; cloud unverified |
 

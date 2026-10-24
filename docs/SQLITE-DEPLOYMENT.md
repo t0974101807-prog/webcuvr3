@@ -17,6 +17,11 @@ open failures are fail-closed and do not delete or recreate existing files.
 > those legacy paths. Do not approve a deployment that starts against an empty
 > `/app/data` volume in place of existing business data.
 
+`MULTISITE_SYNC_IDENTITY_MIGRATION=true` runs a transactional validation/index
+migration for the current Firestore-synced tables only. It does not enable
+replication. Run it only on a verified backup and staging copy; it aborts on
+missing or duplicate identities without rewriting rows.
+
 ## Dual-site target: not implemented
 
 The requested target is an on-premises server and a company-controlled VPS,
