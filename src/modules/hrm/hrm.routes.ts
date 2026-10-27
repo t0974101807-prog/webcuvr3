@@ -15,6 +15,8 @@ import { validatePayrollImport, type PayrollImportRow } from "./payrollImport";
 import { validateLeaveRequest } from "./leaveRequest";
 import bcrypt from "bcrypt";
 import { validatePassword } from "../../utils/password";
+import { syncRowToFirestore } from "../../db/firestore-sync";
+import { canCreateElevatedHrRole, canViewPayroll, isAllowedHrCreatedRole } from "../../utils/hrPermissions";
 
 const router = Router();
 const requireHrManage = (req: any, res: any, next: any) => {
@@ -47,21 +49,20 @@ const requireHrRead = (req: any, res: any, next: any) => {
 const requirePayrollRead = (req: any, res: any, next: any) => {
   auth(req, res, () => {
     const role = mapRoleToDb(req.user?.role || req.session?.user?.role || '');
-    if (role === 'hr_admin') {
-      return res.status(403).json({ success: false, error: 'Vai trò Hành chính nhân sự không có quyền truy cập bảng lương.' });
-    }
     const permissions = db.prepare('SELECT manageUsers, manageFinance FROM role_permissions WHERE role = ?').get(role) as any;
-    const canViewAll = Boolean(permissions?.manageUsers || permissions?.manageFinance) || ['admin', 'director', 'deputyDirector', 'controller', 'accountant', 'prosecutor'].includes(role);
-    if (canViewAll) {
-      req.hrCanViewAll = true;
+    if (!canViewPayroll(role, permissions)) {
+      if (role === "hr_admin") {
+        return res.status(403).json({ success: false, error: 'Vai trò Hành chính nhân sự không có quyền truy cập bảng lương.' });
+      }
+      const requestedEmployee = req.query.employee_id || req.query.employeeId || req.body?.employee_id;
+      if (requestedEmployee && String(requestedEmployee) !== String(req.user?.id)) {
+        return res.status(403).json({ success: false, error: 'Bạn không có quyền xem bảng lương của người khác.' });
+      }
+      req.hrCanViewAll = false;
+      req.query.employee_id = String(req.user?.id || '');
       return next();
     }
-    const requestedEmployee = req.query.employee_id || req.query.employeeId || req.body?.employee_id;
-    if (requestedEmployee && String(requestedEmployee) !== String(req.user?.id)) {
-      return res.status(403).json({ success: false, error: 'Bạn không có quyền xem bảng lương của người khác.' });
-    }
-    req.hrCanViewAll = false;
-    req.query.employee_id = String(req.user?.id || '');
+    req.hrCanViewAll = true;
     return next();
   });
 };
@@ -166,6 +167,9 @@ router.get("/dashboard", requirePermission("manageUsers"), (req: any, res: any) 
    ========================================================================== */
 router.get("/employees", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
+    const role = mapRoleToDb(req.user?.role || req.session?.user?.role || "");
+    const permissions = db.prepare("SELECT manageUsers, manageFinance FROM role_permissions WHERE role = ?").get(role) as any;
+    const canReadPayroll = canViewPayroll(role, permissions);
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
 
@@ -194,13 +198,17 @@ router.get("/employees", requirePermission("manageUsers"), (req: any, res: any) 
     }
 
     // Enrich with employee code, department, QR, face/finger ID
-    const enriched = employees.map((emp: any) => ({
-      ...emp,
-      branch: normalizeBranchName(emp.branch),
-      employee_code: emp.staff_code || null,
-      department_id: emp.practice_areas || null,
-      erp_account: emp.username || null
-    }));
+    const enriched = employees.map((emp: any) => {
+      const { salary, bonus, ...profile } = emp;
+      return {
+        ...(canReadPayroll ? { salary, bonus } : {}),
+        ...profile,
+        branch: normalizeBranchName(emp.branch),
+        employee_code: emp.staff_code || null,
+        department_id: emp.practice_areas || null,
+        erp_account: emp.username || null
+      };
+    });
 
     if (limit !== null) {
       res.json({
@@ -220,24 +228,71 @@ router.get("/employees", requirePermission("manageUsers"), (req: any, res: any) 
   }
 });
 
-router.post("/employees", requirePermission("manageUsers"), (req: any, res: any) => {
+router.post("/employees", requirePermission("manageUsers"), async (req: any, res: any) => {
   try {
-    const { username, name, role, title, branch, salary, phone, email, dob, gender, address, department, password } = req.body;
+    const { username, name, role, title, branch, salary, bonus, phone, email, dob, gender, address, department, password } = req.body || {};
+    const normalizedEmail = typeof email === "string" ? email.trim() : "";
+    const normalizedName = typeof name === "string" ? name.trim() : "";
+    const normalizedUsername = typeof username === "string" && username.trim()
+      ? username.trim()
+      : normalizedEmail.split("@")[0];
+    if (!normalizedName || !normalizedEmail || !normalizedEmail.includes("@") || !normalizedUsername) {
+      return res.status(400).json({ success: false, error: "Vui lòng nhập họ tên, email và tên đăng nhập hợp lệ." });
+    }
     const passwordError = validatePassword(typeof password === "string" ? password : "");
     if (passwordError) {
       return res.status(400).json({ success: false, error: passwordError });
     }
+    const actorRole = mapRoleToDb(req.user?.role || req.session?.user?.role || "");
+    const actorPermissions = db.prepare("SELECT manageUsers, manageFinance FROM role_permissions WHERE role = ?").get(actorRole) as any;
+    const requestedRole = mapRoleToDb(typeof role === "string" && role.trim() ? role : "lawyer");
+    if (requestedRole === "admin" || (
+      !canCreateElevatedHrRole(actorRole, actorPermissions) &&
+      !isAllowedHrCreatedRole(requestedRole)
+    )) {
+      return res.status(403).json({ success: false, error: "Bạn không có quyền tạo tài khoản với vai trò này." });
+    }
+    const canSetSalary = canViewPayroll(actorRole, actorPermissions);
+    const salaryValue = canSetSalary ? String(salary ?? "0") : "0";
+    const bonusValue = canSetSalary ? String(bonus ?? "0") : "0";
     const staff_code = req.body.staff_code || `NV-${Math.floor(1000 + Math.random() * 9000)}`;
     const start_date = req.body.start_date || new Date().toISOString().split("T")[0];
     const contract_type = req.body.contract_type || "HĐLĐ 12-36 tháng";
+    const normalizedBranch = typeof branch === "string" && branch.trim() ? normalizeBranchName(branch) : null;
 
     const stmt = db.prepare(`
-      INSERT INTO users (username, password, name, role, title, staff_code, branch, start_date, contract_type, salary, phone, email, dob, gender, address, practice_areas)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO users (username, password, name, role, title, staff_code, branch, start_date, contract_type, salary, bonus, phone, email, dob, gender, address, practice_areas, account_type)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'INTERNAL')
     `);
-    const info = stmt.run(username || email.split("@")[0], bcrypt.hashSync(password, 12), name, role || "lawyer", title || "Luật sư", staff_code, branch || "Trụ sở chính", start_date, contract_type, salary || 20000000, phone, email, dob, gender, address, department);
+    const info = stmt.run(
+      normalizedUsername,
+      bcrypt.hashSync(password, 12),
+      normalizedName,
+      requestedRole,
+      title || "Luật sư",
+      staff_code,
+      normalizedBranch,
+      start_date,
+      contract_type,
+      salaryValue,
+      bonusValue,
+      phone || null,
+      normalizedEmail,
+      dob || null,
+      gender || null,
+      address || null,
+      department || null
+    );
 
-    res.json({ success: true, id: info.lastInsertRowid, staff_code });
+    const userId = Number(info.lastInsertRowid);
+    await syncRowToFirestore("users", userId);
+    try {
+      const io = req.app.get("io");
+      if (io) io.emit("users_updated");
+    } catch (error) {
+      console.error("[HRM] Failed to emit users_updated:", error);
+    }
+    res.json({ success: true, id: userId, staff_code });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }
