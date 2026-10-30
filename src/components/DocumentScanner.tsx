@@ -341,7 +341,7 @@ export default function DocumentScanner() {
       {/* Title Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4 gap-4">
         <div>
-          <h2 className="text-xl font-bold flex items-center gap-2 text-[var(--color-primary)] font-serif">
+          <h2 className="text-xl font-bold flex items-center gap-2 text-teal-800 dark:text-cyan-300 font-serif">
             <Sparkles className="text-amber-500" size={24} />
             Hệ Thống Quét & Số Hóa PDF (CamScanner Pro)
           </h2>

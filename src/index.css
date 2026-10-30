@@ -1355,6 +1355,38 @@ html.dark .theme-light .border-slate-700 {
   }
 }
 
+/* Final dark-mode precedence for arbitrary brand utility classes emitted by
+ * legacy deep modules such as scanner and specialized records. */
+html.dark [class*="text-[var(--color-primary)]"],
+html.dark [class*="text-[var(--color-primary-light)]"] {
+  color: var(--action-primary) !important;
+}
+
+html.dark [class*="text-[var(--color-text-dark)]"] {
+  color: var(--text-primary) !important;
+}
+
+html.dark main [class*="text-[var(--color-primary)]"],
+html.dark main [class*="text-[var(--color-primary-light)]"] {
+  color: var(--action-primary) !important;
+}
+
+html.dark main h1[class*="text-[var(--color-primary)]"],
+html.dark main h2[class*="text-[var(--color-primary)]"],
+html.dark main h3[class*="text-[var(--color-primary)]"],
+html.dark main h4[class*="text-[var(--color-primary)]"] {
+  color: var(--action-primary) !important;
+}
+
+html.dark main .text-\[var\(--color-primary\)\],
+html.dark main .text-\[var\(--color-primary-light\)\] {
+  color: var(--action-primary) !important;
+}
+
+html.dark main h2.dark\:text-cyan-300 {
+  color: #8be5ee !important;
+}
+
 /*
  * Theme variables live outside Tailwind layers so the active html.dark state
  * wins over unlayered :root defaults in every bundled stylesheet.
@@ -1382,6 +1414,15 @@ html.dark {
 html.dark body {
   background: var(--surface-page) !important;
   color: var(--text-secondary) !important;
+}
+
+html.dark [class*="text-[var(--color-primary)]"],
+html.dark [class*="text-[var(--color-primary-light)]"] {
+  color: var(--action-primary) !important;
+}
+
+html.dark [class*="text-[var(--color-text-dark)]"] {
+  color: var(--text-primary) !important;
 }
 
 /* Keep legacy utility colors readable on dark surfaces. Only pastel
