@@ -7,6 +7,13 @@ import { SystemDataAccess } from "../../system/data-access/SystemDataAccess";
 import { mapRoleToDb } from "../../utils/role";
 import { createMeetingInvite, verifyMeetingInvite } from "./meetingCapability";
 import { activateDueMeetingAppointments } from "./meetingAppointmentScheduler";
+import {
+  ADVERSARIAL_REVIEW_CATEGORIES,
+  getReviewCandidateGroup,
+  getReviewCandidateGroups,
+  getReviewRolePair,
+  selectReviewAssignment,
+} from "./adversarialReview";
 
 const router = Router();
 const roomNamePattern = /^[a-zA-Z0-9_-]{6,128}$/;
@@ -70,6 +77,222 @@ function getInternalUser(user: any) {
     accountType: string;
   } | undefined;
 }
+
+function getReviewCandidates(excludedUserId: number) {
+  return db.prepare(`
+    SELECT id, COALESCE(name, username) AS name, role, title AS department,
+      COALESCE(account_type, 'INTERNAL') AS accountType
+    FROM users
+    WHERE id != ? AND COALESCE(account_type, 'INTERNAL') = 'INTERNAL'
+      AND COALESCE(status, 'active') NOT IN ('inactive', 'disabled', 'locked')
+    ORDER BY id
+  `).all(excludedUserId).map((candidate: any) => ({
+    ...candidate,
+    group: getReviewCandidateGroup(candidate),
+  })) as Array<{ id: number; name: string; role: string; department?: string; group: string; accountType: string }>;
+}
+
+function normalizeReviewText(value: unknown, maxLength: number) {
+  return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
+}
+
+router.get("/reviews/candidate-groups", auth, (req: any, res: any) => {
+  const user = getInternalUser(req.user || req.session?.user);
+  if (!user || user.accountType !== "INTERNAL") {
+    return sendApiError(res, 403, "FORBIDDEN", "Chỉ nhân sự nội bộ mới được xem nhóm phản biện.");
+  }
+  const candidates = getReviewCandidates(user.id);
+  return res.json({
+    groups: getReviewCandidateGroups(candidates),
+    candidates,
+  });
+});
+
+router.post("/reviews/prepare", auth, (req: any, res: any) => {
+  const user = getInternalUser(req.user || req.session?.user);
+  if (!user || user.accountType !== "INTERNAL") {
+    return sendApiError(res, 403, "FORBIDDEN", "Chỉ nhân sự nội bộ mới được tạo phiên phản biện.");
+  }
+  const category = typeof req.body?.category === "string" ? req.body.category.trim() : "";
+  const rolePair = getReviewRolePair(category);
+  const caseIds = Array.isArray(req.body?.caseIds)
+    ? [...new Set(req.body.caseIds.map((id: unknown) => String(id).trim()).filter(Boolean))].slice(0, 100)
+    : [];
+  const primaryUserId = Number(req.body?.primaryUserId || user.id);
+  const supportCount = Number(req.body?.supportCount ?? 1);
+  const selectedGroups: string[] = Array.isArray(req.body?.selectedGroups)
+    ? Array.from(new Set<string>(req.body.selectedGroups
+      .map((group: unknown) => normalizeReviewText(group, 120))
+      .filter((group: string): group is string => Boolean(group)))).slice(0, 20)
+    : [];
+  const sourceType = normalizeReviewText(req.body?.sourceType, 40);
+  const sourceId = normalizeReviewText(req.body?.sourceId, 120);
+  const title = normalizeReviewText(req.body?.title, MAX_MINUTES_TITLE_LENGTH);
+  const dueAt = req.body?.dueAt === null || req.body?.dueAt === undefined
+    ? null
+    : normalizeReviewText(req.body.dueAt, 40);
+  if (
+    !rolePair
+    || !ADVERSARIAL_REVIEW_CATEGORIES.includes(category as typeof ADVERSARIAL_REVIEW_CATEGORIES[number])
+    || caseIds.length === 0
+    || !Number.isSafeInteger(primaryUserId)
+    || primaryUserId <= 0
+    || !Number.isInteger(supportCount)
+    || supportCount < 0
+    || supportCount > 10
+    || !sourceType
+    || !sourceId
+    || !title
+  ) {
+    return sendApiError(res, 422, "VALIDATION_ERROR", "Cần lĩnh vực, ít nhất một hồ sơ, người phụ trách, nguồn lịch và thông tin mục tiêu hợp lệ.");
+  }
+  const owner = db.prepare(`
+    SELECT id FROM users WHERE id = ? AND COALESCE(account_type, 'INTERNAL') = 'INTERNAL'
+  `).get(primaryUserId);
+  if (!owner) return sendApiError(res, 422, "INVALID_OWNER", "Người phụ trách không phải nhân sự nội bộ.");
+  const assignment = selectReviewAssignment(
+    getReviewCandidates(primaryUserId),
+    primaryUserId,
+    supportCount,
+    Math.random,
+    selectedGroups,
+  );
+  if (!assignment) {
+    return sendApiError(res, 409, "NO_REVIEWER_AVAILABLE", "Không còn luật sư hoặc chuyên viên pháp lý nội bộ đủ điều kiện để phản biện.");
+  }
+  const reviewId = randomUUID();
+  const createdAt = new Date().toISOString();
+  try {
+    db.transaction(() => {
+      db.prepare(`
+        INSERT INTO adversarial_reviews
+          (id, title, category, case_side, opposing_side, primary_user_id, lead_reviewer_id,
+           objective, questions, reference_documents, due_at, source_type, source_id, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        reviewId,
+        title,
+        category,
+        rolePair.caseSide,
+        rolePair.opposingSide,
+        primaryUserId,
+        assignment.leadReviewer.id,
+        normalizeReviewText(req.body?.objective, 4000),
+        normalizeReviewText(req.body?.questions, 4000),
+        JSON.stringify(Array.isArray(req.body?.referenceDocuments)
+          ? req.body.referenceDocuments.map((item: unknown) => String(item).trim()).filter(Boolean).slice(0, 50)
+          : []),
+        dueAt,
+        sourceType,
+        sourceId,
+        user.id,
+        createdAt,
+      );
+      const addCase = db.prepare("INSERT INTO adversarial_review_cases (review_id, case_id) VALUES (?, ?)");
+      for (const caseId of caseIds) addCase.run(reviewId, caseId);
+      const addSupporter = db.prepare("INSERT INTO adversarial_review_supporters (review_id, user_id) VALUES (?, ?)");
+      for (const reviewer of assignment.supportReviewers) addSupporter.run(reviewId, reviewer.id);
+      db.prepare(`
+        INSERT INTO audit_logs (id, user, action, entityType, entityId, performedBy, performedAt, time, result, details)
+        VALUES (?, ?, 'CREATE_ADVERSARIAL_REVIEW', 'adversarial_reviews', ?, ?, ?, ?, 'SUCCESS', ?)
+      `).run(
+        randomUUID(),
+        user.name || user.username,
+        reviewId,
+        user.id,
+        createdAt,
+        createdAt,
+        JSON.stringify({
+          category,
+          caseIds,
+          primaryUserId,
+          selectedGroups,
+          leadReviewerId: assignment.leadReviewer.id,
+          supportReviewerIds: assignment.supportReviewers.map((reviewer) => reviewer.id),
+        }),
+      );
+    })();
+    return res.status(201).json({
+      id: reviewId,
+      status: "DRAFT",
+      title,
+      category,
+      caseIds,
+      primaryUserId,
+      roles: rolePair,
+      selectedGroups,
+      leadReviewer: assignment.leadReviewer,
+      supportReviewers: assignment.supportReviewers,
+      lockedUntilLeaderChange: true,
+    });
+
+    router.get("/reviews/:reviewId", auth, (req: any, res: any) => {
+      const user = getInternalUser(req.user || req.session?.user);
+      if (!user || user.accountType !== "INTERNAL") {
+        return sendApiError(res, 403, "FORBIDDEN", "Chỉ nhân sự nội bộ mới xem được phiên phản biện.");
+      }
+      const review = db.prepare(`
+        SELECT r.*, owner.name AS primaryUserName, lead.name AS leadReviewerName
+        FROM adversarial_reviews r
+        JOIN users owner ON owner.id = r.primary_user_id
+        JOIN users lead ON lead.id = r.lead_reviewer_id
+        WHERE r.id = ?
+      `).get(String(req.params.reviewId || "")) as Record<string, unknown> | undefined;
+      if (!review) return sendApiError(res, 404, "REVIEW_NOT_FOUND", "Không tìm thấy phiên phản biện.");
+      const isLeader = ["admin", "director", "deputyDirector", "controller"].includes(mapRoleToDb(user.role));
+      const isParticipant = Number(review.primary_user_id) === user.id || Number(review.lead_reviewer_id) === user.id
+        || Boolean(db.prepare("SELECT 1 FROM adversarial_review_supporters WHERE review_id = ? AND user_id = ?").get(review.id, user.id));
+      if (!isLeader && !isParticipant) return sendApiError(res, 403, "FORBIDDEN", "Bạn không thuộc phiên phản biện này.");
+      return res.json({
+        ...review,
+        referenceDocuments: JSON.parse(String(review.reference_documents || "[]")),
+        caseIds: (db.prepare("SELECT case_id AS caseId FROM adversarial_review_cases WHERE review_id = ?").all(review.id) as Array<{ caseId: string }>).map((row) => row.caseId),
+        supportReviewers: db.prepare(`
+          SELECT u.id, u.name, u.username FROM adversarial_review_supporters s JOIN users u ON u.id = s.user_id
+          WHERE s.review_id = ? ORDER BY u.name, u.username
+        `).all(review.id),
+      });
+    });
+
+    router.post("/reviews/:reviewId/submit", auth, (req: any, res: any) => {
+      const user = getInternalUser(req.user || req.session?.user);
+      if (!user || user.accountType !== "INTERNAL") return sendApiError(res, 403, "FORBIDDEN", "Chỉ nhân sự nội bộ mới gửi được phản biện.");
+      const reviewId = String(req.params.reviewId || "");
+      const review = db.prepare("SELECT primary_user_id, lead_reviewer_id, status FROM adversarial_reviews WHERE id = ?").get(reviewId) as { primary_user_id: number; lead_reviewer_id: number; status: string } | undefined;
+      if (!review) return sendApiError(res, 404, "REVIEW_NOT_FOUND", "Không tìm thấy phiên phản biện.");
+      const isParticipant = user.id === review.primary_user_id || user.id === review.lead_reviewer_id
+        || Boolean(db.prepare("SELECT 1 FROM adversarial_review_supporters WHERE review_id = ? AND user_id = ?").get(reviewId, user.id));
+      if (!isParticipant) return sendApiError(res, 403, "FORBIDDEN", "Bạn không thuộc phiên phản biện này.");
+      if (review.status !== "DRAFT" && review.status !== "RETURNED") return sendApiError(res, 409, "INVALID_STATUS", "Phiên phản biện không ở trạng thái có thể gửi.");
+      const submittedAt = new Date().toISOString();
+      db.prepare("UPDATE adversarial_reviews SET status = 'SUBMITTED', submitted_at = ?, leader_decision = ?, leader_feedback = ? WHERE id = ?")
+        .run(submittedAt, normalizeReviewText(req.body?.decision, 2000), normalizeReviewText(req.body?.feedback, 4000), reviewId);
+      return res.json({ success: true, id: reviewId, status: "SUBMITTED" });
+    });
+
+    router.post("/reviews/:reviewId/decision", auth, (req: any, res: any) => {
+      const user = getInternalUser(req.user || req.session?.user);
+      if (!user || !["admin", "director", "deputyDirector", "controller"].includes(mapRoleToDb(user.role))) {
+        return sendApiError(res, 403, "FORBIDDEN", "Chỉ lãnh đạo được phê duyệt kết quả phản biện.");
+      }
+      const decision = req.body?.decision === "APPROVED" ? "APPROVED" : req.body?.decision === "RETURNED" ? "RETURNED" : "";
+      const feedback = normalizeReviewText(req.body?.feedback, 4000);
+      const reviewId = String(req.params.reviewId || "");
+      const review = db.prepare("SELECT status FROM adversarial_reviews WHERE id = ?").get(reviewId) as { status: string } | undefined;
+      if (!review) return sendApiError(res, 404, "REVIEW_NOT_FOUND", "Không tìm thấy phiên phản biện.");
+      if (!decision || review.status !== "SUBMITTED") return sendApiError(res, 409, "INVALID_DECISION", "Kết quả phải ở trạng thái SUBMITTED và có quyết định hợp lệ.");
+      const approvedAt = new Date().toISOString();
+      db.prepare(`
+        UPDATE adversarial_reviews SET status = ?, approved_at = ?, approved_by = ?, leader_decision = ?, leader_feedback = ?
+        WHERE id = ?
+      `).run(decision, approvedAt, user.id, decision, feedback, reviewId);
+      return res.json({ success: true, id: reviewId, status: decision, approvedBy: user.id });
+    });
+  } catch (error) {
+    console.error("Unable to prepare adversarial review:", error);
+    return sendApiError(res, 500, "SERVER_ERROR", "Không thể tạo phiên phản biện.");
+  }
+});
 
 async function issueParticipantToken(roomName: string, name: string, livekit: NonNullable<ReturnType<typeof getLiveKitConfig>>) {
   const accessToken = new AccessToken(livekit.apiKey, livekit.apiSecret, {

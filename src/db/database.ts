@@ -82,6 +82,41 @@ db.exec(`
     notification_id TEXT NOT NULL UNIQUE,
     PRIMARY KEY (appointment_id, user_id)
   );
+  CREATE TABLE IF NOT EXISTS adversarial_reviews (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL,
+    case_side TEXT NOT NULL,
+    opposing_side TEXT NOT NULL,
+    primary_user_id INTEGER NOT NULL,
+    lead_reviewer_id INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'DRAFT',
+    objective TEXT NOT NULL DEFAULT '',
+    questions TEXT NOT NULL DEFAULT '',
+    reference_documents TEXT NOT NULL DEFAULT '[]',
+    due_at TEXT,
+    source_type TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    created_by INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    submitted_at TEXT,
+    approved_at TEXT,
+    approved_by INTEGER,
+    leader_decision TEXT NOT NULL DEFAULT '',
+    leader_feedback TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX IF NOT EXISTS idx_adversarial_reviews_source
+    ON adversarial_reviews(source_type, source_id);
+  CREATE TABLE IF NOT EXISTS adversarial_review_supporters (
+    review_id TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    PRIMARY KEY (review_id, user_id)
+  );
+  CREATE TABLE IF NOT EXISTS adversarial_review_cases (
+    review_id TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    PRIMARY KEY (review_id, case_id)
+  );
   CREATE TABLE IF NOT EXISTS court_schedule(id TEXT, case_id TEXT, date TEXT, location TEXT, note TEXT);
   CREATE TABLE IF NOT EXISTS tasks(id TEXT, employee_id TEXT, title TEXT, deadline TEXT, status TEXT);
   CREATE TABLE IF NOT EXISTS invoices(id TEXT, client_id TEXT, case_id TEXT, amount INTEGER, status TEXT, created TEXT);

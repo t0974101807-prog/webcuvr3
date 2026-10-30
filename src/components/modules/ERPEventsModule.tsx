@@ -38,11 +38,13 @@ import { filterEventsBySearch } from "./eventSearch";
 import { getCanonicalCaseCode } from "../../utils/formatCaseCode";
 import { getStableCaseId } from "../../utils/caseIdentity";
 import { resolveEventCaseLink } from "../../utils/eventCaseLink";
+import { getReviewCandidateGroups } from "../../modules/VideoMeeting/adversarialReview";
 
 export type ERPEventsModuleProps = {
   language: "vi" | "en";
   user: any;
   records: any[];
+  users?: any[];
   events: any[];
   setEvents: (events: any[]) => void;
   myPermissions?: any;
@@ -53,6 +55,7 @@ export function ERPEventsModule({
   language,
   user,
   records,
+  users = [],
   events,
   setEvents,
   myPermissions,
@@ -164,7 +167,25 @@ export function ERPEventsModule({
     caseId: "",
     caseCode: "",
   });
+  const [reviewEnabled, setReviewEnabled] = useState(false);
+  const [reviewCategory, setReviewCategory] = useState("Hình sự");
+  const [reviewCaseIds, setReviewCaseIds] = useState("");
+  const [reviewObjective, setReviewObjective] = useState("");
+  const [reviewQuestions, setReviewQuestions] = useState("");
+  const [reviewGroups, setReviewGroups] = useState<string[]>([]);
   const [caseLinkError, setCaseLinkError] = useState("");
+  const candidateGroups = useMemo(
+    () => getReviewCandidateGroups(users
+      .filter((person) => !["customer", "external"].includes(String(person.accountType || person.account_type || "").toLowerCase()))
+      .map((person) => ({
+        id: Number(person.id),
+        name: String(person.name || person.username || ""),
+        role: String(person.role || ""),
+        department: person.department || person.department_name || person.title,
+        group: person.group,
+      }))),
+    [users],
+  );
 
   const t = {
     vi: {
@@ -395,6 +416,13 @@ export function ERPEventsModule({
         icon,
         caseId: caseLink.status === "linked" ? caseLink.caseId : "",
         caseCode: caseLink.status === "linked" ? caseLink.caseCode : "",
+        adversarialReview: reviewEnabled ? {
+          category: reviewCategory,
+          caseIds: reviewCaseIds.split(",").map((id) => id.trim()).filter(Boolean),
+          selectedGroups: reviewGroups,
+          objective: reviewObjective,
+          questions: reviewQuestions,
+        } : undefined,
       };
 
       setEvents(events.map((e) => (e.id === eventFormData.id ? updatedEventInfo : e)));
@@ -422,6 +450,13 @@ export function ERPEventsModule({
         icon,
         caseId: caseLink.status === "linked" ? caseLink.caseId : "",
         caseCode: caseLink.status === "linked" ? caseLink.caseCode : "",
+        adversarialReview: reviewEnabled ? {
+          category: reviewCategory,
+          caseIds: reviewCaseIds.split(",").map((id) => id.trim()).filter(Boolean),
+          selectedGroups: reviewGroups,
+          objective: reviewObjective,
+          questions: reviewQuestions,
+        } : undefined,
       };
       setEvents([...events, newEvent]);
       setHistory((h) => [{ action: "Thêm", title: eventFormData.title, user: user?.name || user?.username || "Chưa rõ", time: new Date().toLocaleString("vi-VN") }, ...h]);
@@ -446,6 +481,12 @@ export function ERPEventsModule({
       caseId: "",
       caseCode: "",
     });
+    setReviewEnabled(false);
+    setReviewCategory("Hình sự");
+    setReviewCaseIds("");
+    setReviewGroups([]);
+    setReviewObjective("");
+    setReviewQuestions("");
   };
 
   const handleEditEvent = (event: any) => {
@@ -571,6 +612,25 @@ export function ERPEventsModule({
             <div className="bg-white rounded-lg p-4 shadow-sm mt-4">
               <span className="text-slate-800 font-medium block mb-2">Ghi chú</span>
               <p className="text-slate-600 text-sm whitespace-pre-line leading-relaxed">{selectedEvent.notes}</p>
+            </div>
+          )}
+
+          {selectedEvent.adversarialReview?.result && (
+            <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950" role="status">
+              <p className="font-semibold">Đã quay ngẫu nhiên cặp phản biện</p>
+              <p className="mt-1">
+                Phản biện chính: <strong>{selectedEvent.adversarialReview.result.leadReviewer?.name || "—"}</strong>
+                {" · Nhóm: "}
+                {selectedEvent.adversarialReview.result.leadReviewer?.group || "—"}
+              </p>
+              <p className="mt-1">
+                Vai: {selectedEvent.adversarialReview.result.roles?.caseSide} ↔ {selectedEvent.adversarialReview.result.roles?.opposingSide}
+              </p>
+              {selectedEvent.adversarialReview.result.supportReviewers?.length > 0 && (
+                <p className="mt-1">
+                  Hỗ trợ: {selectedEvent.adversarialReview.result.supportReviewers.map((reviewer: any) => reviewer.name).join(", ")}
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -707,6 +767,65 @@ export function ERPEventsModule({
                 </select>
                 {caseLinkError && <p className="mt-1.5 text-xs font-semibold text-red-600" role="alert">{caseLinkError}</p>}
               </div>
+
+              <fieldset className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 space-y-3">
+                <legend className="px-1 text-xs font-bold uppercase tracking-wider text-amber-800">Phản biện ngẫu nhiên</legend>
+                <label className="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={reviewEnabled}
+                    onChange={(e) => setReviewEnabled(e.target.checked)}
+                    className="accent-amber-600"
+                  />
+                  Tạo phiên phản biện khi lưu lịch/sự kiện này
+                </label>
+                {reviewEnabled && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <fieldset className="md:col-span-2 rounded-lg border border-amber-200 bg-white/70 p-3">
+                      <legend className="px-1 text-xs font-semibold text-amber-900">Nhóm nhân sự được quay ngẫu nhiên</legend>
+                      <div className="flex flex-wrap gap-3">
+                        <label className="flex items-center gap-2 text-sm font-normal">
+                          <input type="checkbox" checked={reviewGroups.length === 0} onChange={() => setReviewGroups([])} className="accent-amber-600" />
+                          Tất cả nhóm
+                        </label>
+                        {candidateGroups.map((group) => (
+                          <label key={group} className="flex items-center gap-2 text-sm font-normal">
+                            <input
+                              type="checkbox"
+                              checked={reviewGroups.includes(group)}
+                              onChange={(event) => setReviewGroups((current) => event.target.checked
+                                ? [...new Set([...current, group])]
+                                : current.filter((item) => item !== group))}
+                              className="accent-amber-600"
+                            />
+                            {group}
+                          </label>
+                        ))}
+                      </div>
+                      <p className="mt-1 text-xs font-normal text-amber-800">Chọn một, một số hoặc để trống để quay trên tất cả nhóm còn lại.</p>
+                    </fieldset>
+                    <label className="text-xs font-semibold text-slate-600">
+                      Lĩnh vực
+                      <select value={reviewCategory} onChange={(e) => setReviewCategory(e.target.value)} className="mt-1 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm font-normal">
+                        {["Doanh nghiệp & Đầu tư", "Dân sự", "Hành chính", "Hình sự", "Hôn nhân & Gia đình", "Khác", "Kinh doanh & Thương mại", "Lao động", "Tư vấn pháp luật", "Đất đai & Bất động sản"].map((category) => <option key={category}>{category}</option>)}
+                      </select>
+                    </label>
+                    <label className="text-xs font-semibold text-slate-600">
+                      Mã/ID hồ sơ (phân cách bằng dấu phẩy)
+                      <input required={reviewEnabled} value={reviewCaseIds} onChange={(e) => setReviewCaseIds(e.target.value)} placeholder="HS-001, HS-002" className="mt-1 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm font-normal" />
+                    </label>
+                    <label className="md:col-span-2 text-xs font-semibold text-slate-600">
+                      Mục tiêu phản biện
+                      <textarea value={reviewObjective} onChange={(e) => setReviewObjective(e.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm font-normal" />
+                    </label>
+                    <label className="md:col-span-2 text-xs font-semibold text-slate-600">
+                      Câu hỏi trọng tâm
+                      <textarea value={reviewQuestions} onChange={(e) => setReviewQuestions(e.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-sm font-normal" />
+                    </label>
+                    <p className="md:col-span-2 text-xs text-amber-800">Hệ thống sẽ chọn ngẫu nhiên nhân sự trong nhóm đã chọn, loại trừ người phụ trách. Lãnh đạo mới được thay đổi phân công.</p>
+                  </div>
+                )}
+              </fieldset>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div>

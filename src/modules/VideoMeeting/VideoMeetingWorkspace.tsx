@@ -2,6 +2,7 @@ import React from "react";
 import { CalendarClock, Clock, Moon, Plus, ShieldCheck, Sparkles, Sun, Trash2, Users, Video } from "lucide-react";
 import { ERPMeetingRoomModals } from "../../components/erp/ERPModuleRegistry";
 import { fetchApi } from "../../utils/api";
+import { getReviewCandidateGroup, getReviewCandidateGroups } from "./adversarialReview";
 
 type MeetingAppointment = {
   id: string;
@@ -31,6 +32,7 @@ type VideoMeetingWorkspaceProps = {
   handleConfirmDeleteRoom: () => void;
   users: any[];
   currentUser: any;
+  records?: any[];
   appointments: MeetingAppointment[];
   setAppointments: React.Dispatch<React.SetStateAction<MeetingAppointment[]>>;
   setSelectedMeetingAppointment: (appointment: MeetingAppointment | null) => void;
@@ -53,6 +55,7 @@ export default function VideoMeetingWorkspace({
   handleConfirmDeleteRoom,
   users,
   currentUser,
+  records = [],
   appointments,
   setAppointments,
   setSelectedMeetingAppointment,
@@ -60,6 +63,13 @@ export default function VideoMeetingWorkspace({
   const [appointmentTitle, setAppointmentTitle] = React.useState("");
   const [appointmentStartsAt, setAppointmentStartsAt] = React.useState("");
   const [appointmentParticipantIds, setAppointmentParticipantIds] = React.useState<number[]>([]);
+  const [reviewEnabled, setReviewEnabled] = React.useState(false);
+  const [reviewCategory, setReviewCategory] = React.useState("Hình sự");
+  const [reviewCaseId, setReviewCaseId] = React.useState("");
+  const [reviewObjective, setReviewObjective] = React.useState("");
+  const [reviewQuestions, setReviewQuestions] = React.useState("");
+  const [reviewGroups, setReviewGroups] = React.useState<string[]>([]);
+  const [reviewAssignment, setReviewAssignment] = React.useState<any>(null);
   const [appointmentError, setAppointmentError] = React.useState<string | null>(null);
   const [isSavingAppointment, setIsSavingAppointment] = React.useState(false);
 
@@ -81,10 +91,38 @@ export default function VideoMeetingWorkspace({
       if (!response.ok) {
         throw new Error(data.error?.message || data.error || "Không thể tạo lịch họp.");
       }
+      if (reviewEnabled) {
+        const reviewResponse = await fetchApi("/api/meetings/reviews/prepare", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: appointmentTitle,
+            category: reviewCategory,
+            caseIds: [reviewCaseId],
+            primaryUserId: currentUser?.id,
+            supportCount: 1,
+            selectedGroups: reviewGroups,
+            objective: reviewObjective,
+            questions: reviewQuestions,
+            sourceType: "video_meeting",
+            sourceId: data.id,
+          }),
+        });
+        const reviewData = await reviewResponse.json();
+        if (!reviewResponse.ok) {
+          throw new Error(reviewData.error?.message || reviewData.error || "Không thể tạo phiên phản biện.");
+        }
+        setReviewAssignment(reviewData);
+      }
       setAppointments((current) => [data, ...current.filter((appointment) => appointment.id !== data.id)]);
       setAppointmentTitle("");
       setAppointmentStartsAt("");
       setAppointmentParticipantIds([]);
+      setReviewEnabled(false);
+      setReviewCaseId("");
+      setReviewObjective("");
+      setReviewQuestions("");
+      setReviewGroups([]);
     } catch (error) {
       setAppointmentError(error instanceof Error ? error.message : "Không thể tạo lịch họp.");
     } finally {
@@ -108,6 +146,16 @@ export default function VideoMeetingWorkspace({
 
   const internalUsers = users.filter((person) =>
     !["customer", "external"].includes(String(person.accountType || person.account_type || "").toLowerCase())
+  );
+  const candidateGroups = React.useMemo(
+    () => getReviewCandidateGroups(internalUsers.map((person) => ({
+      id: Number(person.id),
+      name: String(person.name || person.username || ""),
+      role: String(person.role || ""),
+      department: person.department || person.department_name || person.title,
+      group: person.group,
+    }))),
+    [internalUsers],
   );
 
   return (
@@ -305,6 +353,96 @@ export default function VideoMeetingWorkspace({
                           <p className="text-sm text-slate-500">Không có danh sách nhân sự để mời; bạn vẫn có thể tạo lịch cho mình.</p>
                         )}
                       </div>
+                    </fieldset>
+                    <fieldset className={`md:col-span-2 rounded-lg border p-3 space-y-3 ${videoMeetingTheme === "dark" ? "border-slate-700" : "border-slate-200"}`}>
+                      <legend className="px-1 text-sm font-semibold">Phản biện ngẫu nhiên</legend>
+                      <label className="flex items-center gap-2 text-sm cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={reviewEnabled}
+                          onChange={(event) => setReviewEnabled(event.target.checked)}
+                          className="accent-amber-600"
+                        />
+                        <span>Tạo phiên phản biện cho cuộc họp này (cần xác nhận)</span>
+                      </label>
+                      {reviewEnabled && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <fieldset className={`md:col-span-2 rounded-lg border p-3 ${videoMeetingTheme === "dark" ? "border-slate-700" : "border-amber-200"}`}>
+                            <legend className="px-1 text-xs font-semibold">Nhóm nhân sự được quay ngẫu nhiên</legend>
+                            <div className="flex flex-wrap gap-3">
+                              <label className="flex items-center gap-2 text-sm">
+                                <input
+                                  type="checkbox"
+                                  checked={reviewGroups.length === 0}
+                                  onChange={() => setReviewGroups([])}
+                                  className="accent-amber-600"
+                                />
+                                Tất cả nhóm
+                              </label>
+                              {candidateGroups.map((group) => (
+                                <label key={group} className="flex items-center gap-2 text-sm">
+                                  <input
+                                    type="checkbox"
+                                    checked={reviewGroups.includes(group)}
+                                    onChange={(event) => setReviewGroups((current) => event.target.checked
+                                      ? [...new Set([...current, group])]
+                                      : current.filter((item) => item !== group))}
+                                    className="accent-amber-600"
+                                  />
+                                  {group}
+                                </label>
+                              ))}
+                            </div>
+                            <p className="mt-1 text-xs text-slate-500">Chọn một, một số hoặc để trống để quay trên tất cả nhóm còn lại.</p>
+                          </fieldset>
+                          <label className="text-sm">
+                            <span className="block font-medium mb-1">Lĩnh vực</span>
+                            <select
+                              value={reviewCategory}
+                              onChange={(event) => setReviewCategory(event.target.value)}
+                              className={`w-full rounded-lg border px-3 py-2 ${videoMeetingTheme === "dark" ? "bg-slate-950 border-slate-700" : "bg-white border-slate-300"}`}
+                            >
+                              {["Doanh nghiệp & Đầu tư", "Dân sự", "Hành chính", "Hình sự", "Hôn nhân & Gia đình", "Khác", "Kinh doanh & Thương mại", "Lao động", "Tư vấn pháp luật", "Đất đai & Bất động sản"].map((category) => <option key={category}>{category}</option>)}
+                            </select>
+                          </label>
+                          <label className="text-sm">
+                            <span className="block font-medium mb-1">Mã hồ sơ / ID hồ sơ</span>
+                            <input
+                              required={reviewEnabled}
+                              value={reviewCaseId}
+                              onChange={(event) => setReviewCaseId(event.target.value)}
+                              placeholder="Nhập mã hoặc ID hồ sơ"
+                              className={`w-full rounded-lg border px-3 py-2 ${videoMeetingTheme === "dark" ? "bg-slate-950 border-slate-700" : "bg-white border-slate-300"}`}
+                            />
+                          </label>
+                          <label className="text-sm md:col-span-2">
+                            <span className="block font-medium mb-1">Mục tiêu phản biện</span>
+                            <textarea value={reviewObjective} onChange={(event) => setReviewObjective(event.target.value)} rows={2} className={`w-full rounded-lg border px-3 py-2 ${videoMeetingTheme === "dark" ? "bg-slate-950 border-slate-700" : "bg-white border-slate-300"}`} />
+                          </label>
+                          <label className="text-sm md:col-span-2">
+                            <span className="block font-medium mb-1">Câu hỏi trọng tâm</span>
+                            <textarea value={reviewQuestions} onChange={(event) => setReviewQuestions(event.target.value)} rows={2} className={`w-full rounded-lg border px-3 py-2 ${videoMeetingTheme === "dark" ? "bg-slate-950 border-slate-700" : "bg-white border-slate-300"}`} />
+                          </label>
+                          {reviewAssignment && (
+                            <div className="md:col-span-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950" role="status">
+                              <p className="font-semibold">Đã quay ngẫu nhiên cặp phản biện</p>
+                              <p className="mt-1">
+                                Người phụ trách: <strong>{currentUser?.name || currentUser?.username || "—"}</strong>
+                                {" · "}
+                                Phản biện chính: <strong>{reviewAssignment.leadReviewer?.name || "—"}</strong>
+                                {" · Nhóm: "}
+                                {getReviewCandidateGroup(reviewAssignment.leadReviewer || {})}
+                              </p>
+                              <p className="mt-1">
+                                Vai: {reviewAssignment.roles?.caseSide} ↔ {reviewAssignment.roles?.opposingSide}
+                              </p>
+                              {reviewAssignment.supportReviewers?.length > 0 && (
+                                <p className="mt-1">Hỗ trợ: {reviewAssignment.supportReviewers.map((reviewer: any) => reviewer.name).join(", ")}</p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </fieldset>
                     <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-3">
                       <p className={`text-xs ${videoMeetingTheme === "dark" ? "text-slate-400" : "text-slate-500"}`}>

@@ -1162,6 +1162,27 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
       if (addedEvents.length > 0) {
         addedEvents.forEach(evt => {
           api.req("/api/events", "POST", evt).catch(console.warn);
+          if (evt.adversarialReview) {
+            api.req("/api/meetings/reviews/prepare", "POST", {
+              title: evt.title,
+              category: evt.adversarialReview.category,
+              caseIds: evt.adversarialReview.caseIds,
+              primaryUserId: user?.id,
+              supportCount: 1,
+              objective: evt.adversarialReview.objective,
+              questions: evt.adversarialReview.questions,
+              sourceType: "calendar_event",
+              sourceId: String(evt.id),
+              selectedGroups: evt.adversarialReview.selectedGroups || [],
+            }).then((review) => {
+              if (review?.error) throw new Error(review.error.message || review.error);
+              setEvents((current) => current.map((item) => item.id === evt.id
+                ? { ...item, adversarialReview: { ...item.adversarialReview, result: review } }
+                : item));
+            }).catch((error) => {
+              console.error("Không thể tạo phiên phản biện cho sự kiện:", error);
+            });
+          }
 
           const cleanEvtTitle = evt.title ? evt.title.replace(/\[\s*Ánh\s*xạ\s*[^\]]*\]/gi, "").replace(/Ánh\s*xạ\s*/gi, "").trim() : "";
           if (evt.origin !== "notification" && !cleanEvtTitle.startsWith("[Hồ sơ]")) {
@@ -2210,6 +2231,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
                     language={language}
                     user={user}
                     records={records}
+                    users={users}
                     events={events}
                     setEvents={customSetEvents}
                     myPermissions={myPermissions}
