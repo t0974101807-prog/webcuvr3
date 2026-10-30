@@ -372,8 +372,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
   const [meetingAppointmentToast, setMeetingAppointmentToast] = useState<any>(null);
   const [videoMeetingTheme, setVideoMeetingTheme] = useState<"light" | "dark">(() => {
     try {
-      const saved = localStorage.getItem("video_meeting_theme_mode");
-      if (saved === "dark" || saved === "light") return saved;
+      return document.documentElement.classList.contains("dark") ? "dark" : "light";
     } catch {}
     return "light";
   });

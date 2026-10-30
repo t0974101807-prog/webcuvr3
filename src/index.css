@@ -1472,6 +1472,45 @@ html.dark [class*="border-\[rgba(15,47,61"] {
   border-color: var(--line-subtle) !important;
 }
 
+/* The meeting modal owns a nested theme class. Keep its explicit dark
+ * surfaces and controls consistent even when it is rendered above ERP. */
+.video-meeting.theme-dark [class~="bg-white"],
+.video-meeting.theme-dark [class*="bg-white/"],
+.video-meeting.theme-dark [class~="bg-slate-100"],
+.video-meeting.theme-dark [class~="bg-slate-50"] {
+  background-color: #121824 !important;
+  background-image: none !important;
+  color: #f1f5f9 !important;
+}
+
+.video-meeting.theme-dark :is(input, textarea, select) {
+  background-color: #0d121d !important;
+  border-color: #3a4b70 !important;
+  color: #f1f5f9 !important;
+}
+
+.video-meeting.theme-dark .meeting-camera-preview {
+  background: #0a0e17 !important;
+  border-color: #3a4b70 !important;
+}
+
 html.dark [class*="text-\[var(--color-primary)\]/"] {
   color: var(--action-primary) !important;
+}
+
+/* Deep modules still contain legacy arbitrary Tailwind surfaces. Neutralize
+ * only light/ivory arbitrary fills; media and branded dark fills are untouched. */
+html.dark [class*="bg-\[#f"],
+html.dark [class*="bg-\[#F"],
+html.dark [class*="bg-\[#e"],
+html.dark [class*="bg-\[#E"],
+html.dark [class*="bg-\[linear-gradient"] {
+  background-color: var(--surface-panel) !important;
+  background-image: none !important;
+}
+
+html.dark [class*="border-\[#e"],
+html.dark [class*="border-\[#E"],
+html.dark [class*="border-\[rgba(15,47,61"] {
+  border-color: var(--line-subtle) !important;
 }
