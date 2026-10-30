@@ -41,6 +41,23 @@
   --brand-line: rgba(15, 47, 61, 0.12);
   --brand-shadow: rgba(15, 47, 61, 0.12);
   --brand-shadow-strong: rgba(15, 47, 61, 0.2);
+  --surface-page: #f6f3ee;
+  --surface-panel: #fffdfb;
+  --surface-raised: #f3efe8;
+  --surface-inset: #ece7de;
+  --line-subtle: #e4ddd1;
+  --line-strong: #c9c0b2;
+  --text-primary: #142333;
+  --text-secondary: #4d5b6b;
+  --text-muted: #5d6878;
+  --text-placeholder: #687586;
+  --action-primary: #01434e;
+  --action-primary-hover: #0d5b66;
+  --focus-ring: #a97510;
+  --status-success: #176b45;
+  --status-warning: #8a5a00;
+  --status-danger: #a12622;
+  --status-info: #145a75;
 }
 
 @layer utilities {
@@ -97,12 +114,30 @@
   }
 
   body {
-    background: linear-gradient(180deg, #f8f5ef 0%, #f3efe7 100%);
-    color: var(--erp-text);
+    background: var(--surface-page);
+    color: var(--text-primary);
     font-family: var(--font-sans);
     transition: background-color 0.2s ease, color 0.2s ease;
     letter-spacing: 0;
   }
+
+  :where(button, a, input, textarea, select):focus-visible {
+    outline: 3px solid color-mix(in srgb, var(--focus-ring) 72%, transparent);
+    outline-offset: 2px;
+  }
+
+  .surface-page { background-color: var(--surface-page); color: var(--text-primary); }
+  .surface-panel { background-color: var(--surface-panel); color: var(--text-primary); }
+  .surface-raised { background-color: var(--surface-raised); color: var(--text-primary); }
+  .surface-inset { background-color: var(--surface-inset); color: var(--text-primary); }
+  .surface-border { border-color: var(--line-subtle); }
+  .text-primary-token { color: var(--text-primary); }
+  .text-secondary-token { color: var(--text-secondary); }
+  .text-muted-token { color: var(--text-muted); }
+  .status-success { color: var(--status-success); }
+  .status-warning { color: var(--status-warning); }
+  .status-danger { color: var(--status-danger); }
+  .status-info { color: var(--status-info); }
 
   .section-shell {
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(248, 244, 238, 0.92));
@@ -111,14 +146,14 @@
   }
 
   .bg-white {
-    background-color: #fffdfb !important;
+    background-color: var(--surface-panel) !important;
   }
 
   .bg-slate-50,
   .bg-slate-100,
   .bg-gray-50,
   .bg-gray-100 {
-    background-color: #f5f1ea !important;
+    background-color: var(--surface-raised) !important;
   }
 
   .text-slate-900,
@@ -127,7 +162,7 @@
   .text-gray-900,
   .text-gray-800,
   .text-gray-700 {
-    color: var(--erp-text) !important;
+    color: var(--text-primary) !important;
   }
 
   .text-slate-600,
@@ -136,14 +171,14 @@
   .text-gray-500,
   .text-slate-400,
   .text-gray-400 {
-    color: var(--erp-muted) !important;
+    color: var(--text-muted) !important;
   }
 
   .border-slate-200,
   .border-slate-100,
   .border-gray-200,
   .border-gray-100 {
-    border-color: var(--erp-border) !important;
+    border-color: var(--line-subtle) !important;
   }
 
   html.dark {
@@ -157,11 +192,28 @@
     --color-accent-hover: #F2D263;
     --color-text-dark: #F8FAFC !important;
     --color-text-light: #0A0E17 !important;
+    --surface-page: #0a0e17;
+    --surface-panel: #121824;
+    --surface-raised: #1b2336;
+    --surface-inset: #24304a;
+    --line-subtle: #26324d;
+    --line-strong: #3a4b70;
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #aebdce;
+    --text-placeholder: #94a3b8;
+    --action-primary: #71c6ce;
+    --action-primary-hover: #9adce1;
+    --focus-ring: #f2d263;
+    --status-success: #79d6a5;
+    --status-warning: #f2c866;
+    --status-danger: #ff9a94;
+    --status-info: #85d9f3;
   }
 
   html.dark body {
-    background-color: #0A0E17 !important;
-    color: #CBD5E1 !important;
+    background-color: var(--surface-page) !important;
+    color: var(--text-secondary) !important;
   }
 
   /* --- STRICT Z-AXIS DARK MODE LAYER ELEVATIONS (Closer = Lighter) --- */
@@ -426,6 +478,13 @@
 
   html.dark .text-gray-600 {
     color: #CBD5E1 !important;
+  }
+
+  html.dark .surface-page,
+  html.dark .surface-panel,
+  html.dark .surface-raised,
+  html.dark .surface-inset {
+    color: var(--text-primary);
   }
 
   html.dark .bg-\[\#0a2d37\]\/10,
@@ -1294,4 +1353,33 @@ html.dark .theme-light .border-slate-700 {
   .iot-smart-gateway {
     padding: 0.5rem !important;
   }
+}
+
+/*
+ * Theme variables live outside Tailwind layers so the active html.dark state
+ * wins over unlayered :root defaults in every bundled stylesheet.
+ */
+html.dark {
+  --surface-page: #0a0e17;
+  --surface-panel: #121824;
+  --surface-raised: #1b2336;
+  --surface-inset: #24304a;
+  --line-subtle: #26324d;
+  --line-strong: #3a4b70;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #aebdce;
+  --text-placeholder: #94a3b8;
+  --action-primary: #71c6ce;
+  --action-primary-hover: #9adce1;
+  --focus-ring: #f2d263;
+  --status-success: #79d6a5;
+  --status-warning: #f2c866;
+  --status-danger: #ff9a94;
+  --status-info: #85d9f3;
+}
+
+html.dark body {
+  background: var(--surface-page) !important;
+  color: var(--text-secondary) !important;
 }

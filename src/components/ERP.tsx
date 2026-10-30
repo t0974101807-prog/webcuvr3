@@ -2160,10 +2160,10 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
             </div>
           )}
 
-          <div className={`erp-shell ${
+          <div className={`erp-shell surface-panel surface-border ${
             isTabFS
-              ? "fixed inset-0 z-[9999] w-screen h-screen overflow-y-auto p-6 md:p-8 bg-[#f8f4ee] dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col gap-6 animate-in fade-in duration-300"
-              : "rounded-[28px] bg-[#fffdfb] dark:bg-slate-900 p-6 md:p-8 min-h-full relative"
+              ? "fixed inset-0 z-[9999] w-screen h-screen overflow-y-auto p-6 md:p-8 surface-page text-primary-token flex flex-col gap-6 animate-in fade-in duration-300"
+              : "rounded-[28px] p-6 md:p-8 min-h-full relative"
           }`}>
             <ERPWorkspaceFullscreenToolbar
               isFullscreen={isTabFS}
