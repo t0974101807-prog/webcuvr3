@@ -15,6 +15,41 @@ export interface DashboardRecordSummary {
   monthlyTrend: Array<{ year: number; month: number; records: number; revenue: number }>;
 }
 
+export function countRecentTimestampedEvents(
+  events: readonly { timestamp?: unknown }[],
+  now = Date.now(),
+  windowMs = 24 * 60 * 60 * 1000,
+): number {
+  const cutoff = now - windowMs;
+  return events.filter((event) => {
+    if (typeof event.timestamp !== "string") return false;
+    const timestamp = Date.parse(event.timestamp);
+    return Number.isFinite(timestamp) && timestamp >= cutoff && timestamp <= now;
+  }).length;
+}
+
+export function isOnLocalDay(value: unknown, referenceDate = new Date()): boolean {
+  if (typeof value !== "string" || !value.trim() || !Number.isFinite(referenceDate.getTime())) return false;
+
+  const timestamp = value.trim();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(timestamp) ? parseLocalDate(timestamp) : new Date(timestamp);
+  return Number.isFinite(date.getTime())
+    && date.getFullYear() === referenceDate.getFullYear()
+    && date.getMonth() === referenceDate.getMonth()
+    && date.getDate() === referenceDate.getDate();
+}
+
+export function isNewDeviceLoginAudit(details: unknown): boolean {
+  if (typeof details !== "string") return false;
+  try {
+    const parsed: unknown = JSON.parse(details);
+    return !!parsed && typeof parsed === "object" && "isNewDevice" in parsed
+      && (parsed as { isNewDevice?: unknown }).isNewDevice === true;
+  } catch {
+    return false;
+  }
+}
+
 export function filterDashboardStatsRecords<T extends object>(records: readonly T[]): T[] {
   return records.filter((record) => {
     const fields = record as Record<string, unknown>;

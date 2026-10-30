@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { randomUUID } from "node:crypto";
+import db from "../../db/database";
 import { auth, requireAdmin } from "../../middleware/auth";
 import rateLimit from "express-rate-limit";
 import { AuthService } from "./auth.service";
@@ -30,6 +32,28 @@ const loginLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+function recordFailedLoginAudit(reason: "unknown_account" | "account_locked" | "invalid_credentials") {
+  const performedAt = new Date().toISOString();
+  try {
+    db.prepare(`
+      INSERT INTO audit_logs (id, user, action, entityType, performedBy, performedAt, result, time, details)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      randomUUID(),
+      "anonymous",
+      "Đăng nhập thất bại",
+      "authentication",
+      "anonymous",
+      performedAt,
+      "FAILURE",
+      performedAt,
+      JSON.stringify({ reason }),
+    );
+  } catch (auditError) {
+    console.error("[Auth] Failed to record rejected login audit event:", auditError);
+  }
+}
+
 const handleLogin = (req: any, res: any) => {
   debugLog("Login request transport:", { secure: req.secure, protocol: req.protocol });
   const { username, password, deviceId } = req.body;
@@ -37,11 +61,13 @@ const handleLogin = (req: any, res: any) => {
   // 1. Find user in database using modular AuthService
   const dbUser = AuthService.findUserByUsernameOrPhone(username);
   if (!dbUser) {
+    recordFailedLoginAudit("unknown_account");
     return res.status(401).json({ success: false, message: "Tên đăng nhập hoặc mật khẩu không đúng" });
   }
 
   const loginLock = AuthService.getLoginLock(dbUser);
   if (loginLock.locked) {
+    recordFailedLoginAudit("account_locked");
     return res.status(423).json({ success: false, message: `Tài khoản đang tạm khóa. Vui lòng thử lại sau ${loginLock.retryAfterSeconds} giây.` });
   }
 
@@ -49,6 +75,7 @@ const handleLogin = (req: any, res: any) => {
   const isValid = AuthService.verifyAndMigratePassword(password, dbUser);
   if (!isValid) {
     AuthService.recordFailedLogin(dbUser);
+    recordFailedLoginAudit("invalid_credentials");
     return res.status(401).json({ success: false, message: "Tên đăng nhập hoặc mật khẩu không đúng" });
   }
 
@@ -100,6 +127,26 @@ const handleLogin = (req: any, res: any) => {
       AuthService.clearFailedLogins(dbUser.id);
       const { isNewDevice } = AuthService.handleDeviceVerification(dbUser.id, deviceId, dbUser.known_devices);
       const token = AuthService.generateJwtToken(user, sessionId);
+      const performedAt = new Date().toISOString();
+      try {
+        db.prepare(`
+          INSERT INTO audit_logs (id, user, action, entityType, entityId, performedBy, performedAt, result, time, details)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          randomUUID(),
+          user.username || String(user.id),
+          "Đăng nhập thành công",
+          "authentication",
+          String(user.id),
+          user.username || String(user.id),
+          performedAt,
+          "SUCCESS",
+          performedAt,
+          JSON.stringify({ isNewDevice }),
+        );
+      } catch (auditError) {
+        console.error("[Auth] Failed to record successful login audit event:", auditError);
+      }
       if (previousSessionId) {
         disconnectUserSockets(req, user.id, previousSessionId);
       }

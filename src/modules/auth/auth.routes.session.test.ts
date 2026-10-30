@@ -61,11 +61,11 @@ function createUser(username: string, role: string) {
   return { id: Number(row.lastInsertRowid), username, password };
 }
 
-async function login(username: string, password: string) {
+async function login(username: string, password: string, deviceId?: string) {
   return fetch(`${baseUrl}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password, deviceId }),
   });
 }
 
@@ -77,8 +77,17 @@ after(async () => {
 
 test("login is limited to one active device until logout or administrator revocation", async () => {
   const account = createUser(`session-user-${randomUUID()}`, "staff");
-  const firstLogin = await login(account.username, account.password);
+  const firstLogin = await login(account.username, account.password, "device-a");
   assert.equal(firstLogin.status, 200);
+  const loginAuditEntry = db.prepare(`
+    SELECT entityId, performedAt, result, details FROM audit_logs
+    WHERE action = ? AND entityType = ? AND entityId = ?
+    ORDER BY performedAt DESC LIMIT 1
+  `).get("Đăng nhập thành công", "authentication", String(account.id)) as { entityId: string; performedAt: string; result: string; details: string } | undefined;
+  assert.equal(loginAuditEntry?.entityId, String(account.id));
+  assert.equal(Number.isNaN(Date.parse(loginAuditEntry?.performedAt || "")), false);
+  assert.equal(loginAuditEntry?.result, "SUCCESS");
+  assert.deepEqual(JSON.parse(loginAuditEntry?.details || "{}"), { isNewDevice: true });
   const firstResult = await firstLogin.json() as { token: string };
   const firstToken = JSON.parse(Buffer.from(firstResult.token.split(".")[1], "base64url").toString()) as { sid: string };
 
@@ -123,6 +132,23 @@ test("login is limited to one active device until logout or administrator revoca
     headers: { "x-test-session-id": replacementToken.sid },
   });
   assert.equal(revokedSessionRequest.status, 401);
+});
+
+test("failed login attempts are audited without storing the submitted username", async () => {
+  const account = createUser(`failed-login-${randomUUID()}`, "staff");
+  const response = await login(account.username, "incorrect-password");
+  assert.equal(response.status, 401);
+
+  const auditEntry = db.prepare(`
+    SELECT user, entityId, result, details FROM audit_logs
+    WHERE action = ? AND entityType = ?
+    ORDER BY performedAt DESC LIMIT 1
+  `).get("Đăng nhập thất bại", "authentication") as { user: string; entityId: string | null; result: string; details: string } | undefined;
+  assert.equal(auditEntry?.user, "anonymous");
+  assert.equal(auditEntry?.entityId, null);
+  assert.equal(auditEntry?.result, "FAILURE");
+  assert.deepEqual(JSON.parse(auditEntry?.details || "{}"), { reason: "invalid_credentials" });
+  assert.equal(JSON.stringify(auditEntry).includes(account.username), false);
 });
 
 test("logout-all requires the account password, revokes every token, audits, and permits a new login", async () => {

@@ -1,6 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deduplicateDashboardStatsRecords, filterDashboardStatsRecords, getDashboardStatsRecords, summarizeDashboardRecords } from "./dashboardStats";
+import { countRecentTimestampedEvents, deduplicateDashboardStatsRecords, filterDashboardStatsRecords, getDashboardStatsRecords, isNewDeviceLoginAudit, isOnLocalDay, summarizeDashboardRecords } from "./dashboardStats";
+
+test("matches audit timestamps to the local day and ignores time-only values", () => {
+  const referenceDate = new Date(2025, 5, 15, 12);
+  const sameDayTimestamp = new Date(2025, 5, 15, 8).toISOString();
+  const previousDayTimestamp = new Date(2025, 5, 14, 23).toISOString();
+
+  assert.equal(isOnLocalDay(sameDayTimestamp, referenceDate), true);
+  assert.equal(isOnLocalDay(previousDayTimestamp, referenceDate), false);
+  assert.equal(isOnLocalDay("08:15:30", referenceDate), false);
+});
+
+test("counts only explicit new-device audit metadata", () => {
+  assert.equal(isNewDeviceLoginAudit('{"isNewDevice":true}'), true);
+  assert.equal(isNewDeviceLoginAudit('{"isNewDevice":false}'), false);
+  assert.equal(isNewDeviceLoginAudit('{"isNewDevice":"true"}'), false);
+  assert.equal(isNewDeviceLoginAudit("invalid-json"), false);
+});
+
+test("counts timestamped security events within the requested window only", () => {
+  const now = Date.parse("2026-10-29T12:00:00.000Z");
+  const events = [
+    { timestamp: "2026-10-29T11:00:00.000Z" },
+    { timestamp: "2026-10-28T12:00:00.000Z" },
+    { timestamp: "2026-10-28T11:59:59.999Z" },
+    { timestamp: "2026-10-29T12:00:01.000Z" },
+    { timestamp: "not-a-date" },
+  ];
+
+  assert.equal(countRecentTimestampedEvents(events, now, 24 * 60 * 60 * 1000), 2);
+});
 
 test("excludes flagged records from dashboard counts without dropping unflagged records", () => {
   const activeRecord = { id: "active-1", excludeFromDashboardStats: false };

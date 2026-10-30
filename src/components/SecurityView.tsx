@@ -1647,19 +1647,19 @@ export default function SecurityView({
               <div>
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">CẢNH BÁO 24 GIỜ QUA</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1 ${systemStatus ? "bg-emerald-500/10 text-emerald-500 dark:text-emerald-400 border-emerald-500/20" : "bg-slate-500/10 text-slate-500 border-slate-500/20"}`}>
                     <CheckCircle size={10} />
-                    <span>An toàn</span>
+                    <span>{systemStatus ? "Có dữ liệu giám sát" : "Chưa có dữ liệu"}</span>
                   </span>
                 </div>
                 <div className="space-y-2 mt-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className={`${subText}`}>Tấn công bị WAF chặn</span>
-                    <span className="font-extrabold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200">{systemStatus?.wafBlocks ?? 0}</span>
+                    <span className="font-extrabold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200">{systemStatus?.wafBlocks ?? "--"}</span>
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className={`${subText}`}>Cảnh báo hệ thống</span>
-                    <span className="font-extrabold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200">0</span>
+                    <span className="font-extrabold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200">Chưa phân loại</span>
                   </div>
                 </div>
               </div>
@@ -1676,19 +1676,19 @@ export default function SecurityView({
               <div>
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">SAO LƯU DỮ LIỆU</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 flex items-center gap-1">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 flex items-center gap-1">
                     <FileCheck size={10} />
-                    <span>Thành công</span>
+                    <span>Chưa cấu hình</span>
                   </span>
                 </div>
                 <div className="space-y-2 mt-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className={`${subText}`}>Lần cuối</span>
-                    <span className="font-extrabold text-indigo-500 dark:text-indigo-400">Chưa cấu hình</span>
+                    <span className="font-extrabold text-indigo-500 dark:text-indigo-400">--</span>
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className={`${subText}`}>Kích thước</span>
-                    <span className="font-extrabold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200">0.0005 GB</span>
+                    <span className="font-extrabold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200">Chưa đo</span>
                   </div>
                 </div>
               </div>
@@ -1705,9 +1705,9 @@ export default function SecurityView({
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">SSL / TLS</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20 flex items-center gap-1">
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border flex items-center gap-1 ${systemStatus?.transportSecurity?.https ? "bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20" : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"}`}>
                     <Lock size={10} />
-                    <span>Hợp lệ</span>
+                    <span>{systemStatus?.transportSecurity?.https ? "HTTPS quan sát được" : "HTTPS chưa xác minh"}</span>
                   </span>
                 </div>
                 <div className="mt-1">
@@ -1716,7 +1716,7 @@ export default function SecurityView({
                     <span className="text-2xl font-black text-slate-800 dark:text-slate-100">--</span>
                     <span className="text-xs font-bold text-slate-500">ngày</span>
                   </div>
-                  <p className="text-[10px] text-slate-400">(Tự động gia hạn)</p>
+                  <p className="text-[10px] text-slate-400">Thời hạn chứng thư chưa được ứng dụng kiểm tra</p>
                 </div>
               </div>
               <button
@@ -1736,15 +1736,15 @@ export default function SecurityView({
                 <div className="space-y-1.5 text-xs">
                   <div className="flex items-center justify-between">
                     <span className={`${subText}`}>Thành công</span>
-                    <span className="font-extrabold text-emerald-500">{systemStatus?.loginStats?.success ?? 0}</span>
+                    <span className="font-extrabold text-emerald-500">{systemStatus?.loginStats?.success ?? "--"}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className={`${subText}`}>Thất bại</span>
-                    <span className="font-extrabold text-slate-400">{systemStatus?.loginStats?.failed ?? 0}</span>
+                    <span className="font-extrabold text-slate-400">{systemStatus?.loginStats?.failed ?? "--"}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className={`${subText}`}>Thiết bị mới</span>
-                    <span className="font-extrabold text-slate-400">{systemStatus?.loginStats?.newDevices ?? 0}</span>
+                    <span className="font-extrabold text-slate-400">{systemStatus?.loginStats?.newDevices ?? "--"}</span>
                   </div>
                 </div>
                 <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/60">
@@ -1778,7 +1778,7 @@ export default function SecurityView({
                   </div>
                   <div className="flex items-center justify-between">
                     <span className={`${subText}`}>Trạng thái</span>
-                    <span className="font-bold text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded text-[10px] border border-emerald-500/20">Hoạt động</span>
+                    <span className="font-bold text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded text-[10px] border border-emerald-500/20">{systemStatus?.dbStatus?.status || "Chưa xác định"}</span>
                   </div>
                 </div>
               </div>
@@ -1807,7 +1807,7 @@ export default function SecurityView({
                   </div>
                   <div className="flex items-center justify-between">
                     <span className={`${subText}`}>Phiên đáng ngờ</span>
-                    <span className="font-extrabold text-slate-400">0</span>
+                    <span className="font-extrabold text-slate-400">Chưa theo dõi</span>
                   </div>
                 </div>
               </div>
@@ -3267,20 +3267,20 @@ export default function SecurityView({
                 <div className="space-y-3">
                   <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-emerald-600 dark:text-emerald-300 font-medium flex items-center gap-2">
                     <CheckCircle size={16} className="shrink-0" />
-                    <span>Hệ thống phòng thủ WAF chủ động chặn mọi cuộc tấn công Brute Force, SQL Injection & XSS.</span>
+                    <span>WAF ghi nhận các request khớp mẫu payload hoặc user-agent scanner; đây không phải dịch vụ chống DDoS.</span>
                   </div>
                   <div className="space-y-2">
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                      <span className="text-slate-500 font-bold">Tấn công bị WAF ngăn chặn (24h)</span>
-                      <span className="font-mono font-black text-emerald-500">{systemStatus?.wafBlocks ?? 0} yêu cầu</span>
+                      <span className="text-slate-500 font-bold">WAF block events (24h, tối đa 50 log được giữ)</span>
+                      <span className="font-mono font-black text-emerald-500">{systemStatus?.wafBlocks ?? "--"} yêu cầu</span>
                     </div>
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Quy tắc Rate Limiting</span>
-                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">100 req/min (Active)</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{systemStatus?.apiRateLimitMax == null ? "Chưa xác định" : `${systemStatus.apiRateLimitMax} req / 15 phút / IP`}</span>
                     </div>
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Cảnh báo An ninh mức Cao</span>
-                      <span className="font-mono font-bold text-emerald-500">0 cảnh báo</span>
+                      <span className="font-mono font-bold text-slate-500">Chưa phân loại mức độ</span>
                     </div>
                   </div>
                 </div>
@@ -3289,21 +3289,21 @@ export default function SecurityView({
               {detailModalContent === 'backup_data' && (
                 <div className="space-y-3">
                   <div className="p-3 bg-purple-500/10 border border-purple-500/20 rounded-xl text-purple-600 dark:text-purple-300 font-medium flex items-center justify-between">
-                    <span>Đã bật tự động sao lưu Snapshot định kỳ lúc 03:00 AM hằng ngày.</span>
-                    <button onClick={() => showToast("Đã kích hoạt sao lưu dữ liệu khẩn cấp thành công!")} className="px-3 py-1 bg-purple-600 text-white rounded-lg font-bold text-[11px] shrink-0 cursor-pointer">Sao lưu ngay</button>
+                    <span>Chưa cấu hình tác vụ backup hoặc vị trí lưu bản sao trên server.</span>
+                    <button disabled className="px-3 py-1 bg-slate-500 text-white rounded-lg font-bold text-[11px] shrink-0 cursor-not-allowed">Chưa cấu hình</button>
                   </div>
                   <div className="space-y-2">
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Thời gian sao lưu gần nhất</span>
-                      <span className="font-mono font-bold text-indigo-500">Mới nhất (03:00 AM)</span>
+                      <span className="font-mono font-bold text-indigo-500">Chưa có dữ liệu</span>
                     </div>
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Dung lượng bản sao lưu</span>
-                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">0.0005 GB (566 KB)</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">Chưa đo</span>
                     </div>
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Chuẩn mã hóa sao lưu</span>
-                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">AES-256 GCM Cloud Storage</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">Chưa xác nhận</span>
                     </div>
                   </div>
                 </div>
@@ -3312,20 +3312,20 @@ export default function SecurityView({
               {detailModalContent === 'ssl_tls' && (
                 <div className="space-y-3">
                   <div className="p-3 bg-cyan-500/10 border border-cyan-500/20 rounded-xl text-cyan-600 dark:text-cyan-300 font-medium">
-                    Chứng chỉ TLS/SSL do Google Trust Services cấp, tự động gia hạn an toàn 100%.
+                    {systemStatus?.transportSecurity?.https ? "Request hiện tại được proxy báo là HTTPS; ứng dụng không đọc issuer hoặc ngày hết hạn chứng thư." : "Request hiện tại chưa được xác nhận là HTTPS; ứng dụng không có dữ liệu issuer hoặc ngày hết hạn chứng thư."}
                   </div>
                   <div className="space-y-2">
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Giao thức mã hóa</span>
-                      <span className="font-mono font-bold text-cyan-500">TLS 1.3 (Mới nhất)</span>
+                      <span className="font-mono font-bold text-cyan-500">{systemStatus?.transportSecurity?.https ? "HTTPS tại proxy" : "Chưa xác minh"}</span>
                     </div>
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Thời hạn còn lại</span>
-                      <span className="font-mono font-bold text-emerald-500">365 ngày (Tự động gia hạn)</span>
+                      <span className="font-mono font-bold text-slate-500">Chưa được kiểm tra</span>
                     </div>
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Tên miền được bảo vệ</span>
-                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">*.run.app / *.lawfirm.vn</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">Chưa được kiểm tra</span>
                     </div>
                   </div>
                 </div>
@@ -3339,15 +3339,15 @@ export default function SecurityView({
                   <div className="space-y-2">
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Lượt đăng nhập thành công</span>
-                      <span className="font-mono font-bold text-emerald-500">1 phiên (Quản trị viên)</span>
+                      <span className="font-mono font-bold text-emerald-500">{systemStatus?.loginStats?.success ?? "--"} lượt</span>
                     </div>
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Đăng nhập thất bại (Dò MK)</span>
-                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">0 lượt</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{systemStatus?.loginStats?.failed ?? "--"} lượt</span>
                     </div>
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Xác thực 2-Yếu tố (2FA)</span>
-                      <span className="font-mono font-bold text-indigo-500">Bật (Mã TOTP & FaceID)</span>
+                      <span className="font-mono font-bold text-slate-500">Chưa xác minh</span>
                     </div>
                   </div>
                 </div>
@@ -3356,28 +3356,30 @@ export default function SecurityView({
               {detailModalContent === 'database' && (
                 <div className="space-y-3">
                   <div className="p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-xl text-indigo-600 dark:text-indigo-300 font-medium text-xs">
-                    Cơ sở dữ liệu SQLite / Firestore đồng bộ Realtime, hiệu năng truy vấn tối ưu.
+                    Cơ sở dữ liệu đang được kiểm tra theo trạng thái kết nối và đối soát hiện có.
                   </div>
                   <div className="space-y-2 text-xs">
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Số lượng kết nối đang mở</span>
-                      <span className="font-mono font-bold text-indigo-500">1 kết nối active</span>
+                      <span className="font-mono font-bold text-indigo-500">{systemStatus?.dbStatus?.connections ?? "--"} kết nối</span>
                     </div>
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Độ trễ truy vấn trung bình</span>
-                      <span className="font-mono font-bold text-emerald-500">0.8 ms (Siêu phản hồi)</span>
+                      <span className="font-mono font-bold text-slate-500">Chưa đo</span>
                     </div>
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Query chậm (&gt;100ms)</span>
-                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">0 query</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{systemStatus?.dbStatus?.slowQueries ?? "--"} query</span>
                     </div>
                     <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
                       <div className="flex justify-between border-b border-slate-200 dark:border-slate-800/80 pb-2">
                         <span className="text-slate-500 font-bold">{isVi ? "Đối soát Đồng bộ" : "Sync Conflict Status"}</span>
-                        <span className={`font-bold ${syncAuditData.some(i => i.status === 'conflict') ? 'text-rose-500' : 'text-emerald-500'}`}>
-                          {syncAuditData.some(i => i.status === 'conflict') 
-                            ? (isVi ? "Phát hiện Xung đột!" : "Discrepancy Detected!") 
-                            : (isVi ? "Đồng bộ hoàn hảo" : "Fully Synchronized")}
+                        <span className={`font-bold ${syncAuditData.some(i => i.status === 'conflict') ? 'text-rose-500' : syncAuditData.length > 0 ? 'text-emerald-500' : 'text-slate-500'}`}>
+                          {syncAuditData.some(i => i.status === 'conflict')
+                            ? (isVi ? "Phát hiện Xung đột!" : "Discrepancy Detected!")
+                            : syncAuditData.length > 0
+                              ? (isVi ? "Không có xung đột đã ghi nhận" : "No recorded conflicts")
+                              : (isVi ? "Chưa có dữ liệu đối soát" : "No reconciliation data")}
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-400 space-y-1">
@@ -3406,21 +3408,21 @@ export default function SecurityView({
               {detailModalContent === 'active_sessions' && (
                 <div className="space-y-3">
                   <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-600 dark:text-amber-300 font-medium flex items-center justify-between">
-                    <span>Đang có 1 phiên Admin hoạt động trực tuyến an toàn.</span>
-                    <button onClick={() => showToast("Đã làm mới token xác thực phiên làm việc!")} className="px-3 py-1 bg-amber-600 text-white rounded-lg font-bold text-[11px] cursor-pointer">Làm mới token</button>
+                    <span>{systemStatus?.activeConnections ?? 0} tài khoản có phiên hoạt động.</span>
+                    <span className="px-3 py-1 bg-slate-500 text-white rounded-lg font-bold text-[11px]">Token được quản lý bởi máy chủ</span>
                   </div>
                   <div className="space-y-2">
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Tài khoản đang Online</span>
-                      <span className="font-bold text-slate-800 dark:text-slate-100">{realUserNames[0]?.name || "Quản trị viên"} (Admin)</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-100">{systemStatus?.activeSessionsList?.[0]?.name || "Không có phiên"}</span>
                     </div>
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Địa chỉ IP & Thiết bị</span>
-                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">127.0.0.1 (Web Browser)</span>
+                      <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{systemStatus?.activeSessionsList?.[0]?.ip || "Không thu thập"}</span>
                     </div>
                     <div className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                       <span className="text-slate-500 font-bold">Phiên có dấu hiệu đáng ngờ</span>
-                      <span className="font-mono font-bold text-emerald-500">0 phiên</span>
+                      <span className="font-mono font-bold text-slate-500">Chưa theo dõi</span>
                     </div>
                   </div>
                 </div>

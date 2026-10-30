@@ -13,7 +13,7 @@ import { lanTopologySettings } from "../../services/LanTopologySettings";
 import { isSecretEncryptionReady } from "../../services/secretEncryption";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
 import { SystemDataAccess } from "../../system/data-access/SystemDataAccess";
-import { getDashboardStatsRecords, summarizeDashboardRecords } from "./dashboardStats";
+import { countRecentTimestampedEvents, getDashboardStatsRecords, isNewDeviceLoginAudit, isOnLocalDay, summarizeDashboardRecords } from "./dashboardStats";
 import { hostResourceSampler, resolveSqliteDatabasePath } from "../../services/HostResourceSampler";
 import { DEFAULT_BRAND_IDENTITY, normalizeBrandIdentity } from "../../utils/brandIdentity";
 import qaEvaluationRoutes from "./qa.routes";
@@ -286,7 +286,7 @@ router.get("/status", requireAuditLogAccess, (req, res) => {
 
   // Read real data for DB Status
   let dbConnections = 1; // Sqlite uses 1 file connection
-  let slowQueries = 0;
+  let slowQueries: number | null = null;
   
   // Real active sessions
   let realActiveConnections = 0;
@@ -341,10 +341,14 @@ router.get("/status", requireAuditLogAccess, (req, res) => {
   try {
      // Populate chart data based on real logs roughly
         const allLogs = db.prepare("SELECT * FROM audit_logs").all() as any[];
-        const today = new Date().toISOString().slice(0, 10);
-        const todayLogs = allLogs.filter((log) => String(log.performedAt || log.time || log.created_at || "").slice(0, 10) === today);
+        const todayLogs = allLogs.filter((log) => isOnLocalDay(log.performedAt || log.created_at || log.time));
         loginsToday = todayLogs.filter(l => l.action?.toLowerCase().includes("đăng nhập") && !l.action?.toLowerCase().includes("thất bại") && !l.action?.toLowerCase().includes("sai")).length;
         loginsFailedToday = todayLogs.filter(l => l.action?.toLowerCase().includes("thất bại") || l.action?.toLowerCase().includes("sai")).length;
+        newDevicesToday = todayLogs.filter((log) =>
+          log.entityType === "authentication"
+          && log.action === "Đăng nhập thành công"
+          && isNewDeviceLoginAudit(log.details),
+        ).length;
      
      // basic mapping to chart data just taking overall count
      if (loginsToday > 0) {
@@ -383,6 +387,8 @@ router.get("/status", requireAuditLogAccess, (req, res) => {
   // derived metrics for UI
   const suspiciousIPs = activeAlerts.filter(a => a.title.includes("IP đáng ngờ")).length;
   const unauthorizedAccess = activeAlerts.filter(a => a.title.includes("Truy cập trái phép")).length;
+  const securityEvents24h = countRecentTimestampedEvents(systemLogs);
+  const configuredApiRateLimitMax = Number.parseInt(process.env.API_RATE_LIMIT_MAX || "5000", 10);
 
   res.json({
     success: true,
@@ -409,6 +415,9 @@ router.get("/status", requireAuditLogAccess, (req, res) => {
       networkOut: hostResources.networkOutMbps === null ? null : Number(hostResources.networkOutMbps.toFixed(3)),
       networkSource: hostResources.networkSource,
       sampledAt: hostResources.sampledAt,
+      transportSecurity: { https: req.secure === true },
+      securityEvents24h,
+      apiRateLimitMax: Number.isSafeInteger(configuredApiRateLimitMax) && configuredApiRateLimitMax > 0 ? configuredApiRateLimitMax : null,
       logs: activeAlerts,
       activeConnections: realActiveConnections,
       adminSessions: realAdminSessions,
@@ -417,7 +426,7 @@ router.get("/status", requireAuditLogAccess, (req, res) => {
       suspiciousIPs: suspiciousIPs,
       unauthorizedAccess: unauthorizedAccess,
       status: activeAlerts.length > 0 ? "warning" : "ok",
-      wafBlocks: systemLogs.length,
+      wafBlocks: securityEvents24h,
       dbStatus,
       loginStats,
       auditLogs: realAuditLogs,
