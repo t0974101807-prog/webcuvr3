@@ -9,11 +9,45 @@ interface LoginModalProps {
   onLoginSuccess?: (user: { id: number; username: string; name: string; role?: string }) => void;
 }
 
+const REMEMBER_ME_KEY = 'remember_me';
+const REMEMBERED_USERNAME_KEY = 'remembered_username';
+
 export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginModalProps) {
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(() => {
+    try {
+      const savedUsername = localStorage.getItem(REMEMBERED_USERNAME_KEY) || '';
+      const rememberPreferred = localStorage.getItem(REMEMBER_ME_KEY) === 'true';
+      return rememberPreferred ? savedUsername : '';
+    } catch {
+      return '';
+    }
+  });
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [rememberMe, setRememberMe] = useState(() => {
+    try {
+      return localStorage.getItem(REMEMBER_ME_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const persistRememberPreference = (nextRememberMe: boolean) => {
+    try {
+      if (nextRememberMe) {
+        localStorage.setItem(REMEMBER_ME_KEY, 'true');
+        if (username.trim()) {
+          localStorage.setItem(REMEMBERED_USERNAME_KEY, username.trim());
+        }
+      } else {
+        localStorage.removeItem(REMEMBER_ME_KEY);
+        localStorage.removeItem(REMEMBERED_USERNAME_KEY);
+      }
+    } catch {
+      // Ignore storage issues and keep the form functional in restricted environments.
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,11 +92,28 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
         if (data.isNewDevice) {
           alert("Hệ thống nhận thấy bạn đang đăng nhập từ một thiết bị mới.");
         }
+        if (rememberMe && username.trim()) {
+          try {
+            localStorage.setItem(REMEMBER_ME_KEY, 'true');
+            localStorage.setItem(REMEMBERED_USERNAME_KEY, username.trim());
+          } catch {
+            // Ignore storage issues and keep auth flow working.
+          }
+        } else {
+          try {
+            localStorage.removeItem(REMEMBER_ME_KEY);
+            localStorage.removeItem(REMEMBERED_USERNAME_KEY);
+          } catch {
+            // Ignore storage issues and keep auth flow working.
+          }
+        }
         if (data.user) {
           onLoginSuccess?.(data.user);
         }
-        setUsername('');
         setPassword('');
+        if (!rememberMe) {
+          setUsername('');
+        }
       } else {
         setError(data.message || data.error || 'Đăng nhập thất bại. Vui lòng kiểm tra lại thông tin.');
       }
@@ -153,22 +204,27 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                 </div>
                 <div className="flex items-center justify-between text-xs sm:text-sm">
                   <label className="flex items-center gap-2 cursor-pointer group text-slate-600">
-                    <input 
-                      type="checkbox" 
-                      className="rounded border-[#ebd8c8] bg-white text-[#8c6239] focus:ring-[#c2a278] focus:ring-offset-0 focus:ring-1 cursor-pointer" 
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => {
+                        const nextValue = e.target.checked;
+                        setRememberMe(nextValue);
+                        persistRememberPreference(nextValue);
+                      }}
+                      className="rounded border-[#ebd8c8] bg-white text-[#8c6239] focus:ring-[#c2a278] focus:ring-offset-0 focus:ring-1 cursor-pointer"
                     />
                     <span className="group-hover:text-slate-800 transition-colors">Ghi nhớ</span>
                   </label>
-                  <a 
-                    href="#" 
+                  <button
+                    type="button"
                     className="text-[#8c6239] hover:text-[#c2a278] transition-colors hover:underline font-medium"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      alert("Vui lòng liên hệ quản trị viên để lấy lại mật khẩu.");
+                    onClick={() => {
+                      alert("Vui lòng liên hệ quản trị viên hoặc bộ phận hỗ trợ để lấy lại mật khẩu.");
                     }}
                   >
                     Quên mật khẩu?
-                  </a>
+                  </button>
                 </div>
                 
                 <button

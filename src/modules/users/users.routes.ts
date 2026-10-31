@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { auth, requirePermission } from "../../middleware/auth";
+import { auth, getAccountType, requirePermission } from "../../middleware/auth";
 import db from "../../db/database";
 import { v4 as uuidv4 } from "uuid";
 import { logAction } from "../../utils/logger";
@@ -80,6 +80,14 @@ router.get("/employees", auth, (req: any, res: any) => {
 /* USERS */
 router.get("/users/employees", auth, (req: any, res: any) => {
   try {
+    const user = req.user || req.session?.user;
+    const role = mapRoleToDb(user?.role);
+    const roleExists = !!db.prepare("SELECT 1 FROM role_permissions WHERE role = ?").get(role);
+    const claimedAccountType = String(user?.account_type || user?.accountType || "").toUpperCase();
+    if (!user || !roleExists || getAccountType(user.role) !== "INTERNAL" ||
+        claimedAccountType === "CUSTOMER" || claimedAccountType === "PARTNER") {
+      return res.status(403).json({ error: "Chỉ nhân sự nội bộ mới có quyền xem danh bạ nhân viên." });
+    }
     const employees = SharedDirectoryService.listPersonnel({
       branch: typeof req.query.branch as string === "string" ? req.query.branch as string : undefined
     });

@@ -42,6 +42,21 @@ const LoadingSpinner = () => (
   </div>
 );
 
+const isAdminUser = (user: any) => {
+  const role = String(user?.role || '').toLowerCase();
+  const username = String(user?.username || '').toLowerCase();
+  const accountType = String(user?.account_type || user?.accountType || '').toLowerCase();
+  return ['admin', 'director', 'deputydirector', 'deputy_director', 'controller', 'manager', 'head_of_department', 'head-of-department', 'legal_associate', 'lawyer', 'specialist', 'accountant', 'editor', 'uploader'].includes(role)
+    || ['admin', 'director', 'manager', 'controller', 'staff', 'employee'].includes(accountType)
+    || username === 'admin';
+};
+
+const isClientUser = (user: any) => {
+  const role = String(user?.role || '').toLowerCase();
+  const accountType = String(user?.account_type || user?.accountType || '').toUpperCase();
+  return accountType === 'CUSTOMER' || accountType === 'PARTNER' || ['client', 'customer', 'partner'].includes(role);
+};
+
 function App() {
   const { currentUser, setCurrentUser, isLoading, logout } = useApp();
   const [showLogin, setShowLogin] = useState(false);
@@ -98,21 +113,21 @@ function App() {
   const handleLoginSuccess = (u: any) => {
     setCurrentUser(u);
     setShowLogin(false);
-    const role = String(u?.role || '').toLowerCase();
-    const isAdminRole = ['admin', 'director', 'deputydirector', 'deputy_director', 'controller', 'manager', 'head_of_department'].includes(role) || String(u?.username || '').toLowerCase() === 'admin';
 
-    const accountType = String(u?.account_type || u?.accountType || '').toUpperCase();
-    const isExternalUser = accountType === 'CUSTOMER' || accountType === 'PARTNER' || ['client', 'customer', 'partner'].includes(role);
-    if (isExternalUser) {
+    if (isClientUser(u)) {
       setView('client_portal');
       window.history.pushState({}, '', '/client-portal');
-    } else if (isAdminRole) {
+      return;
+    }
+
+    if (isAdminUser(u)) {
       setView('admin');
       window.history.pushState({}, '', '/cms');
-    } else {
-      setView('erp');
-      window.history.pushState({}, '', '/erp');
+      return;
     }
+
+    setView('erp');
+    window.history.pushState({}, '', '/erp');
   };
 
   const handleLogout = async () => {
@@ -145,6 +160,25 @@ function App() {
         </div>
       );
     }
+
+    if (!isAdminUser(currentUser)) {
+      const destination = isClientUser(currentUser) ? 'client_portal' : 'erp';
+      return (
+        <div className="flex items-center justify-center h-screen bg-slate-50 flex-col gap-4 text-center px-4">
+          <p className="text-gray-600 font-medium tracking-wide">Tài khoản này không có quyền truy cập quản trị.</p>
+          <button
+            onClick={() => {
+              setView(destination);
+              window.history.pushState({}, '', destination === 'client_portal' ? '/client-portal' : '/erp');
+            }}
+            className="bg-blue-600 text-white px-6 py-2.5 rounded-lg hover:bg-blue-700 transition"
+          >
+            {destination === 'client_portal' ? 'Chuyển đến Cổng Khách Hàng' : 'Chuyển đến không gian làm việc'}
+          </button>
+        </div>
+      );
+    }
+
     return (
       <ErrorBoundary>
         <Suspense fallback={<LoadingSpinner />}>
@@ -171,6 +205,24 @@ function App() {
         </div>
       );
     }
+
+    if (isClientUser(currentUser)) {
+      return (
+        <div className="flex items-center justify-center h-screen bg-slate-50 flex-col gap-4 text-center px-4">
+          <p className="text-gray-600 font-medium tracking-wide">Tài khoản khách hàng đang được chuyển vào Cổng Khách Hàng.</p>
+          <button
+            onClick={() => {
+              setView('client_portal');
+              window.history.pushState({}, '', '/client-portal');
+            }}
+            className="bg-[var(--color-primary)] text-white px-6 py-2.5 rounded-lg hover:bg-[var(--color-primary-light)] transition"
+          >
+            Chuyển đến Cổng Khách Hàng
+          </button>
+        </div>
+      );
+    }
+
     return (
       <ErrorBoundary>
         <Suspense fallback={<LoadingSpinner />}>
@@ -201,6 +253,24 @@ function App() {
         </div>
       );
     }
+
+    if (!isClientUser(currentUser)) {
+      return (
+        <div className="flex items-center justify-center h-screen bg-slate-50 flex-col gap-4 text-center px-4">
+          <p className="text-gray-600 font-medium tracking-wide">Tài khoản này không thuộc Cổng Khách Hàng.</p>
+          <button
+            onClick={() => {
+              setView(isAdminUser(currentUser) ? 'admin' : 'erp');
+              window.history.pushState({}, '', isAdminUser(currentUser) ? '/cms' : '/erp');
+            }}
+            className="bg-blue-600 text-white px-6 py-2.5 rounded-lg hover:bg-blue-700 transition"
+          >
+            {isAdminUser(currentUser) ? 'Chuyển đến Quản trị' : 'Chuyển đến không gian làm việc'}
+          </button>
+        </div>
+      );
+    }
+
     return (
       <ErrorBoundary>
         <Suspense fallback={<LoadingSpinner />}>

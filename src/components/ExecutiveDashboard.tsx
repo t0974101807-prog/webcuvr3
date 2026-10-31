@@ -473,7 +473,7 @@ export default function ExecutiveDashboard({
   const handleApproveAttendance = async (id: number) => {
     try {
       if (api) {
-        await api.req("/api/attendance/approve-late", "POST", { id, status: "approved" });
+        await api.req("/api/attendance/approve-late", "POST", { id, approve: true });
       }
     } catch (e) {
       console.error(e);
@@ -484,7 +484,7 @@ export default function ExecutiveDashboard({
   const handleRejectAttendance = async (id: number) => {
     try {
       if (api) {
-        await api.req("/api/attendance/approve-late", "POST", { id, status: "rejected" });
+        await api.req("/api/attendance/approve-late", "POST", { id, approve: false });
       }
     } catch (e) {
       console.error(e);

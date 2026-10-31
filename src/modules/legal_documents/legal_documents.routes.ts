@@ -186,7 +186,7 @@ router.post("/legal_documents/parse-file", requirePermission("manageLegalDocs"),
   }
 });
 
-router.get("/legal_documents", (req, res) => {
+router.get("/legal_documents", requirePermission("manageLegalDocs"), (req, res) => {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;

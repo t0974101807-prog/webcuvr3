@@ -109,16 +109,18 @@ export default function SecurityView({
 
   const [isResetting, setIsResetting] = useState(false);
   const handleResetMockData = async () => {
-    if (!window.confirm("Bạn có chắc chắn muốn xóa TOÀN BỘ dữ liệu mô phỏng (khách hàng, vụ việc, thanh toán, v.v.) không? Thao tác này sẽ dọn sạch hệ thống về trạng thái ban đầu sạch và không thể hoàn tác.")) {
+    if (!window.confirm("Chỉ các bản ghi được đánh dấu là dữ liệu mẫu mới bị xóa. Dữ liệu nghiệp vụ sẽ được giữ nguyên. Tiếp tục?")) {
       return;
     }
+    if (window.prompt('Nhập "DELETE_SEEDED_MOCK_DATA" để xác nhận:') !== "DELETE_SEEDED_MOCK_DATA") return;
     setIsResetting(true);
     try {
       const res = await fetchApi("/api/system/reset-mock-data", {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
-        }
+        },
+        body: JSON.stringify({ confirmation: "DELETE_SEEDED_MOCK_DATA" })
       });
       const data = await res.json();
       if (data.success) {

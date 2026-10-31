@@ -209,7 +209,7 @@ const saveIdempotencyResponse = (key: string, response: any) => {
 };
 
 // Gateway Management System API
-router.get("/api/v1/gateway/dashboard", requireRoles("admin", "director", "controller"), (req, res) => {
+router.get("/api/v1/gateway/dashboard", requireRoles("admin", "director"), (req, res) => {
   try {
     const logs = db.prepare("SELECT * FROM api_audit_logs ORDER BY timestamp DESC LIMIT 60").all() as any[];
     const configs = db.prepare("SELECT * FROM api_gateway_config").all() as any[];
@@ -274,7 +274,7 @@ router.post("/api/v1/gateway/toggle-rule", requireRoles("admin", "director"), (r
 });
 
 /* Apply Gateway Middleware for REST API V1 */
-router.use("/api/v1", requireRoles("admin", "director", "controller"), apiGatewayMiddleware);
+router.use("/api/v1", requireRoles("admin", "director"), apiGatewayMiddleware);
 
 /* ========================================================================= */
 /* 1. REST API V1 ENDPOINTS                                                  */

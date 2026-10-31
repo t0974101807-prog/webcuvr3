@@ -6,6 +6,8 @@ import { executeUnifiedMcpTool } from "../mcp/unified.registry";
 import { SystemDataAccess } from "../../system/data-access/SystemDataAccess";
 import { auth, requireRoles } from "../../middleware/auth";
 import { assertAiAvailable, getAiRuntimeStatus, recordAiFailure, recordAiSuccess } from "./ai.gateway";
+import { mapRoleToDb } from "../../utils/role";
+import { isAiChatRoleAllowed } from "./ai-access";
 
 const router = Router();
 
@@ -16,7 +18,7 @@ router.get("/status", (_req, res) => {
 // ================= AI AGENT MEMORY ENGINE (TencentDB / Mem0) REST API =================
 
 // GET /api/ai/memory - List all memories with optional search & filter
-router.get("/memory", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.get("/memory", requireRoles("admin", "director"), async (req, res) => {
   try {
     const { query, type, category, entity_id, status = "active", limit = "50" } = req.query as any;
     let sql = `SELECT * FROM ai_agent_memories WHERE 1=1`;
@@ -65,7 +67,7 @@ router.get("/memory", requireRoles("admin", "director", "controller"), async (re
 });
 
 // POST /api/ai/memory - Store a new memory item
-router.post("/memory", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.post("/memory", requireRoles("admin", "director"), async (req, res) => {
   try {
     const { title, content, memory_type, category, entity_type, entity_id, importance_score, tags, summary } = req.body;
     if (!title || !content) {
@@ -93,7 +95,7 @@ router.post("/memory", requireRoles("admin", "director", "controller"), async (r
 });
 
 // PUT /api/ai/memory/:id - Update an existing memory
-router.put("/memory/:id", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.put("/memory/:id", requireRoles("admin", "director"), async (req, res) => {
   try {
     const { id } = req.params;
     const { title, content, summary, memory_type, category, importance_score, status, tags } = req.body;
@@ -127,7 +129,7 @@ router.put("/memory/:id", requireRoles("admin", "director", "controller"), async
 });
 
 // DELETE /api/ai/memory/:id - Soft-delete / archive memory
-router.delete("/memory/:id", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.delete("/memory/:id", requireRoles("admin", "director"), async (req, res) => {
   try {
     const { id } = req.params;
     const { permanent } = req.query;
@@ -145,7 +147,7 @@ router.delete("/memory/:id", requireRoles("admin", "director", "controller"), as
 });
 
 // POST /api/ai/memory/consolidate - Run cognitive reflection cycle
-router.post("/memory/consolidate", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.post("/memory/consolidate", requireRoles("admin", "director"), async (req, res) => {
   try {
     const result = AgentMemoryService.consolidateMemories();
     res.json({ success: true, ...result });
@@ -155,7 +157,7 @@ router.post("/memory/consolidate", requireRoles("admin", "director", "controller
 });
 
 // GET /api/ai/memory/stats - Memory store metrics
-router.get("/memory/stats", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.get("/memory/stats", requireRoles("admin", "director"), async (req, res) => {
   try {
     const stats = AgentMemoryService.getStats();
     res.json({ success: true, stats });
@@ -165,7 +167,7 @@ router.get("/memory/stats", requireRoles("admin", "director", "controller"), asy
 });
 
 // POST /api/ai/memory/recall-test - Simulate cognitive retrieval
-router.post("/memory/recall-test", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.post("/memory/recall-test", requireRoles("admin", "director"), async (req, res) => {
   try {
     const { query, user_email, limit = 5 } = req.body;
     if (!query) return res.status(400).json({ error: "Query is required" });
@@ -426,7 +428,7 @@ function logAiCall(providerName: string, modelUsed: string, promptText: string, 
 }
 
 // GET /api/ai/training - List training data
-router.get("/training", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.get("/training", requireRoles("admin", "director"), async (req, res) => {
   try {
     const items = db.prepare("SELECT * FROM ai_training_data ORDER BY id DESC").all();
     res.json(items);
@@ -436,7 +438,7 @@ router.get("/training", requireRoles("admin", "director", "controller"), async (
 });
 
 // POST /api/ai/training - Add new trained rule
-router.post("/training", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.post("/training", requireRoles("admin", "director"), async (req, res) => {
   try {
     const { topic, pattern, response } = req.body;
     if (!topic || !pattern || !response) {
@@ -451,7 +453,7 @@ router.post("/training", requireRoles("admin", "director", "controller"), async 
 });
 
 // DELETE /api/ai/training/:id - Delete trained rule
-router.delete("/training/:id", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.delete("/training/:id", requireRoles("admin", "director"), async (req, res) => {
   try {
     const { id } = req.params;
     db.prepare("DELETE FROM ai_training_data WHERE id = ?").run(id);
@@ -462,7 +464,7 @@ router.delete("/training/:id", requireRoles("admin", "director", "controller"), 
 });
 
 // GET /api/ai/providers - List all configured AI Providers
-router.get("/providers", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.get("/providers", requireRoles("admin", "director"), async (req, res) => {
   try {
     const providers = db.prepare("SELECT * FROM ai_providers ORDER BY id ASC").all();
     res.json(providers);
@@ -472,7 +474,7 @@ router.get("/providers", requireRoles("admin", "director", "controller"), async 
 });
 
 // POST /api/ai/providers - Add new AI Provider
-router.post("/providers", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.post("/providers", requireRoles("admin", "director"), async (req, res) => {
   try {
     const { name, provider_type, api_key, api_url, default_model, task_assignment, temperature, max_tokens, is_active } = req.body;
     if (!name || !provider_type) {
@@ -515,7 +517,7 @@ router.post("/providers", requireRoles("admin", "director", "controller"), async
 });
 
 // PUT /api/ai/providers/:id - Update AI Provider
-router.put("/providers/:id", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.put("/providers/:id", requireRoles("admin", "director"), async (req, res) => {
   try {
     const { id } = req.params;
     const { name, provider_type, api_key, api_url, default_model, task_assignment, temperature, max_tokens, is_active } = req.body;
@@ -543,7 +545,7 @@ router.put("/providers/:id", requireRoles("admin", "director", "controller"), as
 });
 
 // DELETE /api/ai/providers/:id - Delete AI Provider
-router.delete("/providers/:id", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.delete("/providers/:id", requireRoles("admin", "director"), async (req, res) => {
   try {
     const { id } = req.params;
     db.prepare("DELETE FROM ai_providers WHERE id = ?").run(id);
@@ -564,7 +566,7 @@ router.get("/models", auth, async (req, res) => {
 });
 
 // POST /api/ai/models/sync - Dynamically fetch and sync models list from AI Provider
-router.post("/models/sync", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.post("/models/sync", requireRoles("admin", "director"), async (req, res) => {
   try {
     const { provider_type, api_key, api_url } = req.body;
     let fetchedModels: any[] = [];
@@ -673,7 +675,7 @@ router.post("/models/sync", requireRoles("admin", "director", "controller"), asy
 });
 
 // POST /api/ai/providers/test - Test connection to AI API Key
-router.post("/providers/test", requireRoles("admin", "director", "controller"), async (req, res) => {
+router.post("/providers/test", requireRoles("admin", "director"), async (req, res) => {
   const startTime = Date.now();
   try {
     const { provider_type, api_key, api_url, default_model } = req.body;
@@ -911,9 +913,16 @@ export function getResolvedAiProvider(taskType: string = "all") {
 }
 
 // MAIN POST /api/ai/ask - Multi-Provider AI Gateway with Automatic Failover
-router.post("/ask", async (req, res) => {
+router.post("/ask", auth, async (req: any, res: any) => {
   const startTime = Date.now();
   try {
+    const authenticatedUser = (req as any).user || (req as any).session?.user || null;
+    const roleName = String(mapRoleToDb(authenticatedUser?.role)).toLowerCase();
+    const rolePermissionRow = db.prepare("SELECT role FROM role_permissions WHERE role = ?").get(mapRoleToDb(authenticatedUser?.role));
+    if (!authenticatedUser || !rolePermissionRow || !isAiChatRoleAllowed(roleName)) {
+      return res.status(403).json({ success: false, error: 'Bạn không có quyền sử dụng AI nội bộ của hệ thống.' });
+    }
+
     const { prompt, files, enableSearchGrounding, customApiKey, customProviderType } = req.body;
     assertAiAvailable();
     const candidates = getAllCandidateAiProviders("all", customApiKey, customProviderType);
@@ -1185,7 +1194,14 @@ router.post("/ask", async (req, res) => {
         ];
 
         const authenticatedUser = (req as any).user || (req as any).session?.user || null;
-        const isInternalAiUser = authenticatedUser && String(authenticatedUser.role || "").toLowerCase() !== "client";
+        const mappedRole = mapRoleToDb(authenticatedUser?.role);
+        const normalizedRole = String(mappedRole).toLowerCase();
+        const internalAiRoles = new Set([
+          'admin', 'director', 'deputydirector', 'deputy_director', 'manager', 'head_of_department', 'lawyer', 'legal_associate', 'specialist', 'accountant', 'editor', 'uploader', 'consultant', 'prosecutor', 'staff', 'employee', 'operations', 'hr', 'human_resources'
+        ]);
+        const rolePermissions = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = ?").get(mappedRole) as any;
+        const canUseSystemAiTools = !!rolePermissions?.viewAllRecords || ['admin', 'director'].includes(mappedRole);
+        const isInternalAiUser = !!authenticatedUser && internalAiRoles.has(normalizedRole) && canUseSystemAiTools;
         const sessionUserEmail = authenticatedUser?.email || "system";
         const memoryContext = isInternalAiUser
           ? AgentMemoryService.buildMemoryContext(prompt || "", sessionUserEmail)

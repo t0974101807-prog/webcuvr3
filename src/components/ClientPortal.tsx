@@ -3,8 +3,6 @@ import { Shield, MessageCircle, FileText, Clock, CheckCircle, AlertCircle, Send,
 import { fetchApi } from '../utils/api';
 import { motion } from 'motion/react';
 import { io, Socket } from 'socket.io-client';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
-import { db } from '../firebase';
 import ClientManagement from './ClientManagement';
 import { useContactSettings } from '../hooks/useContactSettings';
 import DocumentSigning from './DocumentSigning';
@@ -315,15 +313,14 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
                                       rel="noreferrer"
                                       onClick={async () => {
                                         try {
-                                          await addDoc(collection(db, 'portal_activities'), {
-                                            type: 'document_access',
-                                            clientName: user?.name || 'Khách hàng',
-                                            clientId: user?.username || `client_${user?.id || 'unknown'}`,
-                                            documentTitle: att.name || 'Tài liệu báo cáo',
-                                            timestamp: serverTimestamp()
+                                          const response = await fetchApi('/api/portal-activities/document-access', {
+                                            method: 'POST',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify({ documentTitle: att.name || 'Tài liệu báo cáo' })
                                           });
+                                          if (!response.ok) throw new Error(`Document access logging failed (${response.status}).`);
                                         } catch (err) {
-                                          console.error("Failed to log document access to Firestore:", err);
+                                          console.error("Failed to log document access:", err);
                                         }
                                       }}
                                       className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 rounded-md text-xs font-medium hover:bg-blue-100 transition-colors whitespace-nowrap self-start sm:self-auto"

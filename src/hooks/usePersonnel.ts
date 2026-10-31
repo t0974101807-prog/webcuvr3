@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
-import { collection, onSnapshot, query } from 'firebase/firestore';
-import { db } from '../firebase';
 import { filterNonAdminPersonnel } from '../utils/personnelFilters';
+import { fetchApi } from '../utils/api';
 
 export interface UserPersonnel {
   id: string | number;
@@ -19,40 +18,30 @@ export function usePersonnel() {
   const [error, setError] = useState<Error | null>(null);
 
   useEffect(() => {
-    if (db && (db as any).isMock) {
-      console.warn("Skipping personnel listener because database is in mock fallback mode.");
-      setLoading(false);
-      return;
-    }
-    const q = query(collection(db, 'users'));
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const list: UserPersonnel[] = [];
-        snapshot.forEach((doc) => {
-          list.push({ id: doc.id, ...doc.data() });
-        });
-        
-        const filtered = filterNonAdminPersonnel(list);
+    let active = true;
+    const loadPersonnel = async () => {
+      try {
+        const response = await fetchApi('/api/users/employees');
+        if (!response.ok) throw new Error(`Personnel request failed (${response.status}).`);
+        const data = await response.json();
+        if (!Array.isArray(data)) throw new Error('Personnel API returned an invalid response.');
 
-        // Sort alphabetically by name
+        const filtered = filterNonAdminPersonnel(data);
         filtered.sort((a, b) => {
           const nameA = (a.name || a.username || '').toLowerCase();
           const nameB = (b.name || b.username || '').toLowerCase();
           return nameA.localeCompare(nameB, 'vi');
         });
-
-        setPersonnel(filtered);
-        setLoading(false);
-      },
-      (err) => {
+        if (active) setPersonnel(filtered);
+      } catch (err) {
         console.error('Error fetching personnel:', err);
-        setError(err);
-        setLoading(false);
+        if (active) setError(err instanceof Error ? err : new Error(String(err)));
+      } finally {
+        if (active) setLoading(false);
       }
-    );
-
-    return () => unsubscribe();
+    };
+    void loadPersonnel();
+    return () => { active = false; };
   }, []);
 
   return { personnel, loading, error };

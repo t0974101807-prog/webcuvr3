@@ -314,7 +314,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
   useEffect(() => {
     if (user) {
       const r = String(user.role).toLowerCase().trim();
-      const isAdminOrDir = ["admin", "quản trị viên", "director", "giám đốc", "deputydirector", "deputy_director", "phó giám đốc", "controller", "kiểm soát viên"].includes(r);
+      const isAdminOrDir = ["admin", "quản trị viên", "director", "giám đốc", "deputydirector", "deputy_director", "phó giám đốc"].includes(r);
       if (!isAdminOrDir) {
         const matchedModule = getFirstLegalPracticeModule(user);
 
@@ -1140,7 +1140,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
           editAllRecords: true,
           deleteRecords: true,
           viewPersonalRecords: true,
-          manageFinance: true,
+          manageFinance: roleKey !== "deputyDirector",
           viewReports: true,
           manageWeb: true,
           manageEvents: true,
@@ -1148,12 +1148,27 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
           viewEventHistory: true,
           editPersonalRecords: true,
         });
-      } else if (roleKey === "controller" || roleKey === "prosecutor") {
+      } else if (roleKey === "controller") {
         setMyPermissions({
           manageUsers: false,
-          viewAllRecords: true,
-          editAllRecords: true,
-          deleteRecords: roleKey === "controller",
+          viewAllRecords: false,
+          editAllRecords: false,
+          deleteRecords: false,
+          viewPersonalRecords: false,
+          manageFinance: false,
+          viewReports: false,
+          manageWeb: false,
+          manageEvents: false,
+          manageLegalDocs: false,
+          viewEventHistory: false,
+          editPersonalRecords: false,
+        });
+      } else if (roleKey === "prosecutor") {
+        setMyPermissions({
+          manageUsers: false,
+          viewAllRecords: false,
+          editAllRecords: false,
+          deleteRecords: false,
           viewPersonalRecords: true,
           manageFinance: false,
           viewReports: true,
@@ -1165,9 +1180,9 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
         });
       } else if (roleKey === "head_of_department" || roleKey === "manager") {
         setMyPermissions({
-          manageUsers: true,
-          viewAllRecords: true,
-          editAllRecords: true,
+          manageUsers: false,
+          viewAllRecords: false,
+          editAllRecords: false,
           deleteRecords: false,
           viewPersonalRecords: true,
           manageFinance: false,
@@ -1184,35 +1199,50 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
           viewAllRecords: false,
           editAllRecords: false,
           deleteRecords: false,
-          viewPersonalRecords: true,
+          viewPersonalRecords: false,
           manageFinance: true,
           viewReports: true,
           manageWeb: false,
           manageEvents: false,
           manageLegalDocs: false,
           viewEventHistory: false,
-          editPersonalRecords: true,
+          editPersonalRecords: false,
         });
-      } else if (roleKey === "editor" || roleKey === "uploader") {
+      } else if (roleKey === "editor") {
         setMyPermissions({
           manageUsers: false,
-          viewAllRecords: true,
-          editAllRecords: true,
+          viewAllRecords: false,
+          editAllRecords: false,
           deleteRecords: false,
-          viewPersonalRecords: true,
+          viewPersonalRecords: false,
           manageFinance: false,
           viewReports: false,
           manageWeb: true,
           manageEvents: false,
-          manageLegalDocs: true,
+          manageLegalDocs: false,
           viewEventHistory: false,
-          editPersonalRecords: true,
+          editPersonalRecords: false,
+        });
+      } else if (roleKey === "uploader") {
+        setMyPermissions({
+          manageUsers: false,
+          viewAllRecords: false,
+          editAllRecords: false,
+          deleteRecords: false,
+          viewPersonalRecords: true,
+          manageFinance: false,
+          viewReports: false,
+          manageWeb: false,
+          manageEvents: false,
+          manageLegalDocs: false,
+          viewEventHistory: false,
+          editPersonalRecords: false,
         });
       } else {
         // lawyer, specialist, legal_associate, traineeLawyer, intern, consultant, user
         setMyPermissions({
           manageUsers: false,
-          viewAllRecords: ["lawyer", "legal_associate", "consultant"].includes(roleKey),
+          viewAllRecords: false,
           editAllRecords: false,
           deleteRecords: false,
           manageEvents: false,
@@ -1222,14 +1252,14 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
           viewEventHistory: ["lawyer", "legal_associate"].includes(roleKey),
           viewReports: false,
           viewPersonalRecords: true,
-          editPersonalRecords: true,
+          editPersonalRecords: roleKey !== "consultant",
         });
       }
     };
 
     api.req("/api/permissions/me").then((data) => {
       const roleKey = mapRoleToDb(user?.role);
-      if (roleKey === "admin" || roleKey === "director" || roleKey === "deputyDirector") {
+      if (roleKey === "admin" || roleKey === "director") {
         setMyPermissions({
           manageUsers: true,
           viewAllRecords: true,
@@ -1463,7 +1493,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
             active={activeTab === "dashboard"}
             onClick={() => setActiveTab("dashboard")}
           />
-          {["admin", "director", "deputyDirector", "manager", "head_of_department", "controller", "prosecutor"].includes(mapRoleToDb(user?.role)) && (
+          {["admin", "director", "deputyDirector", "manager", "head_of_department", "prosecutor"].includes(mapRoleToDb(user?.role)) && (
             <NavItem
               icon={<BarChart3 />}
               label={language === "vi" ? "Trung tâm Điều hành" : "Executive Dashboard"}
@@ -1471,7 +1501,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
               onClick={() => setActiveTab("executive_center")}
             />
           )}
-          {["admin", "director", "deputyDirector", "manager", "head_of_department", "controller", "prosecutor"].includes(mapRoleToDb(user?.role)) && (
+          {["admin", "director", "deputyDirector", "manager", "head_of_department", "prosecutor"].includes(mapRoleToDb(user?.role)) && (
             <NavItem
               icon={<Activity />}
               label={
@@ -1487,7 +1517,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
             />
           )}
           {/* Removed duplicate Statistics tab to avoid overlap with Executive Dashboard & Overview */}
-          {(myPermissions?.viewReports || ["admin", "director", "deputyDirector", "controller", "head_of_department", "manager", "accountant"].includes(mapRoleToDb(user?.role))) && (
+          {(myPermissions?.viewReports || ["admin", "director", "deputyDirector", "head_of_department", "manager", "accountant"].includes(mapRoleToDb(user?.role))) && (
             <NavItem
               icon={<FileSpreadsheet />}
               label={language === "vi" ? "Báo cáo Vận hành" : "Operational Reports"}
@@ -1508,7 +1538,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
             active={activeTab === "sync_management"}
             onClick={() => setActiveTab("sync_management")}
           />
-          {["admin", "director", "deputyDirector", "manager", "head_of_department", "controller", "prosecutor", "lawyer", "legal_assistant", "staff"].includes(mapRoleToDb(user?.role)) && (
+          {["admin", "director", "deputyDirector", "manager", "head_of_department", "prosecutor", "lawyer", "legal_assistant", "staff"].includes(mapRoleToDb(user?.role)) && (
             <NavItem
               icon={<Trash2 />}
               label={language === "vi" ? "Thùng rác Hệ thống" : "Recycle Bin"}
@@ -1523,7 +1553,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
               2. {language === "vi" ? "HỒ SƠ VỤ VIỆC & TỐ TỤNG" : "LEGAL CASES"}
             </p>
           </div>
-          {(myPermissions?.viewPersonalRecords || myPermissions?.viewAllRecords || ["admin", "director", "deputyDirector", "controller", "head_of_department", "manager", "prosecutor", "lawyer", "specialist", "legal_associate", "traineeLawyer", "intern", "uploader", "user"].includes(mapRoleToDb(user?.role))) && (
+          {(myPermissions?.viewPersonalRecords || myPermissions?.viewAllRecords || ["admin", "director", "deputyDirector", "head_of_department", "manager", "prosecutor", "lawyer", "specialist", "legal_associate", "traineeLawyer", "intern", "uploader", "user"].includes(mapRoleToDb(user?.role))) && (
             <>
               {allowedModules.map((mod) => {
                 let label = "";
@@ -1579,7 +1609,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
           )}
 
           {/* 3. CONSULTATION CENTER */}
-          {(["consultant", "lawyer", "specialist", "head_of_department", "manager", "controller", "prosecutor", "director", "deputyDirector", "admin", "legal_associate"].includes(mapRoleToDb(user?.role)) || myPermissions?.viewAllRecords) && (
+          {(["consultant", "lawyer", "specialist", "head_of_department", "manager", "prosecutor", "director", "deputyDirector", "admin", "legal_associate"].includes(mapRoleToDb(user?.role)) || myPermissions?.viewAllRecords) && (
             <>
               <div className="pt-4 pb-1 px-3">
                 <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
@@ -1692,7 +1722,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
           />
 
           {/* 7. FINANCE & PAYROLL */}
-          {(myPermissions?.manageFinance || ["accountant", "director", "deputyDirector", "admin"].includes(mapRoleToDb(user?.role))) && (
+          {(myPermissions?.manageFinance || ["accountant", "director", "admin"].includes(mapRoleToDb(user?.role))) && (
             <>
               <div className="pt-4 pb-1 px-3">
                 <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
@@ -1717,7 +1747,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
           )}
 
           {/* 8. HUMAN RESOURCES */}
-          {(myPermissions?.manageUsers || ["admin", "director", "deputyDirector", "controller", "head_of_department", "manager"].includes(mapRoleToDb(user?.role))) && (
+          {(myPermissions?.manageUsers || ["admin", "director", "deputyDirector", "head_of_department", "manager"].includes(mapRoleToDb(user?.role))) && (
             <>
               <div className="pt-4 pb-1 px-3">
                 <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
@@ -1740,7 +1770,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
           )}
 
           {/* 9. SYSTEM ADMINISTRATION */}
-          {(myPermissions?.manageWeb || ["admin", "director", "deputyDirector", "controller", "editor", "uploader"].includes(mapRoleToDb(user?.role))) && (
+          {(myPermissions?.manageWeb || ["admin", "director", "deputyDirector", "editor"].includes(mapRoleToDb(user?.role))) && (
             <>
               <div className="pt-4 pb-1 px-3">
                 <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
@@ -1763,7 +1793,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
                   onClick={() => setActiveTab("company_settings")}
                 />
               )}
-              {(["admin", "director", "deputyDirector", "controller"].includes(mapRoleToDb(user?.role))) && (
+              {(["admin", "director", "deputyDirector"].includes(mapRoleToDb(user?.role))) && (
                 <NavItem
                   icon={<History />}
                   label={language === "vi" ? "Nhật ký Hoạt động (Activity Logs)" : "Activity Logs"}
@@ -1771,7 +1801,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
                   onClick={() => setActiveTab("activity_logs")}
                 />
               )}
-              {(["admin", "director", "deputyDirector", "controller"].includes(mapRoleToDb(user?.role))) && (
+              {(["admin", "director", "deputyDirector"].includes(mapRoleToDb(user?.role))) && (
                 <NavItem
                   icon={<Shield />}
                   label={language === "vi" ? "Bảo mật & Nhật ký Audit" : "Security & Audit Logs"}
@@ -1779,7 +1809,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPP
                   onClick={() => setActiveTab("security")}
                 />
               )}
-              {(["admin", "director", "deputyDirector", "controller"].includes(mapRoleToDb(user?.role))) && (
+              {(["admin", "director", "deputyDirector"].includes(mapRoleToDb(user?.role))) && (
                 <NavItem
                   icon={<Cpu />}
                   label={language === "vi" ? "Giám sát Bộ nhớ & OOM" : "Memory & OOM Monitor"}
@@ -7909,12 +7939,9 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
     ? myPermissions.viewAllRecords
     : [
         "admin",
-        "manager",
-        "head_of_department",
         "director",
         "deputyDirector",
         "deputy_director",
-        "manage",
       ].includes(user?.role || "");
 
   const hasPersonalAccess = (record: any) => isPersonalAccessAllowed(record, user);
@@ -11493,18 +11520,18 @@ function PermissionsView({ language }: { language: "vi" | "en" }) {
               ];
               rolesToEnsure.forEach(role => {
                 defaultPerms[role] = {
-                  manageUsers: role === "admin" || role === "director" || role === "controller",
-                  viewAllRecords: ["admin", "director", "deputyDirector", "controller", "head_of_department", "manager", "prosecutor", "lawyer"].includes(role),
-                  editAllRecords: ["admin", "director", "deputyDirector", "controller", "head_of_department", "manager"].includes(role),
-                  deleteRecords: ["admin", "director", "controller"].includes(role),
-                  viewReports: ["admin", "director", "deputyDirector", "controller", "head_of_department", "manager", "accountant"].includes(role),
-                  manageWeb: role === "admin" || role === "director" || role === "controller",
-                  manageFinance: role === "admin" || role === "director" || role === "controller" || role === "accountant",
-                  viewPersonalRecords: true,
-                  editPersonalRecords: true,
-                  manageEvents: ["admin", "director", "deputyDirector", "controller", "head_of_department", "manager"].includes(role),
-                  manageLegalDocs: ["admin", "director", "deputyDirector", "controller", "head_of_department", "manager", "prosecutor", "lawyer"].includes(role),
-                  viewEventHistory: true,
+                  manageUsers: role === "admin" || role === "director",
+                  viewAllRecords: ["admin", "director", "deputyDirector", "head_of_department", "manager", "prosecutor", "lawyer"].includes(role),
+                  editAllRecords: ["admin", "director", "deputyDirector", "head_of_department", "manager"].includes(role),
+                  deleteRecords: ["admin", "director"].includes(role),
+                  viewReports: ["admin", "director", "deputyDirector", "head_of_department", "manager", "accountant"].includes(role),
+                  manageWeb: role === "admin" || role === "director",
+                  manageFinance: role === "admin" || role === "director" || role === "accountant",
+                  viewPersonalRecords: role !== "controller",
+                  editPersonalRecords: !["controller", "uploader", "consultant"].includes(role),
+                  manageEvents: ["admin", "director", "deputyDirector", "head_of_department", "manager"].includes(role),
+                  manageLegalDocs: ["admin", "director", "deputyDirector", "head_of_department", "manager", "prosecutor", "lawyer"].includes(role),
+                  viewEventHistory: role !== "controller",
                 };
               });
               setPermissions(defaultPerms);
@@ -13817,12 +13844,9 @@ function Dashboard({
     ? myPermissions.viewAllRecords
     : [
     "admin",
-    "manager",
-    "head_of_department",
     "director",
     "deputyDirector",
     "deputy_director",
-    "manage",
   ].includes(user?.role || "");
   const userFilteredRecords = canViewAll
     ? records

@@ -1,8 +1,9 @@
 import { Router } from "express";
-import { auth, requirePermission } from "../../middleware/auth";
+import { auth, requirePermission, requireRoles } from "../../middleware/auth";
 import db from "../../db/database";
 import { syncRowToFirestore, deleteFromFirestore } from "../../db/firestore-sync";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
+import { mapRoleToDb } from "../../utils/role";
 import { GoogleGenAI, Type } from "@google/genai";
 import fs from "fs";
 import path from "path";
@@ -13,6 +14,13 @@ import { encodeCursor, decodeCursor } from "../../utils/cursor";
 
 const router = Router();
 const canEditWeb = requirePermission("manageWeb");
+const APPROVABLE_CMS_TABLES = ["legal_forms", "judgments", "precedents", "testimonials", "news", "services"] as const;
+const canManageUsers = (user: any) => {
+  const role = mapRoleToDb(user?.role);
+  if (role === "admin" || role === "director") return true;
+  const permissions = db.prepare("SELECT manageUsers FROM role_permissions WHERE role = ?").get(role) as any;
+  return !!permissions?.manageUsers;
+};
 
 // Helper to avoid better-sqlite3 TypeError on undefined
 const val = (v: any) => v ?? null;
@@ -29,7 +37,7 @@ const getIsApprovedDefault = (req: any) => {
   const user = req.session?.user;
   if (!user) return 1; // Default to 1 for internal seeding
   const role = (user.role || "").toLowerCase();
-  if (["admin", "director", "deputy_director", "deputydirector", "prosecutor", "kiểm soát viên", "controller", "kiểm soát chất lượng"].includes(role)) {
+  if (["admin", "director", "deputy_director", "deputydirector", "prosecutor"].includes(role)) {
     return 1;
   }
   return 0;
@@ -1561,7 +1569,7 @@ Nếu trong tài liệu không có thông tin để trả lời, hãy báo cho n
 // =========================================================================
 
 // GET Pending CMS approvals
-router.get("/pending-approvals", (req: any, res: any) => {
+router.get("/pending-approvals", requireRoles("admin", "director", "deputyDirector", "prosecutor"), (req: any, res: any) => {
   try {
     const pending: any[] = [];
     const tables = ["legal_forms", "judgments", "precedents", "testimonials", "news", "services", "land_prices", "subdivision_limits"];
@@ -1607,8 +1615,11 @@ router.get("/pending-approvals", (req: any, res: any) => {
 });
 
 // POST Approve CMS Content
-router.post("/approve-content", async (req: any, res: any) => {
+router.post("/approve-content", requireRoles("admin", "director", "deputyDirector", "prosecutor"), async (req: any, res: any) => {
   const { type, id } = req.body;
+  if (!APPROVABLE_CMS_TABLES.includes(type)) {
+    return res.status(400).json({ error: "Invalid CMS content type" });
+  }
   try {
     db.prepare(`UPDATE ${type} SET is_approved = 1 WHERE id = ?`).run(id);
     await syncRowToFirestore(type, id);
@@ -1619,8 +1630,11 @@ router.post("/approve-content", async (req: any, res: any) => {
 });
 
 // POST Reject/Delete CMS Content
-router.post("/reject-content", async (req: any, res: any) => {
+router.post("/reject-content", requireRoles("admin", "director", "deputyDirector", "prosecutor"), async (req: any, res: any) => {
   const { type, id } = req.body;
+  if (!APPROVABLE_CMS_TABLES.includes(type)) {
+    return res.status(400).json({ error: "Invalid CMS content type" });
+  }
   try {
     db.prepare(`DELETE FROM ${type} WHERE id = ?`).run(id);
     await deleteFromFirestore(type, id);
@@ -1631,24 +1645,28 @@ router.post("/reject-content", async (req: any, res: any) => {
 });
 
 // GET Attendance log
-router.get("/attendance", (req: any, res: any) => {
+router.get("/attendance", auth, (req: any, res: any) => {
   try {
+    const user = req.user || req.session?.user;
     const { userId, date } = req.query;
+    if (!user?.id) return res.status(403).json({ error: "Không xác định được nhân viên đang đăng nhập." });
+    const canViewAllAttendance = canManageUsers(user);
+    if (userId !== undefined && String(userId) !== String(user.id) && !canViewAllAttendance) {
+      return res.status(403).json({ error: "Bạn không có quyền xem chấm công của nhân viên khác." });
+    }
+    const queryUserId = userId === undefined && canViewAllAttendance ? null : String(userId ?? user.id);
     let query = "SELECT * FROM attendance";
     const params: any[] = [];
-    
-    if (userId && date) {
-      query += " WHERE user_id = ? AND date = ?";
-      params.push(userId, date);
-    } else if (userId) {
+    if (queryUserId !== null) {
       query += " WHERE user_id = ?";
-      params.push(userId);
-    } else if (date) {
-      query += " WHERE date = ?";
+      params.push(queryUserId);
+    }
+    if (date) {
+      query += queryUserId === null ? " WHERE date = ?" : " AND date = ?";
       params.push(date);
     }
     query += " ORDER BY date DESC, id DESC";
-    const rows = db.prepare(query).all(params);
+    const rows = db.prepare(query).all(...params);
     res.json(rows);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1656,16 +1674,37 @@ router.get("/attendance", (req: any, res: any) => {
 });
 
 // POST Staff Check-in
-router.post("/attendance/check-in", (req: any, res: any) => {
-  const { userId, staffCode, staffName, role, date, status, checkInTime, explanation, proofFile } = req.body;
+router.post("/attendance/check-in", auth, (req: any, res: any) => {
+  const { userId, staffCode, staffName, role, date, explanation, proofFile } = req.body;
   try {
-    const existing = db.prepare("SELECT * FROM attendance WHERE user_id = ? AND date = ?").get(userId, date) as any;
+    const user = req.user || req.session?.user;
+    if (!user?.id) return res.status(403).json({ error: "Không xác định được nhân viên đang đăng nhập." });
+    const currentDate = new Date().toISOString().slice(0, 10);
+    if (date !== currentDate) {
+      return res.status(400).json({ error: "Thông tin chấm công không hợp lệ." });
+    }
+    const checkInTime = new Date().toLocaleTimeString("vi-VN", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    });
+    const status = checkInTime > "08:00" ? "late" : "present";
+    const targetUserId = userId === undefined ? String(user.id) : String(userId);
+    const isSelf = targetUserId === String(user.id);
+    if (!isSelf && !canManageUsers(user)) {
+      return res.status(403).json({ error: "Bạn không có quyền chấm công cho nhân viên khác." });
+    }
+    const targetStaffCode = isSelf ? user.staff_code || user.staffCode : staffCode;
+    const targetStaffName = isSelf ? user.name || user.username : staffName;
+    const targetRole = isSelf ? user.role : role;
+    const existing = db.prepare("SELECT * FROM attendance WHERE user_id = ? AND date = ?").get(targetUserId, date) as any;
     if (existing) {
       db.prepare(`UPDATE attendance SET status = ?, check_in_time = ?, explanation = ?, proof_file = ?, approved_by_controller = 0 WHERE id = ?`)
         .run(status, checkInTime, val(explanation), val(proofFile), existing.id);
     } else {
       db.prepare(`INSERT INTO attendance (user_id, staff_code, staff_name, role, date, status, check_in_time, explanation, proof_file, approved_by_controller) VALUES (?,?,?,?,?,?,?,?,?,0)`)
-        .run(userId, val(staffCode), val(staffName), val(role), date, status, checkInTime, val(explanation), val(proofFile));
+        .run(targetUserId, val(targetStaffCode), val(targetStaffName), val(targetRole), date, status, checkInTime, val(explanation), val(proofFile));
     }
     res.json({ success: true });
   } catch (err: any) {
@@ -1674,7 +1713,7 @@ router.post("/attendance/check-in", (req: any, res: any) => {
 });
 
 // POST Bulk Attendance by Admin/Controller
-router.post("/attendance/bulk", (req: any, res: any) => {
+router.post("/attendance/bulk", requireRoles("admin", "director", "controller"), (req: any, res: any) => {
   const { date, role, status, checkInTime } = req.body;
   try {
     const targetUsers = SharedDirectoryService.listAttendanceTargets(role);
@@ -1696,12 +1735,17 @@ router.post("/attendance/bulk", (req: any, res: any) => {
 });
 
 // POST Approve/Reject Late Check-in
-router.post("/attendance/approve-late", (req: any, res: any) => {
+router.post("/attendance/approve-late", requireRoles("admin", "director", "controller"), (req: any, res: any) => {
   const { id, approve } = req.body;
   try {
+    const attendanceId = Number(id);
+    if (!Number.isSafeInteger(attendanceId) || attendanceId <= 0 || typeof approve !== "boolean") {
+      return res.status(400).json({ success: false, error: "Yêu cầu duyệt chấm công không hợp lệ." });
+    }
     const status = approve ? "Present" : "Late_Rejected";
     const valApproved = approve ? 1 : -1;
-    db.prepare("UPDATE attendance SET status = ?, approved_by_controller = ? WHERE id = ?").run(status, valApproved, id);
+    const result = db.prepare("UPDATE attendance SET status = ?, approved_by_controller = ? WHERE id = ?").run(status, valApproved, attendanceId);
+    if (result.changes === 0) return res.status(404).json({ success: false, error: "Không tìm thấy bản ghi chấm công." });
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1713,7 +1757,7 @@ router.get("/unlock-requests", auth, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
     const role = String(user?.role || "").toLowerCase();
-    const adminLike = ["admin", "director", "deputy_director", "deputydirector", "controller", "kiểm soát viên", "kiểm soát chất lượng"].includes(role);
+    const adminLike = ["admin", "director", "deputy_director", "deputydirector"].includes(role);
     const canViewReports = !!(user && (adminLike || role === "manager" || role === "head_of_department" || role === "prosecutor" || role === "lawyer" || role === "legal_associate"));
 
     if (!canViewReports && !adminLike) {
@@ -1752,7 +1796,7 @@ router.post("/unlock-requests/approve", auth, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
     const role = String(user?.role || "").toLowerCase();
-    const adminLike = ["admin", "director", "deputy_director", "deputydirector", "controller", "kiểm soát viên", "kiểm soát chất lượng"].includes(role);
+    const adminLike = ["admin", "director", "deputy_director", "deputydirector"].includes(role);
     if (!adminLike && role !== "manager" && role !== "head_of_department") {
       return res.status(403).json({ success: false, error: "Bạn không có quyền phê duyệt yêu cầu mở báo cáo." });
     }

@@ -515,7 +515,7 @@ router.get("/qc-records", auth, (req: any, res: any) => {
     const user = req.session.user;
     const role = mapRoleToDb(user.role);
     
-    const hasFullAccess = ['admin', 'director', 'controller', 'prosecutor', 'accountant'].includes(role);
+    const hasFullAccess = ['admin', 'director', 'prosecutor', 'accountant'].includes(role);
     
     let records: any[];
     if (hasFullAccess) {

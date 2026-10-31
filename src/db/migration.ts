@@ -6,7 +6,7 @@ import { RepresentationRepository } from "../modules/representation/repositories
 import { ComplianceRepository } from "../modules/compliance/repositories/ComplianceRepository";
 import { ArbitrationRepository } from "../modules/arbitration/repositories/ArbitrationRepository";
 
-export function runMigration() {
+export function runMigration(): { status: "complete" } | { status: "degraded"; reason: string } {
   console.log("=== STARTING LEGACY DATA MIGRATION ===");
   
   // Check if erp_records exists in the main database
@@ -16,11 +16,12 @@ export function runMigration() {
     if (check) tableExists = true;
   } catch (err) {
     console.error("Error checking for legacy erp_records table:", err);
+    return { status: "degraded", reason: "Could not inspect legacy ERP data." };
   }
 
   if (!tableExists) {
     console.log("Legacy erp_records table not found. No migration required.");
-    return;
+    return { status: "complete" };
   }
 
   let legacyRows: { id: string; data: string }[] = [];
@@ -28,15 +29,16 @@ export function runMigration() {
     legacyRows = db.prepare("SELECT id, data FROM erp_records").all() as { id: string; data: string }[];
   } catch (err) {
     console.error("Error reading erp_records for migration:", err);
-    return;
+    return { status: "degraded", reason: "Could not read legacy ERP records." };
   }
 
   if (legacyRows.length === 0) {
     console.log("Legacy erp_records table is empty. No data to migrate.");
-    return;
+    return { status: "complete" };
   }
 
   console.log(`Found ${legacyRows.length} legacy records to migrate.`);
+  const migrationErrors: string[] = [];
 
   // Calculate old counts per domain and track legacy IDs to validate migration accurately.
   const oldCounts: Record<string, number> = {
@@ -66,6 +68,7 @@ export function runMigration() {
       // Save to correct domain database
       SystemDataAccess.saveRecord(item);
     } catch (parseErr) {
+      migrationErrors.push(String(row.id));
       console.error(`Failed to parse/migrate record ID: ${row.id}`, parseErr);
     }
   }
@@ -117,4 +120,10 @@ export function runMigration() {
     console.warn("STATUS: PARTIALLY COMPLETE - Mismatches detected. Please inspect.");
   }
   console.log("============================================================\n");
+  if (totalMismatch > 0 || migrationErrors.length > 0) {
+    const reason = `Legacy migration has ${totalMismatch} missing record IDs and ${migrationErrors.length} record errors.`;
+    console.error(reason);
+    return { status: "degraded", reason };
+  }
+  return { status: "complete" };
 }

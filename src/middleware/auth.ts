@@ -5,13 +5,25 @@ import db from "../db/database";
 
 import { mapRoleToDb } from "../utils/role";
 import { SystemDataAccess } from "../system/data-access/SystemDataAccess";
+import { matchesClientRecord } from "../utils/clientRecordLink";
 
 export function auth(req: any, res: any, next: NextFunction) {
   const authHeader = req.headers.authorization;
+  const sessionSecret = config.SESSION_SECRET || "";
+  const isWeakSessionSecret = [
+    "",
+    "development-local-secret-change-me",
+    "test-secret",
+    "default-secret",
+    "changeme"
+  ].includes(sessionSecret);
   if (authHeader && authHeader.startsWith('Bearer ') && authHeader !== 'Bearer null' && authHeader !== 'Bearer undefined' && authHeader.substring(7).trim() !== '') {
     const token = authHeader.substring(7);
     try {
-      const decoded = jwt.verify(token, config.SESSION_SECRET);
+      if (config.NODE_ENV === "production" && isWeakSessionSecret) {
+        throw new Error("Invalid session secret configuration");
+      }
+      const decoded = jwt.verify(token, sessionSecret);
       req.session = req.session || {};
       req.session.user = decoded;
       req.user = decoded;
@@ -71,8 +83,8 @@ export function requirePermission(permissionKey: string) {
       
       const role = req.user?.role || req.session.user.role;
       const mappedRole = mapRoleToDb(role);
-      if (mappedRole === 'admin' || mappedRole === 'director' || mappedRole === 'deputyDirector') {
-         return next(); // Admins, directors, and deputy directors always have all permissions
+      if (mappedRole === 'admin' || mappedRole === 'director') {
+         return next();
       }
       try {
         // Lookup role permissions
@@ -104,11 +116,7 @@ export function getAccountType(role: string | undefined): 'INTERNAL' | 'PARTNER'
 export function getDataScope(user: any): 'ALL' | 'BRANCH' | 'ASSIGNED' | 'OWN' {
   if (!user) return 'OWN';
   const role = mapRoleToDb(user.role);
-  
-  if (role === 'admin' || role === 'director' || role === 'deputyDirector') {
-    return 'ALL';
-  }
-  
+
   const accountType = getAccountType(user.role);
   if (accountType === 'CUSTOMER') {
     return 'OWN';
@@ -116,63 +124,47 @@ export function getDataScope(user: any): 'ALL' | 'BRANCH' | 'ASSIGNED' | 'OWN' {
   if (accountType === 'PARTNER') {
     return 'ASSIGNED';
   }
-  
-  if (role === 'supervisor' || role === 'accountant' || role === 'controller' || role === 'prosecutor') {
-    return 'ALL';
-  }
-  
-  if (role === 'manager' || role === 'head_of_department') {
-    return 'BRANCH';
-  }
-  
-  return 'ASSIGNED';
+
+  const permissions = db.prepare(
+    "SELECT viewAllRecords, viewPersonalRecords FROM role_permissions WHERE role = ?"
+  ).get(role) as any;
+  if (permissions?.viewAllRecords) return 'ALL';
+  if (permissions?.viewPersonalRecords) return 'ASSIGNED';
+  return 'OWN';
 }
 
 export function checkResourceAccess(user: any, resourceType: string, resourceId: string): boolean {
-  if (!user) return false;
+  if (!user || !resourceId) return false;
+  if (!['case', 'record', 'chat'].includes(resourceType)) return false;
   
   const accountType = getAccountType(user.role);
   const dataScope = getDataScope(user);
-  
+
+  const record = SystemDataAccess.getRecordById(resourceId) ?? (() => {
+    try {
+      const legacyRow = db.prepare('SELECT * FROM erp_records WHERE id = ?').get(resourceId) as any;
+      if (!legacyRow) return null;
+      return typeof legacyRow.data === 'string' ? JSON.parse(legacyRow.data) : legacyRow.data;
+    } catch (e) {
+      return null;
+    }
+  })();
+
+  if (!record) return false;
+  const recordData: any = record && typeof record === 'object' && 'data' in record ? ((record as any).data || record) : record;
+
   if (dataScope === 'ALL') return true;
-  
-  if (resourceType === 'case' || resourceType === 'record' || resourceType === 'chat') {
-    const record = SystemDataAccess.getRecordById(resourceId) ?? (() => {
-      try {
-        const legacyRow = db.prepare('SELECT * FROM erp_records WHERE id = ?').get(resourceId) as any;
-        if (!legacyRow) return null;
-        return typeof legacyRow.data === 'string' ? JSON.parse(legacyRow.data) : legacyRow.data;
-      } catch (e) {
-        return null;
-      }
-    })();
+  if (accountType === 'CUSTOMER') return matchesClientRecord(recordData, user);
 
-    if (!record) {
-      return true;
-    }
-    
-    const recordData: any = record && typeof record === 'object' && 'data' in record ? ((record as any).data || record) : record;
-
-    if (accountType === 'CUSTOMER') {
-      const isClient = user.case_id === resourceId || recordData.client === user.name || recordData.clientIdCard === user.username;
-      return !!isClient;
-    }
-    
-    if (accountType === 'PARTNER') {
-      const isPartner = recordData.partner === user.name || recordData.mainAssignee === user.name || (recordData.relatedStaff && recordData.relatedStaff.includes(user.name));
-      return !!isPartner;
-    }
-    
-    if (dataScope === 'BRANCH') {
-      return recordData.branch === user.branch;
-    }
-    
-    if (dataScope === 'ASSIGNED') {
-      return recordData.mainAssignee === user.name || recordData.partner === user.name || (recordData.relatedStaff && recordData.relatedStaff.includes(user.name));
-    }
+  const relatedStaff = Array.isArray(recordData.relatedStaff) ? recordData.relatedStaff : [];
+  const userName = user.name || user.username;
+  if (accountType === 'PARTNER' || dataScope === 'ASSIGNED') {
+    return recordData.mainAssignee === userName ||
+      recordData.partner === userName ||
+      relatedStaff.includes(userName);
   }
-  
-  return true;
+
+  return false;
 }
 
 export function requireResourceAccess(resourceType: string, idParamName: string = 'id') {

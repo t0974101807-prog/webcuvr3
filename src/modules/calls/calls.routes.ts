@@ -13,7 +13,6 @@ const MANAGEMENT_ROLES = [
   "deputyDirector",
   "manager",
   "head_of_department",
-  "controller",
   "prosecutor"
 ];
 

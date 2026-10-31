@@ -13,7 +13,7 @@ import { config } from "./config/env";
 import { createServer } from "http";
 import { Server } from "socket.io";
 import db from "./db/database";
-import { startRealTimeSync, syncFromFirestore } from "./db/firestore-sync";
+import { startRealTimeSync, stopRealTimeSync, syncFromFirestore } from "./db/firestore-sync";
 import { runMigration } from "./db/migration";
 import { RequestTracker } from "./middleware/RequestTracker";
 import MemoryMonitor from "./services/MemoryMonitor";
@@ -45,6 +45,10 @@ import { retryFirestoreSync } from "./db/firestore-sync";
 import { domainRecordEvents } from "./domain/events/domainRecordEvents";
 
 const app = express();
+let initializationState: "initializing" | "ready" | "degraded" | "failed" = "initializing";
+let firestoreSyncIssue: string | null = null;
+let migrationIssue: string | null = null;
+let initializationFailure: string | null = null;
 app.set('trust proxy', 1);
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
@@ -211,7 +215,9 @@ io.engine.use(sessionMiddleware);
 app.get("/healthz", (req, res) => res.status(200).send("OK"));
 app.get("/health", (req, res) => {
   res.status(200).json({ 
-    status: "ok",
+    status: initializationState,
+    firestore: firestoreSyncIssue ? "degraded" : "connected",
+    migration: migrationIssue ? "degraded" : "complete",
     version: process.env.APP_VERSION || "2026.08.25",
     uptime: process.uptime(),
     timestamp: new Date().toISOString()
@@ -224,11 +230,21 @@ app.get("/health/live", (req, res) => {
 app.get("/health/ready", (req, res) => {
   // Readiness probe: checks core database availability
   try {
-    const isDbAlive = db ? true : false;
+    if (initializationState === "initializing" || initializationState === "failed") {
+      return res.status(503).json({
+        status: initializationState,
+        ...(initializationFailure ? { error: "Startup migration failed; API requests are disabled." } : {}),
+        database: initializationState === "initializing" ? "initial_sync" : "migration_failed"
+      });
+    }
+    db.prepare("SELECT 1").get();
+    const isDbAlive = true;
     if (isDbAlive) {
-      return res.status(200).json({ 
-        status: "ready", 
+      return res.status(200).json({
+        status: initializationState,
         database: "connected",
+        firestore: firestoreSyncIssue ? "degraded" : "connected",
+        migration: migrationIssue ? "degraded" : "complete",
         memory: process.memoryUsage().heapUsed 
       });
     }
@@ -243,9 +259,22 @@ app.get("/health/info", (req, res) => {
     gitSha: process.env.GIT_SHA || "production-git-head",
     nodeVersion: process.version,
     environment: config.NODE_ENV,
-    coreStatus: "HEALTHY",
+    coreStatus: initializationState.toUpperCase(),
+    firestore: firestoreSyncIssue ? "degraded" : "connected",
+    migration: migrationIssue ? "degraded" : "complete",
     aiTier: "ISOLATED_FAILOVER_READY"
   });
+});
+
+app.use("/api", (req, res, next) => {
+  if (initializationState !== "ready" && initializationState !== "degraded") {
+    res.setHeader("Retry-After", "3");
+    return res.status(503).json({
+      success: false,
+      error: initializationFailure || "Service is completing initial data synchronization."
+    });
+  }
+  next();
 });
 
 app.get("/api/test", (req, res) => res.json({ test: "ok" }));
@@ -610,6 +639,7 @@ async function startServer() {
 
     // 2. Stop monitoring tick
     MemoryMonitor.stop();
+    stopRealTimeSync();
 
     // 3. Stop accepting new requests & close httpServer
     httpServer.close(() => {
@@ -630,39 +660,53 @@ async function startServer() {
   httpServer.listen(PORT, "0.0.0.0", () => {
     console.log(`LAW FIRM ERP AI RUNNING ON HTTP://LOCALHOST:${PORT}`);
 
+    const startBackgroundMaintenance = () => {
+      TrashService.cleanupExpired(30).catch((err) => console.error("Initial trash cleanup failed:", err));
+      setInterval(() => {
+        TrashService.cleanupExpired(30).catch((err) => console.error("Scheduled trash cleanup failed:", err));
+      }, 60 * 60 * 1000);
+      setInterval(() => {
+        retryFirestoreSync().catch((err) => console.error("Scheduled Firestore retry failed:", err));
+      }, 5 * 60 * 1000);
+      try {
+        startRealTimeSync();
+      } catch (errSync) {
+        console.error("Failed to start server-side real-time sync listeners:", errSync);
+      }
+    };
+
+    const completeStartup = () => {
+      let migrationResult: ReturnType<typeof runMigration>;
+      try {
+        migrationResult = runMigration();
+      } catch (migrationError) {
+        initializationFailure = "Legacy data migration failed.";
+        initializationState = "failed";
+        console.error("CRITICAL: Legacy data migration failed; API startup remains blocked.", migrationError);
+        return;
+      }
+      if (migrationResult.status === "degraded") {
+        migrationIssue = migrationResult.reason;
+      }
+      initializationState = firestoreSyncIssue || migrationIssue ? "degraded" : "ready";
+      startBackgroundMaintenance();
+    };
+
     // Start background work only after the server has successfully bound its port.
     syncFromFirestore()
-      .then(() => {
-        runMigration();
-        TrashService.cleanupExpired(30).catch((err) => console.error("Initial trash cleanup failed:", err));
-        setInterval(() => {
-          TrashService.cleanupExpired(30).catch((err) => console.error("Scheduled trash cleanup failed:", err));
-        }, 60 * 60 * 1000);
-        setInterval(() => {
-          retryFirestoreSync().catch((err) => console.error("Scheduled Firestore retry failed:", err));
-        }, 5 * 60 * 1000);
-        try {
-          startRealTimeSync();
-        } catch (errSync) {
-          console.error("Failed to start server-side real-time sync listeners:", errSync);
+      .then(
+        (syncResult) => {
+          if (syncResult.status === "local-fallback") {
+            firestoreSyncIssue = syncResult.reason;
+          }
+          completeStartup();
+        },
+        (err) => {
+          firestoreSyncIssue = String(err?.message || err);
+          console.error("Firestore startup sync failed; continuing with local SQLite after migration:", err);
+          completeStartup();
         }
-      })
-      .catch((err) => {
-        console.error("Failed to sync from Firestore on startup:", err);
-        runMigration();
-        TrashService.cleanupExpired(30).catch((cleanupErr) => console.error("Initial trash cleanup failed:", cleanupErr));
-        setInterval(() => {
-          TrashService.cleanupExpired(30).catch((cleanupErr) => console.error("Scheduled trash cleanup failed:", cleanupErr));
-        }, 60 * 60 * 1000);
-        setInterval(() => {
-          retryFirestoreSync().catch((retryErr) => console.error("Scheduled Firestore retry failed:", retryErr));
-        }, 5 * 60 * 1000);
-        try {
-          startRealTimeSync();
-        } catch (errSync) {
-          console.error("Failed to start server-side real-time sync listeners after error:", errSync);
-        }
-      });
+      );
 
     try {
       MemoryMonitor.initialize();

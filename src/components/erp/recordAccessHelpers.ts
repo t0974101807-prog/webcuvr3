@@ -3,9 +3,15 @@ export const checkPersonalAccess = (record: any, user: any) => {
 
   const uName = user?.name;
   const uUsername = user?.username;
+  const relatedStaff = Array.isArray(record.relatedStaff) ? record.relatedStaff : [];
 
   return (
     record.mainAssignee === uName ||
+    record.mainAssignee === uUsername ||
+    record.partner === uName ||
+    record.partner === uUsername ||
+    relatedStaff.includes(uName) ||
+    relatedStaff.includes(uUsername) ||
     record.subAssignee === uName ||
     record.authStaff1 === uName ||
     record.authStaff2 === uName ||
@@ -45,20 +51,14 @@ export const isRecordOverdue = (deadlineStr: string, status: string) => {
 };
 
 export const canUserEditRecord = (record: any, myPermissions: any, user: any) => {
-  if (!myPermissions) return true;
+  if (!myPermissions) return false;
   if (myPermissions.editAllRecords) return true;
   if (myPermissions.editPersonalRecords && checkPersonalAccess(record, user)) return true;
   return false;
 };
 
 export const canUserDeleteRecord = (record: any, myPermissions: any, user: any) => {
-  if (!myPermissions) {
-    return ["admin", "manager", "director", "deputyDirector", "deputy_director"].includes(
-      user?.role || "",
-    );
-  }
-
-  return myPermissions.deleteRecords;
+  return !!myPermissions?.deleteRecords;
 };
 
 export const matchesRecordSearch = (record: any, query: string) => {

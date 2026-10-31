@@ -1,5 +1,7 @@
-import { db as firestoreDb } from "../firebase";
-import { collection, getDocs, doc, setDoc, deleteDoc, query, orderBy, limit, onSnapshot } from "firebase/firestore";
+import {
+  firestoreDb, collection, getDocs, doc, setDoc, deleteDoc,
+  query, orderBy, limit, onSnapshot
+} from "../firebaseAdmin";
 import db from "./database";
 import { 
   getLitigationDb, 
@@ -96,6 +98,8 @@ const TABLES_TO_SYNC = [
   "arbitration_cases"
 ];
 
+const INITIAL_LOCAL_UPLOAD_ENABLED = process.env.FIRESTORE_INITIAL_LOCAL_UPLOAD === "true";
+
 function getDbForTable(tableName: string) {
   if (tableName === "litigation_cases") return getLitigationDb();
   if (tableName === "consultation_cases") return getConsultationDb();
@@ -108,9 +112,11 @@ function getDbForTable(tableName: string) {
 /**
  * Synchronizes the SQLite database with data from Firestore on startup.
  */
-export async function syncFromFirestore() {
+export async function syncFromFirestore(): Promise<{ status: "synced" } | { status: "local-fallback"; reason: string }> {
   console.log("=== STARTING FIRESTORE TO SQLITE SYNC ===");
   (db as any).isSyncingFromFirestore = true;
+  const failedTables = new Set<string>();
+  let fallbackReason = "";
   try {
     for (const tableName of TABLES_TO_SYNC) {
       try {
@@ -128,7 +134,7 @@ export async function syncFromFirestore() {
         if (!snapshot.empty) {
           console.log(`Syncing table "${tableName}" from Firestore: found ${snapshot.size} records.`);
           
-          // Clear local table first to ensure we exactly match the cloud state (except for critical transactional/case/trash tables to prevent data loss or reverse sync wipeout)
+          // Limited snapshots must never be treated as a complete collection.
           const skipDeleteTables = [
             "cases",
             "erp_records",
@@ -139,30 +145,36 @@ export async function syncFromFirestore() {
             "compliance_cases",
             "arbitration_cases",
             "audit_logs",
-            "users"
+            "users",
+            "ai_logs",
+            "system_performance_metrics"
           ];
-          if (!skipDeleteTables.includes(tableName)) {
-            targetDb.prepare(`DELETE FROM ${tableName}`).run();
-          }
-          
-          if (tableName === "contact_settings") {
-            const insertStmt = targetDb.prepare("INSERT OR REPLACE INTO contact_settings (key, value) VALUES (?, ?)");
-            for (const fireDoc of snapshot.docs) {
-              const key = fireDoc.id;
-              const data = fireDoc.data() as any;
-              insertStmt.run(key, data.value);
+          const importSnapshot = targetDb.transaction(() => {
+            if (!skipDeleteTables.includes(tableName)) {
+              targetDb.prepare(`DELETE FROM ${tableName}`).run();
             }
-          } else {
-            let validColumns: string[] = [];
-            try {
-              const info = targetDb.prepare(`PRAGMA table_info(${tableName})`).all() as any[];
-              validColumns = info.map(col => col.name);
-            } catch (e) {}
-
+            if (tableName === "contact_settings") {
+              const insertStmt = targetDb.prepare("INSERT OR REPLACE INTO contact_settings (key, value) VALUES (?, ?)");
+              for (const fireDoc of snapshot.docs) {
+                const data = fireDoc.data() as any;
+                insertStmt.run(fireDoc.id, data.value);
+              }
+              return;
+            }
+            const info = targetDb.prepare(`PRAGMA table_info("${tableName}")`).all() as Array<{ name: string }>;
+            const validColumns = info.map((column) => column.name);
+            if (validColumns.length === 0) {
+              throw new Error(`SQLite table "${tableName}" does not exist.`);
+            }
             for (const fireDoc of snapshot.docs) {
-              const data = fireDoc.data();
-              const keys = Object.keys(data).filter(k => k !== "rowid" && (validColumns.length === 0 || validColumns.includes(k)));
-              if (keys.length === 0) continue;
+              const data = fireDoc.data() as Record<string, any>;
+              if (validColumns.includes("id") && (data.id === undefined || data.id === null)) {
+                data.id = fireDoc.id;
+              }
+              const keys = Object.keys(data).filter((key) => key !== "rowid" && validColumns.includes(key));
+              if (keys.length === 0) {
+                throw new Error(`Firestore document ${fireDoc.id} has no fields compatible with SQLite table "${tableName}".`);
+              }
               
               const columns = keys.join(", ");
               const placeholders = keys.map(() => "?").join(", ");
@@ -180,17 +192,24 @@ export async function syncFromFirestore() {
               try {
                 targetDb.prepare(query).run(...values);
               } catch (err: any) {
-                console.error(`Error inserting synced row into SQLite table ${tableName}:`, err.message);
+                throw new Error(`Error inserting Firestore document ${fireDoc.id} into "${tableName}": ${err.message}`);
               }
             }
-          }
+          });
+          importSnapshot();
         } else {
-          console.log(`No records found in Firestore for "${tableName}". Uploading default seeded local data to Firestore for permanent persistence.`);
+          if (!INITIAL_LOCAL_UPLOAD_ENABLED) {
+            console.info(`[Firestore] Skipping initial local upload for empty collection "${tableName}". Set FIRESTORE_INITIAL_LOCAL_UPLOAD=true only during an intentional migration to an empty Firestore database.`);
+            continue;
+          }
+          console.warn(`[Firestore] Initial local upload is enabled for empty collection "${tableName}".`);
           try {
             if (tableName === "contact_settings") {
               const localRows = targetDb.prepare(`SELECT * FROM contact_settings`).all() as any[];
               for (const row of localRows) {
-                await syncToFirestore("contact_settings", row.key, { value: row.value });
+                if (!await syncToFirestore("contact_settings", row.key, { value: row.value })) {
+                  failedTables.add(tableName);
+                }
               }
             } else {
               const localRows = targetDb.prepare(`SELECT * FROM ${tableName}`).all() as any[];
@@ -200,31 +219,48 @@ export async function syncFromFirestore() {
                 else if (docId === undefined || docId === null) docId = row.rowid ? `row_${row.rowid}` : undefined;
                 
                 if (docId !== undefined && docId !== null) {
-                  await syncToFirestore(tableName, docId, row);
+                  if (!await syncToFirestore(tableName, docId, row)) {
+                    failedTables.add(tableName);
+                  }
                 }
               }
             }
           } catch (uploadErr: any) {
+            failedTables.add(tableName);
             console.error(`Error uploading default seeded local data for "${tableName}" to Firestore:`, uploadErr.message);
           }
         }
       } catch (tableErr: any) {
         if (isQuotaError(tableErr)) {
           firestoreQuotaBlocked = true;
+          fallbackReason = `Firestore quota exhausted while syncing "${tableName}".`;
           console.warn(`Firestore quota exceeded while syncing table "${tableName}". Reverting to local SQLite cache.`);
           break;
         } else {
+          failedTables.add(tableName);
           console.error(`Error syncing table "${tableName}" from Firestore:`, tableErr.message);
         }
       }
     }
-    console.log("=== FIRESTORE TO SQLITE SYNC COMPLETED SUCCESSFULLY ===");
+    if (failedTables.size > 0) {
+      const failedTableList = [...failedTables].join(", ");
+      throw new Error(`Firestore startup sync failed for table(s): ${failedTableList}`);
+    }
+    if (firestoreQuotaBlocked) {
+      console.warn("=== FIRESTORE TO SQLITE SYNC STOPPED: quota exhausted; continuing with local SQLite ===");
+      return { status: "local-fallback", reason: fallbackReason || "Firestore quota exhausted." };
+    } else {
+      console.log("=== FIRESTORE TO SQLITE SYNC COMPLETED SUCCESSFULLY ===");
+      return { status: "synced" };
+    }
   } catch (err: any) {
     if (isQuotaError(err)) {
       firestoreQuotaBlocked = true;
       console.warn("Firestore quota exceeded during Firestore -> SQLite sync. Running on local SQLite engine.");
+      return { status: "local-fallback", reason: "Firestore quota exhausted." };
     } else {
       console.error("CRITICAL: Error during Firestore -> SQLite sync:", err.message);
+      throw err;
     }
   } finally {
     (db as any).isSyncingFromFirestore = false;
@@ -234,9 +270,12 @@ export async function syncFromFirestore() {
 /**
  * Syncs a single record of a table to Firestore.
  */
-export async function syncToFirestore(tableName: string, id: string | number, data: any) {
-  if (tableName.startsWith("chat_")) return;
-  if (tableName === "system_performance_metrics" || firestoreQuotaBlocked) return;
+export async function syncToFirestore(tableName: string, id: string | number, data: any): Promise<boolean> {
+  if (tableName.startsWith("chat_") || tableName === "system_performance_metrics") return true;
+  if (firestoreQuotaBlocked) {
+    queueFirestoreOperation(tableName, id, "upsert", data, "Firestore sync paused after quota exhaustion.");
+    return true;
+  }
   try {
     const docRef = doc(firestoreDb, tableName, String(id));
     const cleanedData: any = {};
@@ -285,6 +324,11 @@ export async function syncToFirestore(tableName: string, id: string | number, da
       try {
         const parsed = JSON.parse(cleanedData.data);
         if (parsed && typeof parsed === "object") {
+          if (tableName === "erp_records") {
+            for (const field of ["mainAssignee", "partner", "relatedStaff"]) {
+              if (parsed[field] !== undefined) cleanedData[field] = parsed[field];
+            }
+          }
           if (parsed.deleted !== undefined || parsed.is_deleted !== undefined || parsed.status === "TRASHED") {
             const isDel = Boolean(
               parsed.deleted === true ||
@@ -303,14 +347,17 @@ export async function syncToFirestore(tableName: string, id: string | number, da
     
     await setDoc(docRef, cleanedData);
     console.log(`Successfully persisted ${tableName}/${id} to Firestore.`);
+    return true;
   } catch (err: any) {
     if (isQuotaError(err)) {
       firestoreQuotaBlocked = true;
       queueFirestoreOperation(tableName, id, "upsert", data, err);
       console.warn("[Firestore] Quota exhausted. Disabling further cloud writes for this process and continuing with local SQLite.");
-      return;
+      return true;
     }
+    queueFirestoreOperation(tableName, id, "upsert", data, err);
     console.error(`Error saving ${tableName}/${id} to Firestore:`, err.message);
+    return false;
   }
 }
 
@@ -335,7 +382,10 @@ export async function syncRowToFirestore(tableName: string, id: string | number)
  */
 export async function deleteFromFirestore(tableName: string, id: string | number) {
   if (tableName.startsWith("chat_")) return;
-  if (firestoreQuotaBlocked) return;
+  if (firestoreQuotaBlocked) {
+    queueFirestoreOperation(tableName, id, "delete", undefined, "Firestore sync paused after quota exhaustion.");
+    return;
+  }
   try {
     const docRef = doc(firestoreDb, tableName, String(id));
     await deleteDoc(docRef);
@@ -347,41 +397,44 @@ export async function deleteFromFirestore(tableName: string, id: string | number
       console.warn("[Firestore] Quota exhausted. Disabling further cloud deletes for this process.");
       return;
     }
+    queueFirestoreOperation(tableName, id, "delete", undefined, err);
     console.error(`Error deleting ${tableName}/${id} from Firestore:`, err.message);
   }
 }
 
 /**
- * Deletes all documents in all synced collections in Firestore.
+ * Deletes only documents explicitly marked as seeded mock data.
  */
-export async function clearAllFirestoreCollections() {
-  if ((firestoreDb as any).isMock) {
-    console.warn("[Firestore] Database is in mock fallback mode. Skipping Firestore collections clearing.");
-    return;
-  }
-  console.log("=== CLEARING ALL FIRESTORE COLLECTIONS FOR RESET ===");
+export async function clearSeededFirestoreDocuments(): Promise<number> {
+  let deletedCount = 0;
   for (const tableName of TABLES_TO_SYNC) {
-    try {
-      const colRef = collection(firestoreDb, tableName);
-      const snapshot = await getDocs(colRef);
-      if (!snapshot.empty) {
-        console.log(`Clearing ${snapshot.size} documents from Firestore collection: "${tableName}"`);
-        const promises = snapshot.docs.map(doc => deleteDoc(doc.ref));
-        await Promise.all(promises);
+    const colRef = collection(firestoreDb, tableName);
+    const snapshot = await getDocs(colRef);
+    const seededDocs = snapshot.docs.filter((document) => {
+      const data = document.data();
+      if (data.is_seed === true || data.is_seed === 1) return true;
+      if (typeof data.data === "object" && data.data !== null) {
+        return data.data.is_seed === true || data.data.is_seed === 1;
       }
-    } catch (err: any) {
-      if (err.message?.includes("Quota limit exceeded") || err.message?.includes("quota") || err.message?.includes("Quota")) {
-        console.warn(`[Firestore] Quota exceeded while clearing collection "${tableName}".`);
-      } else {
-        console.error(`Error clearing collection "${tableName}" from Firestore:`, err.message);
+      if (typeof data.data === "string") {
+        try {
+          const parsed = JSON.parse(data.data);
+          return parsed?.is_seed === true || parsed?.is_seed === 1;
+        } catch {
+          return false;
+        }
       }
-    }
+      return false;
+    });
+    await Promise.all(seededDocs.map((document) => deleteDoc(document.ref)));
+    deletedCount += seededDocs.length;
   }
-  console.log("=== FIRESTORE COLLECTIONS CLEARED ===");
+  return deletedCount;
 }
 
 let activeListeners: (() => void)[] = [];
 let firestoreQuotaBlocked = false;
+let listenersRunning = false;
 
 const isQuotaError = (err: any) => {
   const message = String(err?.message || err || "");
@@ -400,46 +453,55 @@ function queueFirestoreOperation(tableName: string, id: string | number, operati
 }
 
 export async function flushFirestoreSyncOutbox(): Promise<number> {
-  if ((firestoreDb as any).isMock) return 0;
   const pending = db.prepare("SELECT * FROM firestore_sync_outbox ORDER BY id ASC LIMIT 100").all() as any[];
   let flushed = 0;
   for (const item of pending) {
     try {
       const ref = doc(firestoreDb, item.table_name, String(item.record_id));
-      if (item.operation === "delete") await deleteDoc(ref);
-      else await setDoc(ref, JSON.parse(item.payload || "{}"));
+      if (item.operation === "delete") {
+        await deleteDoc(ref);
+      } else if (item.operation === "upsert") {
+        const payload = JSON.parse(item.payload || "null");
+        if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+          throw new Error("Queued Firestore upsert payload must be a JSON object.");
+        }
+        await setDoc(ref, payload);
+      } else {
+        throw new Error(`Unsupported queued Firestore operation "${item.operation}".`);
+      }
       db.prepare("DELETE FROM firestore_sync_outbox WHERE id = ?").run(item.id);
       flushed++;
     } catch (err: any) {
       db.prepare("UPDATE firestore_sync_outbox SET attempts = attempts + 1, last_error = ? WHERE id = ?").run(String(err?.message || err).slice(0, 500), item.id);
       if (isQuotaError(err)) {
         firestoreQuotaBlocked = true;
+        console.warn(`[Firestore] Quota exhausted while flushing queued ${item.operation} for ${item.table_name}/${item.record_id}.`);
         break;
       }
+      console.error(`[Firestore] Failed to flush queued ${item.operation} for ${item.table_name}/${item.record_id}:`, err.message);
     }
   }
   return flushed;
 }
 
 export async function retryFirestoreSync(): Promise<void> {
-  if ((firestoreDb as any).isMock) return;
+  const wasQuotaBlocked = firestoreQuotaBlocked;
   firestoreQuotaBlocked = false;
   await flushFirestoreSyncOutbox();
-  if (!firestoreQuotaBlocked) startRealTimeSync();
+  if (!firestoreQuotaBlocked && (!listenersRunning || wasQuotaBlocked)) {
+    startRealTimeSync(wasQuotaBlocked);
+  }
 }
 
 /**
  * Starts persistent, server-side onSnapshot real-time sync with Firestore.
  */
-export function startRealTimeSync() {
-  if ((firestoreDb as any).isMock) {
-    console.log("[RealTimeSync] Firestore is in fallback mock mode. Real-time sync listener disabled.");
-    return;
-  }
+export function startRealTimeSync(forceRestart = false) {
   if (firestoreQuotaBlocked) {
     console.warn("[RealTimeSync] Firestore quota is exhausted. Cloud listeners remain disabled; local SQLite and Socket.IO stay active.");
     return;
   }
+  if (listenersRunning && !forceRestart) return;
   
   console.log("=== STARTING SERVER-SIDE REAL-TIME SYNC WITH FIRESTORE ===");
   
@@ -450,6 +512,7 @@ export function startRealTimeSync() {
     } catch (e) {}
   }
   activeListeners = [];
+  listenersRunning = false;
 
   const tablesToListen = [
     "cases",
@@ -474,50 +537,62 @@ export function startRealTimeSync() {
         // Prevent processing if this was triggered during initial boot sync to avoid race conditions
         if ((db as any).isSyncingFromFirestore) return;
 
-        snapshot.docChanges().forEach((change) => {
-          const docId = change.doc.id;
-          const data = change.doc.data();
+        (db as any).isSyncingFromFirestore = true;
+        try {
+          snapshot.docChanges().forEach((change) => {
+            const docId = change.doc.id;
+            const data = { ...change.doc.data() };
 
-          if (change.type === "added" || change.type === "modified") {
-            // Write to local SQLite
-            let validColumns: string[] = [];
-            try {
-              const info = targetDb.prepare(`PRAGMA table_info(${tableName})`).all() as any[];
-              validColumns = info.map(col => col.name);
-            } catch (e) {}
+            if (change.type === "added" || change.type === "modified") {
+              // Write to local SQLite
+              const info = targetDb.prepare(`PRAGMA table_info("${tableName}")`).all() as Array<{ name: string }>;
+              const validColumns = info.map((column) => column.name);
+              if (validColumns.length === 0) {
+                console.error(`[RealTimeSync] SQLite table "${tableName}" does not exist; ignored Firestore update ${docId}.`);
+                return;
+              }
+              if (validColumns.includes("id") && (data.id === undefined || data.id === null)) {
+                data.id = docId;
+              }
 
-            const keys = Object.keys(data).filter(k => k !== "rowid" && (validColumns.length === 0 || validColumns.includes(k)));
-            if (keys.length > 0) {
-              const columns = keys.join(", ");
-              const placeholders = keys.map(() => "?").join(", ");
-              const values = keys.map(k => {
-                const val = data[k];
-                if (val === null || val === undefined) return null;
-                if (typeof val === "boolean") return val ? 1 : 0;
-                if (typeof val === "object") return JSON.stringify(val);
-                return val;
-              });
+              const keys = Object.keys(data).filter((key) => key !== "rowid" && validColumns.includes(key));
+              if (keys.length > 0) {
+                const columns = keys.join(", ");
+                const placeholders = keys.map(() => "?").join(", ");
+                const values = keys.map((key) => {
+                  const val = data[key];
+                  if (val === null || val === undefined) return null;
+                  if (typeof val === "boolean") return val ? 1 : 0;
+                  if (typeof val === "object") return JSON.stringify(val);
+                  return val;
+                });
 
-              const queryStr = `INSERT OR REPLACE INTO ${tableName} (${columns}) VALUES (${placeholders})`;
+                const queryStr = `INSERT OR REPLACE INTO ${tableName} (${columns}) VALUES (${placeholders})`;
+                try {
+                  targetDb.prepare(queryStr).run(...values);
+                  console.log(`[RealTimeSync] Synced addition/modification for ${tableName}/${docId}`);
+                } catch (err: any) {
+                  console.error(`[RealTimeSync] Error inserting row ${docId} into ${tableName}:`, err.message);
+                }
+              } else {
+                console.error(`[RealTimeSync] Firestore document ${docId} has no fields compatible with SQLite table "${tableName}".`);
+              }
+            } else if (change.type === "removed") {
+              // Delete from local SQLite
               try {
-                targetDb.prepare(queryStr).run(...values);
-                console.log(`[RealTimeSync] Synced addition/modification for ${tableName}/${docId}`);
+                let deleteQuery = `DELETE FROM ${tableName} WHERE id = ?`;
+                if (tableName === "role_permissions") deleteQuery = `DELETE FROM ${tableName} WHERE role = ?`;
+                targetDb.prepare(deleteQuery).run(docId);
+                console.log(`[RealTimeSync] Synced removal of ${tableName}/${docId}`);
               } catch (err: any) {
-                console.error(`[RealTimeSync] Error inserting row ${docId} into ${tableName}:`, err.message);
+                console.error(`[RealTimeSync] Error deleting row ${docId} from ${tableName}:`, err.message);
               }
             }
-          } else if (change.type === "removed") {
-            // Delete from local SQLite
-            try {
-              let deleteQuery = `DELETE FROM ${tableName} WHERE id = ?`;
-              if (tableName === "role_permissions") deleteQuery = `DELETE FROM ${tableName} WHERE role = ?`;
-              targetDb.prepare(deleteQuery).run(docId);
-              console.log(`[RealTimeSync] Synced removal of ${tableName}/${docId}`);
-            } catch (err: any) {
-              console.error(`[RealTimeSync] Error deleting row ${docId} from ${tableName}:`, err.message);
-            }
-          }
-        });
+
+          });
+        } finally {
+          (db as any).isSyncingFromFirestore = false;
+        }
       }, (err) => {
         if (isQuotaError(err)) {
           firestoreQuotaBlocked = true;
@@ -525,11 +600,27 @@ export function startRealTimeSync() {
         } else {
           console.error(`[RealTimeSync] Error in real-time listener for "${tableName}":`, err.message);
         }
+        listenersRunning = false;
       });
 
       activeListeners.push(unsubscribe);
+      listenersRunning = true;
     } catch (err: any) {
+      listenersRunning = false;
       console.error(`[RealTimeSync] Failed to initialize real-time sync for "${tableName}":`, err.message);
     }
   }
+
+}
+
+export function stopRealTimeSync(): void {
+  for (const unsubscribe of activeListeners) {
+    try {
+      unsubscribe();
+    } catch (error) {
+      console.error("[RealTimeSync] Failed to stop a Firestore listener:", error);
+    }
+  }
+  activeListeners = [];
+  listenersRunning = false;
 }

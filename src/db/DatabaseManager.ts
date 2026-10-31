@@ -3,7 +3,7 @@ import fs from "fs";
 import path from "path";
 
 // In Cloud Run or production environments without a writable volume, write to /tmp/data/
-const baseDir = process.env.NODE_ENV === "production" ? "/tmp/data" : "data";
+const baseDir = process.env.SQLITE_DATA_DIR || (process.env.NODE_ENV === "production" ? "/tmp/data" : "data");
 try {
   fs.mkdirSync(baseDir, { recursive: true });
 } catch (err) {

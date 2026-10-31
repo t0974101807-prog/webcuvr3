@@ -3,12 +3,12 @@ import os from "os";
 import fs from "fs";
 import { systemLogs } from "../../server";
 import db from "../../db/database";
-import { db as firestoreDb } from "../../firebase";
-import { collection, getDocs, doc, setDoc, getDoc } from "firebase/firestore";
-import { auth } from "../../middleware/auth";
+import { firestoreDb, collection, getDocs, doc, setDoc, getDoc } from "../../firebaseAdmin";
+import { auth, checkResourceAccess, getAccountType, requireRoles } from "../../middleware/auth";
 import { mapRoleToDb } from "../../utils/role";
 import { MemoryMonitor } from "../../services/MemoryMonitor";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
+import { randomUUID } from "node:crypto";
 
 const router = Router();
 
@@ -37,27 +37,29 @@ function getEffectiveSystemUser(req: any) {
 
 function canMonitorSystem(user: any) {
   const role = mapRoleToDb(user?.role);
-  const username = String(user?.username || user?.email || "").trim().toLowerCase();
-  const name = String(user?.name || "").trim().toLowerCase();
-  const title = String(user?.title || "").trim().toLowerCase();
-  return ['admin', 'director', 'deputyDirector', 'controller', 'manager'].includes(role)
-    || username === 'admin'
-    || username.includes('admin')
-    || name.includes('quản trị')
-    || name.includes('admin')
-    || title.includes('quản trị')
-    || title.includes('admin')
-    || title.includes('giám đốc')
-    || title.includes('giam doc');
+  if (role === "admin" || role === "director") return true;
+  const permissions = db.prepare("SELECT manageUsers FROM role_permissions WHERE role = ?").get(role) as any;
+  return !!permissions?.manageUsers;
+}
+
+function requireSystemMonitor(req: any, res: any, next: any) {
+  const user = getEffectiveSystemUser(req);
+  if (!user) return res.status(401).json({ success: false, error: "Authentication required." });
+  if (!canMonitorSystem(user)) return res.status(403).json({ success: false, error: "System monitoring permission required." });
+  next();
 }
 
 router.post("/audit-logs", auth, (req, res) => {
   try {
-    const { user, action, target, role, status } = req.body;
+    const currentUser = (req as any).user || (req as any).session?.user;
+    const { action, target } = req.body;
+    if (typeof action !== "string" || !action.trim() || action.length > 200 ||
+        (target !== undefined && (typeof target !== "string" || target.length > 300))) {
+      return res.status(400).json({ success: false, error: "Invalid audit log payload." });
+    }
     const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const logUser = user || "Luật sư / Chuyên viên";
-    const logAction = action || "Thao tác hệ thống";
-    const logTarget = target || "Hệ thống ERP";
+    const logUser = currentUser?.name || currentUser?.username || "Nhân viên";
+    const logAction = action.trim();
     
     db.prepare(`INSERT INTO audit_logs VALUES (?,?,?,?)`).run(
       Date.now().toString(),
@@ -71,7 +73,7 @@ router.post("/audit-logs", auth, (req, res) => {
   }
 });
 
-router.get("/status", auth, (req, res) => {
+router.get("/status", auth, requireSystemMonitor, (req, res) => {
   let realAuditLogs: any[] = [];
   try {
      const staffUsers = SharedDirectoryService.listPersonnel({
@@ -285,25 +287,37 @@ router.get("/status", auth, (req, res) => {
   });
 });
 
-router.post("/metrics", auth, (req, res) => {
+router.post("/metrics", auth, (req: any, res) => {
   try {
-    const { id, metric_type, value, details, timestamp } = req.body;
+    const user = req.user || req.session?.user;
+    const role = mapRoleToDb(user?.role);
+    const roleExists = !!db.prepare("SELECT 1 FROM role_permissions WHERE role = ?").get(role);
+    if (!user || !roleExists || getAccountType(user.role) !== "INTERNAL") {
+      return res.status(403).json({ success: false, error: "Performance metrics may only be submitted by internal staff." });
+    }
+    const { metric_type, value, details } = req.body;
+    const allowedMetricTypes = new Set([
+      "page_load_duration",
+      "voip_call_latency",
+      "audio_jitter",
+      "call_decline_latency"
+    ]);
+    if (!allowedMetricTypes.has(metric_type) || !Number.isFinite(Number(value)) ||
+        Number(value) < 0 || Number(value) > 1_000_000 ||
+        (details !== undefined && (typeof details !== "string" || details.length > 500))) {
+      return res.status(400).json({ success: false, error: "Invalid performance metric payload." });
+    }
     db.prepare(`
       INSERT INTO system_performance_metrics (id, metric_type, value, details, timestamp)
       VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        metric_type = excluded.metric_type,
-        value = excluded.value,
-        details = excluded.details,
-        timestamp = excluded.timestamp
-    `).run(id, metric_type, value, details, timestamp);
+    `).run(`metric-${randomUUID()}`, metric_type, Number(value), details || "", new Date().toISOString());
     res.json({ success: true });
   } catch (e: any) {
     res.status(500).json({ success: false, error: String(e) });
   }
 });
 
-router.post("/qa-evaluation", auth, (req, res) => {
+router.post("/qa-evaluation", requireRoles("admin", "director", "controller", "prosecutor"), (req, res) => {
   try {
     const { id, call_id, staff_name, score, has_violation, violated_keywords, audited_at, details } = req.body;
     db.prepare(`
@@ -330,7 +344,16 @@ router.post("/qa-evaluation", auth, (req, res) => {
 
 router.get("/qa-evaluations", auth, (req, res) => {
   try {
-    const staffName = req.query.staffName;
+    const user = (req as any).user || (req as any).session?.user;
+    if (!user) return res.status(401).json({ success: false, error: "Authentication required." });
+    const canViewAll = canMonitorSystem(getEffectiveSystemUser(req)) ||
+      ["controller", "prosecutor"].includes(mapRoleToDb(user.role));
+    const ownName = String(user.name || user.username || "");
+    const requestedName = typeof req.query.staffName === "string" ? req.query.staffName : "";
+    if (!canViewAll && requestedName && requestedName !== ownName) {
+      return res.status(403).json({ success: false, error: "You may only view your own evaluations." });
+    }
+    const staffName = canViewAll ? requestedName : ownName;
     let query = "SELECT * FROM quality_assurance_evaluations";
     const params: any[] = [];
     if (staffName) {
@@ -345,16 +368,31 @@ router.get("/qa-evaluations", auth, (req, res) => {
   }
 });
 
-router.get("/metrics", auth, (req, res) => {
+router.get("/metrics", auth, (req: any, res) => {
   try {
-    const rows = db.prepare("SELECT * FROM system_performance_metrics ORDER BY timestamp DESC LIMIT 100").all();
+    const user = req.user || req.session?.user;
+    if (!user) return res.status(401).json({ success: false, error: "Authentication required." });
+    const role = mapRoleToDb(user.role);
+    const roleExists = !!db.prepare("SELECT 1 FROM role_permissions WHERE role = ?").get(role);
+    if (!canMonitorSystem(getEffectiveSystemUser(req)) && (!roleExists || getAccountType(user.role) !== "INTERNAL")) {
+      return res.status(403).json({ success: false, error: "Performance metrics are available to internal staff only." });
+    }
+    const rows = canMonitorSystem(getEffectiveSystemUser(req))
+      ? db.prepare("SELECT * FROM system_performance_metrics ORDER BY timestamp DESC LIMIT 100").all()
+      : db.prepare(`
+          SELECT id, metric_type, value, timestamp
+          FROM system_performance_metrics
+          WHERE metric_type IN ('voip_call_latency', 'call_decline_latency')
+          ORDER BY timestamp DESC
+          LIMIT 100
+        `).all();
     res.json({ success: true, data: rows });
   } catch (e: any) {
     res.status(500).json({ success: false, error: String(e) });
   }
 });
 
-router.get("/sync-audit", auth, async (req, res) => {
+router.get("/sync-audit", auth, requireSystemMonitor, async (req, res) => {
   try {
     const localCases = db.prepare("SELECT * FROM cases").all() as any[];
     const casesColRef = collection(firestoreDb, "cases");
@@ -502,22 +540,29 @@ router.get("/sync-audit", auth, async (req, res) => {
   }
 });
 
-router.post("/sync-override", auth, async (req, res) => {
+router.post("/sync-override", auth, requireSystemMonitor, async (req, res) => {
   try {
     const { id, tableName, direction } = req.body;
     
     if (!id || !tableName || !direction) {
       return res.status(400).json({ success: false, error: "Missing required parameters: id, tableName, direction" });
     }
+    if ((typeof id !== "string" && typeof id !== "number") ||
+        !String(id).trim() || String(id).length > 500 ||
+        !["cases", "erp_records"].includes(tableName) ||
+        !["push", "pull"].includes(direction)) {
+      return res.status(400).json({ success: false, error: "Invalid record ID, table name, or sync direction." });
+    }
+    const recordId = String(id);
 
     if (direction === "push") {
       if (tableName === "cases") {
-        const localRow = db.prepare("SELECT * FROM cases WHERE id = ?").get(id) as any;
+        const localRow = db.prepare("SELECT * FROM cases WHERE id = ?").get(recordId) as any;
         if (!localRow) {
           return res.status(404).json({ success: false, error: "Local record not found" });
         }
         
-        const docRef = doc(firestoreDb, "cases", id);
+        const docRef = doc(firestoreDb, "cases", recordId);
         await setDoc(docRef, {
           id: localRow.id,
           name: localRow.name,
@@ -525,19 +570,25 @@ router.post("/sync-override", auth, async (req, res) => {
           fee: Number(localRow.fee)
         });
       } else if (tableName === "erp_records") {
-        const localRow = db.prepare("SELECT * FROM erp_records WHERE id = ?").get(id) as any;
+        const localRow = db.prepare("SELECT * FROM erp_records WHERE id = ?").get(recordId) as any;
         if (!localRow) {
           return res.status(404).json({ success: false, error: "Local record not found" });
         }
 
-        let localDataObj = {};
+        let localDataObj: Record<string, unknown>;
         try {
-          localDataObj = JSON.parse(localRow.data);
-        } catch (e) {}
+          const parsed = JSON.parse(localRow.data);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new Error("ERP record data must be a JSON object.");
+          }
+          localDataObj = parsed;
+        } catch {
+          return res.status(409).json({ success: false, error: "Local ERP record data is invalid and cannot be synchronized." });
+        }
 
-        const docRef = doc(firestoreDb, "erp_records", id);
+        const docRef = doc(firestoreDb, "erp_records", recordId);
         await setDoc(docRef, {
-          id,
+          id: recordId,
           ...localDataObj
         });
       } else {
@@ -548,7 +599,7 @@ router.post("/sync-override", auth, async (req, res) => {
         db.prepare(`INSERT INTO audit_logs VALUES (?,?,?,?)`).run(
           Date.now().toString(),
           "Quản trị viên (Hệ thống)",
-          `Đã giải quyết xung đột dữ liệu: Ghi đè cục bộ lên đám mây (Push) cho ${tableName} ID ${id}`,
+          `Đã giải quyết xung đột dữ liệu: Ghi đè cục bộ lên đám mây (Push) cho ${tableName} ID ${recordId}`,
           new Date().toLocaleTimeString('vi-VN')
         );
       } catch (e) {}
@@ -556,9 +607,9 @@ router.post("/sync-override", auth, async (req, res) => {
       return res.json({ success: true, message: "Successfully pushed local state to Firestore cloud." });
 
     } else if (direction === "pull") {
-      const docRef = doc(firestoreDb, tableName, id);
+      const docRef = doc(firestoreDb, tableName, recordId);
       const docSnap = await getDoc(docRef);
-      if (!docSnap.exists()) {
+      if (!docSnap.exists) {
         return res.status(404).json({ success: false, error: "Remote document not found on Firestore cloud" });
       }
 
@@ -566,9 +617,9 @@ router.post("/sync-override", auth, async (req, res) => {
 
       if (tableName === "cases") {
         db.prepare("INSERT OR REPLACE INTO cases (id, name, client, fee) VALUES (?, ?, ?, ?)")
-          .run(id, remoteData.name || "", remoteData.client || "", Number(remoteData.fee || 0));
+          .run(recordId, remoteData.name || "", remoteData.client || "", Number(remoteData.fee || 0));
         
-        const localErp = db.prepare("SELECT * FROM erp_records WHERE id = ?").get(id) as any;
+        const localErp = db.prepare("SELECT * FROM erp_records WHERE id = ?").get(recordId) as any;
         if (localErp) {
           try {
             const dataObj = JSON.parse(localErp.data);
@@ -582,7 +633,7 @@ router.post("/sync-override", auth, async (req, res) => {
         const cleanedData = { ...remoteData };
         delete cleanedData.id;
         db.prepare("INSERT OR REPLACE INTO erp_records (id, data) VALUES (?, ?)")
-          .run(id, JSON.stringify(cleanedData));
+          .run(recordId, JSON.stringify(cleanedData));
       } else {
         return res.status(400).json({ success: false, error: "Unsupported table name for manual override" });
       }
@@ -591,7 +642,7 @@ router.post("/sync-override", auth, async (req, res) => {
         db.prepare(`INSERT INTO audit_logs VALUES (?,?,?,?)`).run(
           Date.now().toString(),
           "Quản trị viên (Hệ thống)",
-          `Đã giải quyết xung đột dữ liệu: Đồng bộ hóa đám mây xuống cục bộ (Pull) cho ${tableName} ID ${id}`,
+          `Đã giải quyết xung đột dữ liệu: Đồng bộ hóa đám mây xuống cục bộ (Pull) cho ${tableName} ID ${recordId}`,
           new Date().toLocaleTimeString('vi-VN')
         );
       } catch (e) {}
@@ -621,8 +672,6 @@ router.get("/global-search", auth, async (req, res) => {
 
     const normalizedQuery = queryStr.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
     const searchLike = `%${queryStr}%`;
-    const isClient = String(currentUser.role || "").toLowerCase() === "client";
-
     // 1. Fetch ERP Records (Local SQLite)
     const erpRows = db.prepare("SELECT * FROM erp_records").all() as any[];
     const allErpRecords = erpRows.map(row => {
@@ -642,13 +691,9 @@ router.get("/global-search", auth, async (req, res) => {
       dossiers: any[];
     }>();
 
-    const scopedErpRecords = isClient
-      ? allErpRecords.filter((record: any) => {
-          const matchClient = record.client === currentUser.name || record.clientIdCard === currentUser.username || record.clientPhone === currentUser.phone;
-          const matchCase = (currentUser.case_id && String(currentUser.case_id) === String(record.id));
-          return matchClient || matchCase;
-        })
-      : allErpRecords;
+    const scopedErpRecords = allErpRecords.filter((record: any) =>
+      checkResourceAccess(currentUser, "record", String(record.id || ""))
+    );
 
     scopedErpRecords.forEach(record => {
       const cccd = (record.clientIdCard || record.contractDetails?.customerIdCard || record.contractDetails?.obligorIdCard || "").trim();
@@ -738,6 +783,7 @@ router.get("/global-search", auth, async (req, res) => {
       `).all(searchLike, searchLike, searchLike) as any[];
 
       standardCases.forEach(sc => {
+        if (!checkResourceAccess(currentUser, "record", String(sc.id))) return;
         if (!matchedCases.some(mc => mc.id === sc.id)) {
           matchedCases.push({
             id: sc.id,
@@ -760,31 +806,38 @@ router.get("/global-search", auth, async (req, res) => {
     const matchedDocs: any[] = [];
 
     // Search legal_documents
-    try {
-      const legalDocs = db.prepare(`
-        SELECT * FROM legal_documents 
-        WHERE document_number LIKE ? OR title LIKE ? OR content LIKE ?
-        LIMIT 20
-      `).all(searchLike, searchLike, searchLike) as any[];
+    const mappedRole = mapRoleToDb(currentUser.role);
+    const privateDocumentPermission = db.prepare("SELECT manageLegalDocs FROM role_permissions WHERE role = ?").get(mappedRole) as any;
+    const canViewPrivateDocuments = !!privateDocumentPermission?.manageLegalDocs || ["admin", "director"].includes(mappedRole);
+    if (canViewPrivateDocuments) {
+      try {
+        const legalDocs = db.prepare(`
+          SELECT * FROM legal_documents
+          WHERE document_number LIKE ? OR title LIKE ? OR content LIKE ?
+          LIMIT 20
+        `).all(searchLike, searchLike, searchLike) as any[];
 
-      legalDocs.forEach(ld => {
-        matchedDocs.push({
-          id: ld.id,
-          source: "Văn bản Pháp luật",
-          title: ld.title,
-          code: ld.document_number,
-          description: ld.content ? ld.content.substring(0, 160) + "..." : "",
-          type: "Văn bản pháp quy",
-          date: ld.issue_date
+        legalDocs.forEach(ld => {
+          matchedDocs.push({
+            id: ld.id,
+            source: "Văn bản Pháp luật",
+            title: ld.title,
+            code: ld.document_number,
+            description: ld.content ? ld.content.substring(0, 160) + "..." : "",
+            type: "Văn bản pháp quy",
+            date: ld.issue_date
+          });
         });
-      });
-    } catch (e) {}
+      } catch (error) {
+        console.error("Error querying private legal documents:", error);
+      }
+    }
 
     // Search legal_forms
     try {
       const legalForms = db.prepare(`
         SELECT * FROM legal_forms 
-        WHERE title LIKE ? OR category LIKE ? OR content LIKE ?
+        WHERE is_approved = 1 AND (title LIKE ? OR category LIKE ? OR content LIKE ?)
         LIMIT 20
       `).all(searchLike, searchLike, searchLike) as any[];
 
@@ -805,7 +858,7 @@ router.get("/global-search", auth, async (req, res) => {
     try {
       const judgments = db.prepare(`
         SELECT * FROM judgments 
-        WHERE code LIKE ? OR title LIKE ? OR content LIKE ? OR court LIKE ?
+        WHERE is_approved = 1 AND (code LIKE ? OR title LIKE ? OR content LIKE ? OR court LIKE ?)
         LIMIT 20
       `).all(searchLike, searchLike, searchLike, searchLike) as any[];
 
@@ -826,7 +879,7 @@ router.get("/global-search", auth, async (req, res) => {
     try {
       const precedents = db.prepare(`
         SELECT * FROM precedents 
-        WHERE code LIKE ? OR title LIKE ? OR summary LIKE ? OR law_issue LIKE ?
+        WHERE is_approved = 1 AND (code LIKE ? OR title LIKE ? OR summary LIKE ? OR law_issue LIKE ?)
         LIMIT 20
       `).all(searchLike, searchLike, searchLike, searchLike) as any[];
 
@@ -852,6 +905,7 @@ router.get("/global-search", auth, async (req, res) => {
       `).all(searchLike) as any[];
 
       files.forEach(f => {
+        if (!checkResourceAccess(currentUser, "record", String(f.case_id))) return;
         matchedDocs.push({
           id: f.id,
           source: "Tài liệu đính kèm vụ việc",
@@ -884,7 +938,7 @@ router.get("/global-search", auth, async (req, res) => {
 /* ========================================================================= */
 
 // Retrieve all accounts
-router.get("/gmail-accounts", (req, res) => {
+router.get("/gmail-accounts", auth, requireSystemMonitor, (req, res) => {
   try {
     const rows = db.prepare("SELECT * FROM gmail_accounts ORDER BY created_at DESC").all() as any[];
     res.json({
@@ -905,7 +959,7 @@ router.get("/gmail-accounts", (req, res) => {
 });
 
 // Create / Supplement a new account (Thêm mới, bổ sung)
-router.post("/gmail-accounts", async (req, res) => {
+router.post("/gmail-accounts", auth, requireSystemMonitor, async (req, res) => {
   try {
     const { email, pass, recovery, proxy, phone, status, createdAt } = req.body;
     if (!email) {
@@ -936,7 +990,7 @@ router.post("/gmail-accounts", async (req, res) => {
 });
 
 // Update an account (Chỉnh sửa)
-router.put("/gmail-accounts/:email", async (req, res) => {
+router.put("/gmail-accounts/:email", auth, requireSystemMonitor, async (req, res) => {
   try {
     const { email } = req.params;
     const { pass, recovery, proxy, phone, status } = req.body;
@@ -968,7 +1022,7 @@ router.put("/gmail-accounts/:email", async (req, res) => {
 });
 
 // Delete an account (Xóa)
-router.delete("/gmail-accounts/:email", async (req, res) => {
+router.delete("/gmail-accounts/:email", auth, requireSystemMonitor, async (req, res) => {
   try {
     const { email } = req.params;
     db.prepare("DELETE FROM gmail_accounts WHERE email = ?").run(email);
@@ -1125,17 +1179,16 @@ router.get("/memory/events", auth, (req: any, res: any) => {
 });
 
 // Endpoint to reset and clear all simulated / mock data
-router.post("/reset-mock-data", async (req, res) => {
+router.post("/reset-mock-data", auth, requireRoles("admin", "director"), async (req, res) => {
   try {
-    // 1. Clear all documents in Firestore collections
-    try {
-      const { clearAllFirestoreCollections } = await import("../../db/firestore-sync");
-      await clearAllFirestoreCollections();
-    } catch (fsErr: any) {
-      console.warn("Failed to clear some or all Firestore collections:", fsErr.message);
+    if (process.env.NODE_ENV === "production") {
+      return res.status(403).json({ success: false, error: "Mock data reset is disabled in production." });
+    }
+    if (req.body?.confirmation !== "DELETE_SEEDED_MOCK_DATA") {
+      return res.status(400).json({ success: false, error: "Explicit seeded-data reset confirmation is required." });
     }
 
-    const tablesToClear = [
+    const tablesToCheck = [
       'erp_records',
       'cases',
       'clients',
@@ -1166,20 +1219,24 @@ router.post("/reset-mock-data", async (req, res) => {
       'messages'
     ];
     
-    db.transaction(() => {
-      for (const t of tablesToClear) {
-        try {
-          db.prepare(`DELETE FROM ${t}`).run();
-        } catch(e: any) {
-          console.warn(`Skipped/failed table ${t}: ${e.message}`);
+    const { clearSeededFirestoreDocuments } = await import("../../db/firestore-sync");
+    const seededCloudRows = await clearSeededFirestoreDocuments();
+    const seededLocalRows = db.transaction(() => {
+      let deleted = 0;
+      for (const table of tablesToCheck) {
+        const columns = db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>;
+        if (columns.some((column) => column.name === "is_seed")) {
+          deleted += db.prepare(`DELETE FROM "${table}" WHERE is_seed = 1`).run().changes;
+        } else if (table === "erp_records" && columns.some((column) => column.name === "data")) {
+          deleted += db.prepare(`
+            DELETE FROM erp_records
+            WHERE CASE WHEN json_valid(data) THEN json_extract(data, '$.is_seed') = 1 ELSE 0 END
+          `).run().changes;
         }
       }
-      try {
-        db.prepare("DELETE FROM users WHERE role IN ('client', 'partner')").run();
-      } catch(e: any) {
-        console.warn('Failed to clear client/partner users:', e.message);
-      }
+      return deleted;
     })();
+
     
     // Broadcast real-time update if socket is mounted
     try {
@@ -1191,7 +1248,11 @@ router.post("/reset-mock-data", async (req, res) => {
       }
     } catch(se) {}
 
-    res.json({ success: true, message: "Tất cả dữ liệu mô phỏng trên Local và Cloud đã được xóa thành công." });
+    res.json({
+      success: true,
+      message: "Đã xóa các bản ghi dữ liệu mẫu được đánh dấu.",
+      deleted: { local: seededLocalRows, cloud: seededCloudRows }
+    });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }

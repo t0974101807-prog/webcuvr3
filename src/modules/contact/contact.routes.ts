@@ -1,6 +1,7 @@
 import express from "express";
+import { randomUUID } from "node:crypto";
 import db from "../../db/database";
-import { auth, requireRoles } from "../../middleware/auth";
+import { auth, getAccountType, requireRoles } from "../../middleware/auth";
 import { syncToFirestore, syncRowToFirestore, deleteFromFirestore } from "../../db/firestore-sync";
 import TrashService from "../../services/trash.service";
 
@@ -59,7 +60,7 @@ router.post("/appointments", auth, (req: any, res: any) => {
   }
 });
 
-router.put("/appointments/:id", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
+router.put("/appointments/:id", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   try {
     const payload = req.body || {};
     const allowedFields = ["clientName", "phone", "category", "dateTime", "assignedStaff", "type", "notes", "status"];
@@ -84,7 +85,7 @@ router.put("/appointments/:id", requireRoles("admin", "director", "manager", "co
   }
 });
 
-router.delete("/appointments/:id", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
+router.delete("/appointments/:id", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   try {
     db.prepare("DELETE FROM appointments WHERE id = ?").run(req.params.id);
     res.json({ success: true });
@@ -93,7 +94,7 @@ router.delete("/appointments/:id", requireRoles("admin", "director", "manager", 
   }
 });
 
-router.get("/portal-activities", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
+router.get("/portal-activities", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   try {
     const rows = db.prepare(`
       SELECT id, type, client_id as clientId, client_name as clientName,
@@ -109,7 +110,7 @@ router.get("/portal-activities", requireRoles("admin", "director", "manager", "c
   }
 });
 
-router.post("/portal-activities", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
+router.post("/portal-activities", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   try {
     const payload = req.body || {};
     if (!payload.type || !payload.clientName) {
@@ -131,6 +132,29 @@ router.post("/portal-activities", requireRoles("admin", "director", "manager", "
     res.json({ success: true, id });
   } catch (err: any) {
     res.status(500).json({ error: err.message || "Failed to create portal activity" });
+  }
+});
+
+router.post("/portal-activities/document-access", auth, (req: any, res: any) => {
+  try {
+    const user = req.user || req.session?.user;
+    const accountType = String(user?.account_type || user?.accountType || "").toUpperCase();
+    if (!user || getAccountType(user.role) !== "CUSTOMER" ||
+        (accountType && accountType !== "CUSTOMER")) {
+      return res.status(403).json({ success: false, error: "Chỉ khách hàng mới có quyền ghi nhận lượt truy cập tài liệu." });
+    }
+    const documentTitle = req.body?.documentTitle;
+    if (typeof documentTitle !== "string" || !documentTitle.trim() || documentTitle.length > 200) {
+      return res.status(400).json({ success: false, error: "Tên tài liệu không hợp lệ." });
+    }
+    const id = `portal-${randomUUID()}`;
+    db.prepare(`
+      INSERT INTO portal_activities (id, type, client_id, client_name, document_title, timestamp)
+      VALUES (?, 'document_access', ?, ?, ?, ?)
+    `).run(id, String(user.id ?? user.username ?? ""), String(user.name || user.username || "Khách hàng"), documentTitle.trim(), new Date().toISOString());
+    res.json({ success: true, id });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message || "Không thể ghi nhận lượt truy cập tài liệu." });
   }
 });
 
@@ -164,7 +188,7 @@ const upload = multer({
 });
 
 // Get all threads for admin
-router.get("/live-threads", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
+router.get("/live-threads", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   try {
     const threads = db.prepare(`
       SELECT visitor_id, MAX(created_at) as last_message_time, SUM(CASE WHEN is_read=0 AND sender_type='visitor' THEN 1 ELSE 0 END) as unread_count 
@@ -281,7 +305,7 @@ router.post("/messages", (req: any, res: any) => {
   }
 });
 
-router.get("/messages", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
+router.get("/messages", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   try {
     const messages = db.prepare('SELECT * FROM messages ORDER BY created_at DESC').all();
     res.json(messages);
@@ -290,7 +314,7 @@ router.get("/messages", requireRoles("admin", "director", "manager", "controller
   }
 });
 
-router.put("/messages/:id", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
+router.put("/messages/:id", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   const { is_read, reply_notes } = req.body;
   try {
     if (reply_notes !== undefined) {

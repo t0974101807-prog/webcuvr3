@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { auth, requirePermission, requireResourceAccess } from "../../middleware/auth";
+import { timingSafeEqual } from "node:crypto";
+import { auth, getAccountType, requirePermission, requireResourceAccess } from "../../middleware/auth";
 import db from "../../db/database";
 import { v4 as uuidv4 } from "uuid";
 import { mapRoleToDb } from "../../utils/role";
@@ -27,25 +28,43 @@ function decodeCursor(str: string): any {
   }
 }
 
+function isAssignedToUser(record: any, userName: string | undefined): boolean {
+  if (!record || !userName) return false;
+  const relatedStaff = Array.isArray(record.relatedStaff) ? record.relatedStaff : [];
+  return record.mainAssignee === userName ||
+    record.partner === userName ||
+    relatedStaff.includes(userName);
+}
+
 const router = Router();
 
 function filterRecordsForUser(records: any[], currentUser: any) {
-  if (!currentUser || !Array.isArray(records)) return records;
+  if (!Array.isArray(records)) return [];
+  if (!currentUser) return [];
 
-  const roleName = String(currentUser.role || "").toLowerCase();
   const mappedRole = mapRoleToDb(currentUser.role);
-  const canViewAll = ["admin", "director", "deputyDirector", "controller"].includes(mappedRole) || roleName === "admin";
-  if (canViewAll) return records;
-
   const accountType = String(currentUser.account_type || currentUser.accountType || '').toUpperCase();
-  const isExternalUser = accountType === 'CUSTOMER' || accountType === 'PARTNER' || roleName === "client" || roleName === "customer" || roleName === "partner" || roleName === "khach hang" || roleName === "doi tac";
-  if (isExternalUser) {
+  const roleAccountType = getAccountType(currentUser.role);
+  const effectiveAccountType = roleAccountType === 'CUSTOMER' || roleAccountType === 'PARTNER'
+    ? roleAccountType
+    : accountType || roleAccountType;
+  if (effectiveAccountType === 'CUSTOMER' || effectiveAccountType === 'PARTNER') {
     return records.filter((record: any) => {
-      return matchesClientRecord(record, currentUser);
+      if (effectiveAccountType === 'CUSTOMER') return matchesClientRecord(record, currentUser);
+      const relatedStaff = Array.isArray(record.relatedStaff) ? record.relatedStaff : [];
+      const userName = currentUser.name || currentUser.username;
+      return record.partner === userName || record.mainAssignee === userName || relatedStaff.includes(userName);
     });
   }
 
-  return records;
+  const permissions = db.prepare("SELECT viewAllRecords, viewPersonalRecords FROM role_permissions WHERE role = ?").get(mappedRole) as any;
+  if (permissions?.viewAllRecords || ['admin', 'director'].includes(mappedRole)) return records;
+  if (!permissions?.viewPersonalRecords) return [];
+
+  const userName = currentUser.name || currentUser.username;
+  return records.filter((record: any) => {
+    return isAssignedToUser(record, userName);
+  });
 }
 
 router.get("/internal-messages/:id", auth, requireResourceAccess("chat", "id"), (req: any, res: any) => {
@@ -59,11 +78,23 @@ router.get("/internal-messages/:id", auth, requireResourceAccess("chat", "id"), 
 
 router.get("/internal-unread", auth, (req: any, res: any) => {
   try {
-    const userRole = req.user.role;
+    const currentUser = req.user || req.session?.user;
+    const roleAccountType = getAccountType(currentUser?.role);
+    const claimedAccountType = String(currentUser?.account_type || currentUser?.accountType || '').toUpperCase();
+    const accountType = roleAccountType === 'CUSTOMER' || roleAccountType === 'PARTNER'
+      ? roleAccountType
+      : claimedAccountType || roleAccountType;
+    if (accountType !== 'INTERNAL') {
+      return res.status(403).json({ error: "Internal chat is restricted to staff accounts." });
+    }
     const userName = req.user.name || req.user.username;
-    
-    // We get all unread internal messages where sender is NOT the current user
-    const unreadMessages = db.prepare('SELECT * FROM record_messages WHERE is_read = 0 AND sender_name != ?').all(userName) as any[];
+    const visibleRecordIds = new Set(
+      filterRecordsForUser(SystemDataAccess.getAllRecords(), currentUser)
+        .map((record: any) => String(record.id || record.systemId))
+    );
+    const unreadMessages = (db.prepare(
+      'SELECT * FROM record_messages WHERE is_read = 0 AND sender_name != ?'
+    ).all(userName) as any[]).filter((message) => visibleRecordIds.has(String(message.record_id)));
     
     // Group unread messages by record_id
     const unreadByRecord: Record<string, number> = {};
@@ -133,8 +164,17 @@ const createCaseHandler = async (req: any, res: any) => {
   const currentUser = req.user || req.session?.user;
   const userRole = currentUser?.role;
   const mappedRole = mapRoleToDb(userRole);
+  const claimedAccountType = String(currentUser?.account_type || currentUser?.accountType || '').toUpperCase();
+  const roleAccountType = getAccountType(userRole);
+  const accountType = roleAccountType === 'CUSTOMER' || roleAccountType === 'PARTNER'
+    ? roleAccountType
+    : claimedAccountType || roleAccountType;
+  if (accountType === 'CUSTOMER' || accountType === 'PARTNER') {
+    return res.status(403).json({ error: "Tài khoản khách hàng/đối tác không được tạo hồ sơ ERP nội bộ." });
+  }
   const p = db.prepare(`SELECT editAllRecords, editPersonalRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-  const canCreate = !!p?.editAllRecords || !!p?.editPersonalRecords || ['admin', 'director', 'deputyDirector', 'controller', 'lawyer', 'legal_assistant'].includes(mappedRole);
+  const canEditAll = !!p?.editAllRecords;
+  const canCreate = !!p?.editAllRecords || !!p?.editPersonalRecords;
   if (!canCreate) {
     return res.status(403).json({ error: "Bạn không có quyền tạo hồ sơ vụ án mới" });
   }
@@ -145,6 +185,16 @@ const createCaseHandler = async (req: any, res: any) => {
   const caseFee = Number(fee || revenue || 0);
 
   const existing = db.prepare("SELECT id FROM cases WHERE id = ?").get(id);
+  const existingRecord = SystemDataAccess.getRecordById(id);
+  const userName = currentUser?.name || currentUser?.username;
+  if (!existing && !existingRecord && !canEditAll && !userName) {
+    return res.status(403).json({ error: "Không thể tạo hồ sơ nếu thiếu danh tính người phụ trách." });
+  }
+  if ((existing || existingRecord) && !p?.editAllRecords) {
+    if (!p?.editPersonalRecords || !isAssignedToUser(existingRecord, userName)) {
+      return res.status(403).json({ error: "Bạn không có quyền cập nhật hồ sơ này." });
+    }
+  }
   if (existing) {
     db.prepare(`
       UPDATE cases 
@@ -172,7 +222,7 @@ const createCaseHandler = async (req: any, res: any) => {
       contractId: req.body.contractId || `HD-${id.slice(0, 8).toUpperCase()}`,
       title: caseName,
       client: clientName,
-      mainAssignee: "Quản trị viên",
+      mainAssignee: canEditAll ? "Quản trị viên" : userName,
       status: "Đang xử lý",
       priority: "Bình thường",
       deadline: "28/12/2026",
@@ -219,23 +269,35 @@ router.get("/cases", auth, (req: any, res: any) => {
       (c: any) => !trashedIds.has(String(c.id)) && c.is_deleted !== 1 && c.is_deleted !== true
     );
 
-    // Row-Level Security (RLS)
-    const isAdminGroup = userRole === 'admin' || userRole === 'director' || userRole === 'deputy_director' || userRole === 'controller';
+    const mappedRole = mapRoleToDb(userRole);
+    const permissions = db.prepare("SELECT viewAllRecords, viewPersonalRecords FROM role_permissions WHERE role = ?").get(mappedRole) as any;
+    const claimedAccountType = String(currentUser?.account_type || currentUser?.accountType || '').toUpperCase();
+    const roleAccountType = getAccountType(userRole);
+    const accountType = roleAccountType === 'CUSTOMER' || roleAccountType === 'PARTNER'
+      ? roleAccountType
+      : claimedAccountType || roleAccountType;
 
-    if (!isAdminGroup) {
-      if (userRole === 'client') {
-        // Khách hàng chỉ xem hồ sơ của mình
-        cases = cases.filter((c: any) => String(c.client) === userId);
-      } else {
-        // Nhân viên chỉ xem hồ sơ được giao phụ trách hoặc liên quan
-        const assignedRecords = SystemDataAccess.getAllRecords().filter((r: any) => {
-          const mainAssignee = r.mainAssignee || "";
-          const partner = r.partner || "";
-          const relatedStaff = r.relatedStaff || [];
-          return mainAssignee === userName || partner === userName || relatedStaff.includes(userName);
+    if (accountType === 'CUSTOMER') {
+      const clientRecords = SystemDataAccess.getAllRecords().filter((record: any) => matchesClientRecord(record, currentUser));
+      const clientCaseIds = new Set(clientRecords.map((record: any) => String(record.id || record.systemId)));
+      cases = cases.filter((record: any) => clientCaseIds.has(String(record.id)) || String(record.client) === String(currentUser?.name || userId));
+    } else if (accountType === 'PARTNER') {
+      const assignedRecords = SystemDataAccess.getAllRecords().filter((record: any) => {
+        const relatedStaff = Array.isArray(record.relatedStaff) ? record.relatedStaff : [];
+        return record.partner === userName || record.mainAssignee === userName || relatedStaff.includes(userName);
+      });
+      const assignedCaseIds = new Set(assignedRecords.map((record: any) => String(record.id || record.systemId)));
+      cases = cases.filter((record: any) => assignedCaseIds.has(String(record.id)));
+    } else if (!permissions?.viewAllRecords && !['admin', 'director'].includes(mappedRole)) {
+      if (permissions?.viewPersonalRecords) {
+        const assignedRecords = SystemDataAccess.getAllRecords().filter((record: any) => {
+          const relatedStaff = Array.isArray(record.relatedStaff) ? record.relatedStaff : [];
+          return record.mainAssignee === userName || record.partner === userName || relatedStaff.includes(userName);
         });
-        const assignedCaseIds = new Set(assignedRecords.map((r: any) => String(r.id)));
-        cases = cases.filter((c: any) => assignedCaseIds.has(String(c.id)));
+        const assignedCaseIds = new Set(assignedRecords.map((record: any) => String(record.id || record.systemId)));
+        cases = cases.filter((record: any) => assignedCaseIds.has(String(record.id)));
+      } else {
+        cases = [];
       }
     }
 
@@ -245,13 +307,13 @@ router.get("/cases", auth, (req: any, res: any) => {
   }
 });
 
-router.post("/split", auth, (req: any, res: any) => {
+router.post("/split", auth, requirePermission("manageFinance"), (req: any, res: any) => {
   const { case_id, employee_id, percent } = req.body;
   db.prepare(`INSERT INTO splits VALUES (?,?,?)`).run(case_id, employee_id, percent);
   res.json({ success: true });
 });
 
-router.get("/revenue", auth, (req: any, res: any) => {
+router.get("/revenue", auth, requirePermission("manageFinance"), (req: any, res: any) => {
   const trashedIds = new Set(
     (db.prepare("SELECT id FROM recycle_bin").all() as any[]).map((r: any) => String(r.id))
   );
@@ -312,7 +374,7 @@ router.get("/erp-records", auth, (req: any, res: any) => {
     const userName = req.user?.name || req.user?.username || req.session?.user?.name || req.session?.user?.username;
     const mappedRole = mapRoleToDb(userRole);
     const p = db.prepare(`SELECT viewAllRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-    const canViewAll = p?.viewAllRecords || mappedRole === 'admin' || mappedRole === 'director' || mappedRole === 'deputyDirector' || mappedRole === 'controller';
+    const canViewAll = p?.viewAllRecords || mappedRole === 'admin' || mappedRole === 'director';
 
     const includeTrashed = req.query.includeTrashed === 'true' || req.query.status === 'TRASHED';
 
@@ -359,7 +421,6 @@ router.get("/erp-records", auth, (req: any, res: any) => {
 router.get("/erp-records/detail", auth, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user || null;
-    const isClient = currentUser && String(currentUser.role || "").toLowerCase() === "client";
 
     const id = req.query.id;
     console.log("QR Lookup for id:", id);
@@ -374,7 +435,7 @@ router.get("/erp-records/detail", auth, (req: any, res: any) => {
     const searchId = normalize(id);
 
     const rows = SystemDataAccess.getAllRecords().map(r => ({ data: JSON.stringify(r) }));
-    let foundRecords: any[] = [];
+    let matchedRecords: any[] = [];
     for (const row of rows) {
       if (!row.data) continue;
       const parsed = JSON.parse(row.data);
@@ -395,20 +456,10 @@ router.get("/erp-records/detail", auth, (req: any, res: any) => {
       );
       if (!matches) continue;
 
-      if (isClient) {
-        const clientOwned =
-          parsed.client === currentUser.name ||
-          parsed.clientIdCard === currentUser.username ||
-          parsed.clientPhone === currentUser.phone ||
-          String(parsed.id || "") === String(currentUser.case_id || "") ||
-          String(parsed.systemId || "") === String(currentUser.case_id || "") ||
-          String(parsed.contractId || "") === String(currentUser.case_id || "");
-        if (clientOwned) foundRecords.push(parsed);
-      } else {
-        foundRecords.push(parsed);
-      }
+      matchedRecords.push(parsed);
     }
 
+    const foundRecords = filterRecordsForUser(matchedRecords, currentUser);
     if (foundRecords.length > 0) {
       console.log("Records found:", foundRecords.length);
       res.json(foundRecords);
@@ -429,11 +480,17 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
     const userName = currentUser?.name || currentUser?.username;
     const mappedRole = mapRoleToDb(userRole);
     const p = db.prepare(`SELECT editAllRecords, editPersonalRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-    const canEditAll = p?.editAllRecords || mappedRole === 'admin' || mappedRole === 'director' || mappedRole === 'deputyDirector' || mappedRole === 'controller';
-    const canEditPersonal = p?.editPersonalRecords || false;
+    const canEditAll = !!p?.editAllRecords;
+    const canEditPersonal = !!p?.editPersonalRecords;
 
     const { id, data } = req.body;
-    const recordId = id || data?.id;
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return res.status(400).json({ error: "Dữ liệu hồ sơ không hợp lệ." });
+    }
+    const recordId = String(id || data.id || "").trim();
+    if (!recordId) {
+      return res.status(400).json({ error: "Thiếu mã hồ sơ." });
+    }
     const recordData = { 
       ...data, 
       id: recordId,
@@ -449,20 +506,28 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
     
     // Check if record exists
     const existing = SystemDataAccess.getRecordById(recordId);
-    const legacyExisting = db.prepare("SELECT id FROM erp_records WHERE id = ?").get(recordId);
+    const legacyExisting = db.prepare("SELECT id, data FROM erp_records WHERE id = ?").get(recordId) as any;
+    const legacyRecord = legacyExisting
+      ? typeof legacyExisting.data === "string" ? JSON.parse(legacyExisting.data) : legacyExisting.data
+      : null;
+    const existingRecord: any = existing || legacyRecord;
 
-    if (req.body?.createOnly && (existing || legacyExisting)) {
+    if (req.body?.createOnly && existingRecord) {
       return res.status(409).json({ error: "Mã hồ sơ đã tồn tại. Hồ sơ mới không được ghi đè hồ sơ cũ." });
     }
     
-    if (!existing && !canEditAll && !canEditPersonal) {
+    if (!existingRecord && !canEditAll && !canEditPersonal) {
       return res.status(403).json({ error: "Bạn không có quyền tạo mới hồ sơ" });
     }
 
-    if (existing && !canEditAll) {
-       if (existing.mainAssignee !== userName && (!(existing as any).relatedStaff || !(existing as any).relatedStaff.includes(userName))) {
-         return res.status(403).json({error: "permission denied"});
-       }
+    if (!existingRecord && !canEditAll && !isAssignedToUser(recordData, userName)) {
+      return res.status(403).json({ error: "Bạn chỉ có thể tạo hồ sơ được giao cho chính mình." });
+    }
+
+    if (existingRecord && !canEditAll) {
+      if (!canEditPersonal || !isAssignedToUser(existingRecord, userName)) {
+        return res.status(403).json({ error: "Bạn không có quyền cập nhật hồ sơ này." });
+      }
     }
 
     SystemDataAccess.saveRecord(recordData);
@@ -615,8 +680,8 @@ router.delete("/erp-records/:id", auth, async (req: any, res: any) => {
     const userRole = req.user?.role || req.session?.user?.role;
     const userName = req.user?.name || req.user?.username || req.session?.user?.name || req.session?.user?.username || "Người dùng";
     const mappedRole = mapRoleToDb(userRole);
-    const p = db.prepare(`SELECT deleteRecords, editAllRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-    const canDelete = p?.deleteRecords || p?.editAllRecords || mappedRole === 'admin' || mappedRole === 'director' || mappedRole === 'deputyDirector' || mappedRole === 'controller';
+    const p = db.prepare(`SELECT deleteRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
+    const canDelete = !!p?.deleteRecords;
 
     if (!canDelete) {
       return res.status(403).json({ 
@@ -662,8 +727,8 @@ const deleteCaseHandler = async (req: any, res: any) => {
     const userRole = req.user?.role || req.session?.user?.role;
     const userName = req.user?.name || req.user?.username || req.session?.user?.name || req.session?.user?.username || "Người dùng";
     const mappedRole = mapRoleToDb(userRole);
-    const p = db.prepare(`SELECT deleteRecords, editAllRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-    const canDelete = !!p?.deleteRecords || !!p?.editAllRecords || ['admin', 'director', 'deputyDirector', 'controller'].includes(mappedRole);
+    const p = db.prepare(`SELECT deleteRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
+    const canDelete = !!p?.deleteRecords;
 
     if (!canDelete) {
       return res.status(403).json({ 
@@ -733,12 +798,12 @@ const getTrashHandler = async (req: any, res: any) => {
   }
 };
 
-router.get("/recycle-bin", auth, getTrashHandler);
-router.get("/trash", auth, getTrashHandler);
-router.get("/trash/records", auth, getTrashHandler);
-router.get("/trash/items", auth, getTrashHandler);
+router.get("/recycle-bin", auth, requirePermission("deleteRecords"), getTrashHandler);
+router.get("/trash", auth, requirePermission("deleteRecords"), getTrashHandler);
+router.get("/trash/records", auth, requirePermission("deleteRecords"), getTrashHandler);
+router.get("/trash/items", auth, requirePermission("deleteRecords"), getTrashHandler);
 
-router.post("/trash/restore", auth, async (req: any, res: any) => {
+router.post("/trash/restore", auth, requirePermission("deleteRecords"), async (req: any, res: any) => {
   try {
     const userName = req.user?.name || req.user?.username || req.session?.user?.name || req.session?.user?.username || "Người dùng";
     const ids = Array.isArray(req.body?.ids) ? req.body.ids : Array.isArray(req.body?.caseIds) ? req.body.caseIds : [];
@@ -758,13 +823,13 @@ router.post("/trash/restore", auth, async (req: any, res: any) => {
   }
 });
 
-router.delete("/trash/hard-delete", auth, async (req: any, res: any) => {
+router.delete("/trash/hard-delete", auth, requirePermission("deleteRecords"), async (req: any, res: any) => {
   try {
     const userRole = req.user?.role || req.session?.user?.role;
     const userName = req.user?.name || req.user?.username || req.session?.user?.name || req.session?.user?.username || "Quản trị viên";
     const mappedRole = mapRoleToDb(userRole);
     const p = db.prepare(`SELECT deleteRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-    const allowed = !!p?.deleteRecords || ["admin", "director", "deputyDirector", "controller"].includes(mappedRole);
+    const allowed = !!p?.deleteRecords;
 
     if (!allowed) {
       return res.status(403).json({ success: false, error: "Chỉ Quản trị viên, Ban Giám đốc hoặc Kiểm soát viên mới có quyền xóa vĩnh viễn dữ liệu." });
@@ -795,13 +860,13 @@ router.delete("/trash/hard-delete", auth, async (req: any, res: any) => {
   }
 });
 
-router.delete("/trash/empty", auth, async (req: any, res: any) => {
+router.delete("/trash/empty", auth, requirePermission("deleteRecords"), async (req: any, res: any) => {
   try {
     const userRole = req.user?.role || req.session?.user?.role;
     const userName = req.user?.name || req.user?.username || req.session?.user?.name || req.session?.user?.username || "Quản trị viên";
     const mappedRole = mapRoleToDb(userRole);
     const p = db.prepare(`SELECT deleteRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-    const allowed = !!p?.deleteRecords || ["admin", "director", "deputyDirector", "controller"].includes(mappedRole);
+    const allowed = !!p?.deleteRecords;
 
     if (!allowed) {
       return res.status(403).json({ success: false, error: "Bạn không có quyền dọn sạch thùng rác hệ thống." });
@@ -837,9 +902,9 @@ const restoreCaseHandler = async (req: any, res: any) => {
   }
 };
 
-router.post("/recycle-bin/:id/restore", auth, restoreCaseHandler);
-router.post("/trash/:id/restore", auth, restoreCaseHandler);
-router.post("/erp-records/:id/restore", auth, restoreCaseHandler);
+router.post("/recycle-bin/:id/restore", auth, requirePermission("deleteRecords"), restoreCaseHandler);
+router.post("/trash/:id/restore", auth, requirePermission("deleteRecords"), restoreCaseHandler);
+router.post("/erp-records/:id/restore", auth, requirePermission("deleteRecords"), restoreCaseHandler);
 
 const permanentDeleteCaseHandler = async (req: any, res: any) => {
   try {
@@ -847,7 +912,7 @@ const permanentDeleteCaseHandler = async (req: any, res: any) => {
     const userName = req.user?.name || req.user?.username || req.session?.user?.name || req.session?.user?.username || "Quản trị viên";
     const mappedRole = mapRoleToDb(userRole);
     const p = db.prepare(`SELECT deleteRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-    const allowed = !!p?.deleteRecords || ["admin", "director", "deputyDirector", "controller"].includes(mappedRole);
+    const allowed = !!p?.deleteRecords;
 
     if (!allowed) {
       return res.status(403).json({ error: "Chỉ Quản trị viên, Ban Giám đốc hoặc Kiểm soát viên mới có quyền xóa vĩnh viễn dữ liệu." });
@@ -875,10 +940,10 @@ const permanentDeleteCaseHandler = async (req: any, res: any) => {
   }
 };
 
-router.delete("/recycle-bin/:id", auth, permanentDeleteCaseHandler);
-router.delete("/trash/:id", auth, permanentDeleteCaseHandler);
+router.delete("/recycle-bin/:id", auth, requirePermission("deleteRecords"), permanentDeleteCaseHandler);
+router.delete("/trash/:id", auth, requirePermission("deleteRecords"), permanentDeleteCaseHandler);
 
-router.delete("/trash/delete-permanent", auth, async (req: any, res: any) => {
+router.delete("/trash/delete-permanent", auth, requirePermission("deleteRecords"), async (req: any, res: any) => {
   try {
     const { ids } = req.body;
     if (!Array.isArray(ids) || ids.length === 0) {
@@ -906,12 +971,12 @@ router.delete("/trash/delete-permanent", auth, async (req: any, res: any) => {
   }
 });
 
-router.delete("/trash/empty-bin", auth, async (req: any, res: any) => {
+router.delete("/trash/empty-bin", auth, requirePermission("deleteRecords"), async (req: any, res: any) => {
   try {
     const userRole = req.user?.role || req.session?.user?.role;
     const mappedRole = mapRoleToDb(userRole);
     const permissions = db.prepare(`SELECT deleteRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-    const allowed = !!permissions?.deleteRecords || ["admin", "director", "deputyDirector", "controller"].includes(mappedRole);
+    const allowed = !!permissions?.deleteRecords;
     if (!allowed) {
       return res.status(403).json({ success: false, error: "Chỉ Quản trị viên, Ban Giám đốc hoặc Kiểm soát viên mới có quyền dọn sạch thùng rác." });
     }
@@ -934,13 +999,13 @@ router.delete("/trash/empty-bin", auth, async (req: any, res: any) => {
   }
 });
 
-router.delete("/recycle-bin", auth, async (req: any, res: any) => {
+router.delete("/recycle-bin", auth, requirePermission("deleteRecords"), async (req: any, res: any) => {
   try {
     const userRole = req.user?.role || req.session?.user?.role;
     const userName = req.user?.name || req.user?.username || req.session?.user?.name || req.session?.user?.username || "Quản trị viên";
     const mappedRole = mapRoleToDb(userRole);
     const p = db.prepare(`SELECT deleteRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-    const allowed = p?.deleteRecords || ["admin", "director", "deputyDirector", "controller"].includes(mappedRole);
+    const allowed = !!p?.deleteRecords;
 
     if (!allowed) {
       return res.status(403).json({ error: "Chỉ Quản trị viên, Ban Giám đốc hoặc Kiểm soát viên mới có quyền xóa vĩnh viễn dữ liệu." });
@@ -962,7 +1027,7 @@ router.delete("/recycle-bin", auth, async (req: any, res: any) => {
   }
 });
 
-router.get("/audit-logs", auth, (req: any, res: any) => {
+router.get("/audit-logs", auth, requirePermission("viewEventHistory"), (req: any, res: any) => {
   try {
     const logs = db.prepare("SELECT * FROM audit_logs ORDER BY rowid DESC LIMIT 200").all();
     res.json(logs);
@@ -971,7 +1036,7 @@ router.get("/audit-logs", auth, (req: any, res: any) => {
   }
 });
 
-router.get("/activity-logs", auth, (req: any, res: any) => {
+router.get("/activity-logs", auth, requirePermission("viewEventHistory"), (req: any, res: any) => {
   try {
     const { action, search, from, to, limit = 300 } = req.query;
     let query = "SELECT * FROM audit_logs";
@@ -1082,7 +1147,7 @@ router.get("/activity-logs", auth, (req: any, res: any) => {
 });
 
 // --- REAL-TIME EVENTS ENDPOINTS ---
-router.get("/events", (req: any, res: any) => {
+router.get("/events", auth, requirePermission("manageEvents"), (req: any, res: any) => {
   try {
     const rows = db.prepare("SELECT * FROM system_events ORDER BY id DESC").all();
     const formatted = rows.map((r: any) => ({
@@ -1095,7 +1160,7 @@ router.get("/events", (req: any, res: any) => {
   }
 });
 
-router.post("/events", auth, (req: any, res: any) => {
+router.post("/events", auth, requirePermission("manageEvents"), (req: any, res: any) => {
   try {
     const event = req.body;
     const id = String(event.id || Date.now() + Math.random());
@@ -1139,7 +1204,7 @@ router.post("/events", auth, (req: any, res: any) => {
   }
 });
 
-router.delete("/events/:id", auth, (req: any, res: any) => {
+router.delete("/events/:id", auth, requirePermission("manageEvents"), (req: any, res: any) => {
   try {
     const { id } = req.params;
     db.prepare("DELETE FROM system_events WHERE id = ?").run(id);
@@ -1154,14 +1219,45 @@ router.delete("/events/:id", auth, (req: any, res: any) => {
 });
 
 // --- REAL-TIME NOTIFICATIONS ENDPOINTS ---
-router.get("/notifications", (req: any, res: any) => {
+function canViewNotification(notification: any, user: any): boolean {
+  const roleAccountType = getAccountType(user?.role);
+  const claimedAccountType = String(user?.account_type || user?.accountType || '').toUpperCase();
+  const accountType = roleAccountType === 'CUSTOMER' || roleAccountType === 'PARTNER'
+    ? roleAccountType
+    : claimedAccountType || roleAccountType;
+  const recipient = String(notification.sendTo || "all");
+
+  if (recipient === "all") return accountType === "INTERNAL";
+  if (recipient === "specific") {
+    let selectedUsers: string[] = [];
+    try {
+      selectedUsers = Array.isArray(notification.selectedUsers)
+        ? notification.selectedUsers
+        : JSON.parse(notification.selectedUsers || "[]");
+    } catch (error) {
+      console.error("Invalid selectedUsers on notification", notification.id, error);
+      return false;
+    }
+    return selectedUsers.includes(user?.username) || selectedUsers.includes(user?.name);
+  }
+  return mapRoleToDb(recipient) === mapRoleToDb(user?.role);
+}
+
+router.get("/notifications", auth, (req: any, res: any) => {
   try {
-    const rows = db.prepare("SELECT * FROM system_notifications ORDER BY created_at DESC LIMIT 100").all();
-    const formatted = rows.map((r: any) => ({
-      ...r,
-      read: Boolean(r.read),
-      selectedUsers: r.selectedUsers ? JSON.parse(r.selectedUsers) : [],
-      selectedCases: r.selectedCases ? JSON.parse(r.selectedCases) : []
+    const user = req.user || req.session?.user;
+    const userId = user?.id;
+    const rows = (db.prepare("SELECT * FROM system_notifications ORDER BY created_at DESC LIMIT 100").all() as any[])
+      .filter((row) => canViewNotification(row, user));
+    const readRows = userId === undefined || userId === null
+      ? []
+      : db.prepare("SELECT notification_id FROM system_notification_reads WHERE user_id = ?").all(String(userId)) as any[];
+    const readIds = new Set(readRows.map((row) => String(row.notification_id)));
+    const formatted = rows.map((row: any) => ({
+      ...row,
+      read: Boolean(row.read) || readIds.has(String(row.id)),
+      selectedUsers: row.selectedUsers ? JSON.parse(row.selectedUsers) : [],
+      selectedCases: row.selectedCases ? JSON.parse(row.selectedCases) : []
     }));
     res.json(formatted);
   } catch (err: any) {
@@ -1169,11 +1265,22 @@ router.get("/notifications", (req: any, res: any) => {
   }
 });
 
-router.post("/notifications", auth, (req: any, res: any) => {
+router.post("/notifications", auth, requirePermission("manageEvents"), (req: any, res: any) => {
   try {
     const notif = req.body;
     const id = String(notif.id || Date.now() + Math.random());
     const createdAt = new Date().toISOString();
+    const user = req.user || req.session?.user;
+    const sendTo = String(notif.sendTo || "all");
+    const selectedUsers = Array.isArray(notif.selectedUsers)
+      ? notif.selectedUsers.filter((username: unknown): username is string => typeof username === "string")
+      : [];
+    if (sendTo === "specific" && selectedUsers.length === 0) {
+      return res.status(400).json({ success: false, error: "Vui lòng chọn ít nhất một người nhận." });
+    }
+    if (sendTo !== "all" && sendTo !== "specific" && !db.prepare("SELECT 1 FROM role_permissions WHERE role = ?").get(mapRoleToDb(sendTo))) {
+      return res.status(400).json({ success: false, error: "Nhóm người nhận không hợp lệ." });
+    }
 
     db.prepare(`
       INSERT INTO system_notifications (id, title, content, time, read, importance, sendTo, selectedUsers, selectedCases, sender, displaySendTo, created_at)
@@ -1187,12 +1294,12 @@ router.post("/notifications", auth, (req: any, res: any) => {
       notif.title || "Thông báo",
       notif.content || "",
       notif.time || new Date().toLocaleTimeString("vi-VN"),
-      notif.read ? 1 : 0,
+      0,
       notif.importance || "normal",
-      notif.sendTo || "all",
-      JSON.stringify(notif.selectedUsers || []),
-      JSON.stringify(notif.selectedCases || []),
-      notif.sender || "Hệ thống",
+      sendTo,
+      JSON.stringify(selectedUsers),
+      JSON.stringify(Array.isArray(notif.selectedCases) ? notif.selectedCases : []),
+      user?.name || user?.username || "Hệ thống",
       notif.displaySendTo || "Tất cả",
       createdAt
     );
@@ -1206,22 +1313,39 @@ router.post("/notifications", auth, (req: any, res: any) => {
   }
 });
 
-router.put("/notifications/read-all", auth, (req: any, res: any) => {
+const markNotificationsReadForUser = (req: any, res: any) => {
   try {
-    db.prepare("UPDATE system_notifications SET read = 1").run();
+    const user = req.user || req.session?.user;
+    if (user?.id === undefined || user?.id === null) {
+      return res.status(403).json({ success: false, error: "Không xác định được người dùng đang đăng nhập." });
+    }
+    const rows = (db.prepare("SELECT id, sendTo, selectedUsers FROM system_notifications").all() as any[])
+      .filter((row) => canViewNotification(row, user));
+    const readAt = new Date().toISOString();
+    const insertRead = db.prepare(`
+      INSERT OR REPLACE INTO system_notification_reads (notification_id, user_id, read_at)
+      VALUES (?, ?, ?)
+    `);
+    db.transaction(() => {
+      for (const row of rows) {
+        insertRead.run(String(row.id), String(user.id), readAt);
+      }
+    })();
     const io = req.app.get("io");
-    if (io) io.emit("notifications_updated", { action: "read_all" });
-    res.json({ success: true });
+    if (io) io.emit("notifications_updated", { action: "read_all", userId: String(user.id) });
+    return res.json({ success: true, count: rows.length });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: err.message });
   }
-});
+};
+
+router.put("/notifications/read-all", auth, markNotificationsReadForUser);
 
 /**
  * GET /api/cases/form-options
  * Trích xuất danh sách Chi nhánh thực tế (offices) và Nhân sự thực tế (users không phải client)
  */
-router.get("/cases/form-options", auth, (req: any, res: any) => {
+router.get("/cases/form-options", auth, requirePermission("manageUsers"), (req: any, res: any) => {
   try {
     const realBranches = SharedDirectoryService.listOfficeFormOptions();
     const realPersonnel = SharedDirectoryService.listPersonnelFormOptions();
@@ -1499,7 +1623,7 @@ router.post("/cases/save-profile", auth, async (req: any, res: any) => {
  * GET /api/system/activity-logs
  * Trích xuất toàn bộ nhật ký hệ thống nâng cao
  */
-router.get("/system/activity-logs", auth, (req: any, res: any) => {
+router.get("/system/activity-logs", auth, requirePermission("viewEventHistory"), (req: any, res: any) => {
   try {
     const rawLogs = db.prepare("SELECT * FROM activity_logs ORDER BY id DESC LIMIT 500").all() as any[];
     const mapped = rawLogs.map((log: any) => ({
@@ -1527,8 +1651,15 @@ router.get("/system/activity-logs", auth, (req: any, res: any) => {
  */
 router.get("/sync/looker-studio-analytics", (req: any, res: any) => {
   const lookerApiKey = req.headers["x-looker-token"] || req.query.token;
-  const systemSecretKey = process.env.LOOKER_SYNC_SECRET || "ÁnhDươngLawfirmLookerStudio2026SecureKey!";
-  if (!lookerApiKey || lookerApiKey !== systemSecretKey) {
+  const systemSecretKey = process.env.LOOKER_SYNC_SECRET;
+  if (!systemSecretKey) {
+    console.error("LOOKER_SYNC_SECRET is not configured; refusing analytics export.");
+    return res.status(503).json({ error: "Bộ đồng bộ báo cáo chưa được cấu hình." });
+  }
+  const suppliedKey = Array.isArray(lookerApiKey) ? lookerApiKey[0] : lookerApiKey;
+  const suppliedBuffer = Buffer.from(typeof suppliedKey === "string" ? suppliedKey : "");
+  const expectedBuffer = Buffer.from(systemSecretKey);
+  if (suppliedBuffer.length !== expectedBuffer.length || !timingSafeEqual(suppliedBuffer, expectedBuffer)) {
     return res.status(401).json({ error: "Mã xác thực cổng đồng bộ dữ liệu Looker Studio không hợp lệ." });
   }
 
@@ -1610,17 +1741,6 @@ router.get("/sync/looker-studio-analytics", (req: any, res: any) => {
   } catch (error: any) {
     console.error("[Looker Studio Data Sync Fatal Error]:", error);
     res.status(500).json({ error: "Lỗi trích xuất dữ liệu báo cáo đồng bộ Looker Studio: " + error.message });
-  }
-});
-
-router.put("/notifications/read-all", auth, (req: any, res: any) => {
-  try {
-    db.prepare("UPDATE system_notifications SET read = 1").run();
-    const io = req.app.get("io");
-    if (io) io.emit("notifications_updated", { action: "read_all" });
-    res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
   }
 });
 
