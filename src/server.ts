@@ -61,6 +61,10 @@ import { isPublicUploadPath, NAS_STORAGE_PATH } from "./utils/file";
 import { isAllowedCorsOrigin } from "./config/cors";
 
 const app = express();
+let initializationState: "initializing" | "ready" | "degraded" | "failed" = "initializing";
+let firestoreSyncIssue: string | null = null;
+let migrationIssue: string | null = null;
+let initializationFailure: string | null = null;
 app.set('trust proxy', 1);
 const allowLocalhostCorsAliases = config.NODE_ENV !== "production";
 const credentialedCors = {
@@ -280,8 +284,8 @@ app.get("/health/ready", (req, res) => {
   try {
     const isDbAlive = isDatabaseReady(() => db.prepare("SELECT 1 AS ready").get());
     if (isDbAlive) {
-      return res.status(200).json({ 
-        status: "ready", 
+      return res.status(200).json({
+        status: initializationState,
         database: "connected",
         firestore: getFirestoreSyncStatus(),
         mqtt: mqttTransport.getStatus(),
@@ -303,6 +307,17 @@ app.get("/health/info", (req, res) => {
     environment: config.NODE_ENV,
     ...getHealthInfoStatus(() => db.prepare("SELECT 1 AS ready").get(), aiRuntime.state)
   });
+});
+
+app.use("/api", (req, res, next) => {
+  if (initializationState !== "ready" && initializationState !== "degraded") {
+    res.setHeader("Retry-After", "3");
+    return res.status(503).json({
+      success: false,
+      error: initializationFailure || "Service is completing initial data synchronization."
+    });
+  }
+  next();
 });
 
 app.get("/api/test", (req, res) => res.json({ test: "ok" }));
@@ -812,6 +827,38 @@ async function startServer() {
     };
     cleanupPersonTracks();
     backgroundIntervals.push(setInterval(cleanupPersonTracks, 60 * 60 * 1000));
+
+    const startBackgroundMaintenance = () => {
+      TrashService.cleanupExpired(30).catch((err) => console.error("Initial trash cleanup failed:", err));
+      setInterval(() => {
+        TrashService.cleanupExpired(30).catch((err) => console.error("Scheduled trash cleanup failed:", err));
+      }, 60 * 60 * 1000);
+      setInterval(() => {
+        retryFirestoreSync().catch((err) => console.error("Scheduled Firestore retry failed:", err));
+      }, 5 * 60 * 1000);
+      try {
+        startRealTimeSync();
+      } catch (errSync) {
+        console.error("Failed to start server-side real-time sync listeners:", errSync);
+      }
+    };
+
+    const completeStartup = () => {
+      let migrationResult: ReturnType<typeof runMigration>;
+      try {
+        migrationResult = runMigration();
+      } catch (migrationError) {
+        initializationFailure = "Legacy data migration failed.";
+        initializationState = "failed";
+        console.error("CRITICAL: Legacy data migration failed; API startup remains blocked.", migrationError);
+        return;
+      }
+      if (migrationResult.status === "degraded") {
+        migrationIssue = migrationResult.reason;
+      }
+      initializationState = firestoreSyncIssue || migrationIssue ? "degraded" : "ready";
+      startBackgroundMaintenance();
+    };
 
     // Start background work only after the server has successfully bound its port.
     syncFromFirestore()

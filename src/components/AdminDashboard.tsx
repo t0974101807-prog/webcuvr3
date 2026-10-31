@@ -214,9 +214,11 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
     if (value) {
       document.documentElement.classList.add('dark');
       localStorage.setItem('lawfirm_theme_mode', 'dark');
+      localStorage.setItem('theme', 'dark');
     } else {
       document.documentElement.classList.remove('dark');
       localStorage.setItem('lawfirm_theme_mode', 'light');
+      localStorage.setItem('theme', 'light');
     }
     window.dispatchEvent(new CustomEvent('global-theme-changed', { detail: { isDarkMode: value } }));
   };

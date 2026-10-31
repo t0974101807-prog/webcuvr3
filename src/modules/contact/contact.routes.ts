@@ -332,7 +332,7 @@ router.post("/appointments", auth, (req: any, res: any) => {
   }
 });
 
-router.put("/appointments/:id", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
+router.put("/appointments/:id", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   try {
     const payload = req.body || {};
     const allowedFields = ["clientName", "phone", "category", "dateTime", "assignedStaff", "type", "notes", "status"];
@@ -357,7 +357,7 @@ router.put("/appointments/:id", requireRoles("admin", "director", "manager", "co
   }
 });
 
-router.delete("/appointments/:id", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
+router.delete("/appointments/:id", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   try {
     db.prepare("DELETE FROM appointments WHERE id = ?").run(req.params.id);
     res.json({ success: true });
@@ -366,7 +366,7 @@ router.delete("/appointments/:id", requireRoles("admin", "director", "manager", 
   }
 });
 
-router.get("/portal-activities", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
+router.get("/portal-activities", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   try {
     const rows = db.prepare(`
       SELECT id, type, client_id as clientId, client_name as clientName,
@@ -382,7 +382,7 @@ router.get("/portal-activities", requireRoles("admin", "director", "manager", "c
   }
 });
 
-router.post("/portal-activities", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
+router.post("/portal-activities", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   try {
     const payload = req.body || {};
     if (!payload.type || !payload.clientName) {
@@ -593,7 +593,7 @@ router.post("/messages", (req: any, res: any) => {
   }
 });
 
-router.get("/messages", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
+router.get("/messages", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   try {
     const messages = db.prepare('SELECT * FROM messages ORDER BY created_at DESC').all();
     res.json(messages);
@@ -602,7 +602,7 @@ router.get("/messages", requireRoles("admin", "director", "manager", "controller
   }
 });
 
-router.put("/messages/:id", requireRoles("admin", "director", "manager", "controller"), (req: any, res: any) => {
+router.put("/messages/:id", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   const { is_read, reply_notes } = req.body;
   try {
     if (reply_notes !== undefined) {

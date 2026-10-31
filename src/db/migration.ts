@@ -17,6 +17,7 @@ export function runMigration() {
     if (check) tableExists = true;
   } catch (err) {
     console.error("Error checking for legacy erp_records table:", err);
+    return { status: "degraded", reason: "Could not inspect legacy ERP data." };
   }
 
   if (!tableExists) {
@@ -29,7 +30,7 @@ export function runMigration() {
     legacyRows = db.prepare("SELECT id, data FROM erp_records").all() as { id: string; data: string }[];
   } catch (err) {
     console.error("Error reading erp_records for migration:", err);
-    return;
+    return { status: "degraded", reason: "Could not read legacy ERP records." };
   }
 
   if (legacyRows.length === 0) {
@@ -54,6 +55,7 @@ export function runMigration() {
     compliance: new Set(),
     arbitration: new Set()
   };
+  const migrationErrors: string[] = [];
 
   for (const row of legacyRows) {
     try {
@@ -71,6 +73,7 @@ export function runMigration() {
         SystemDataAccess.saveRecord({ ...item, id: recordId || item.id });
       }
     } catch (parseErr) {
+      migrationErrors.push(String(row.id));
       console.error(`Failed to parse/migrate record ID: ${row.id}`, parseErr);
     }
   }

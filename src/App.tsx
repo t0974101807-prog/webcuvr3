@@ -41,6 +41,21 @@ const LoadingSpinner = () => (
   </div>
 );
 
+const isAdminUser = (user: any) => {
+  const role = String(user?.role || '').toLowerCase();
+  const username = String(user?.username || '').toLowerCase();
+  const accountType = String(user?.account_type || user?.accountType || '').toLowerCase();
+  return ['admin', 'director', 'deputydirector', 'deputy_director', 'controller', 'manager', 'head_of_department', 'head-of-department', 'legal_associate', 'lawyer', 'specialist', 'accountant', 'editor', 'uploader'].includes(role)
+    || ['admin', 'director', 'manager', 'controller', 'staff', 'employee'].includes(accountType)
+    || username === 'admin';
+};
+
+const isClientUser = (user: any) => {
+  const role = String(user?.role || '').toLowerCase();
+  const accountType = String(user?.account_type || user?.accountType || '').toUpperCase();
+  return accountType === 'CUSTOMER' || accountType === 'PARTNER' || ['client', 'customer', 'partner'].includes(role);
+};
+
 function App() {
   const { currentUser, setCurrentUser, isLoading, logout } = useApp();
   const [showLogin, setShowLogin] = useState(false);
@@ -79,7 +94,7 @@ function App() {
 
   useEffect(() => {
     try {
-      const savedTheme = localStorage.getItem("theme") || localStorage.getItem("lawfirm_theme_mode");
+      const savedTheme = localStorage.getItem("lawfirm_theme_mode") || localStorage.getItem("theme");
       if (savedTheme === "dark") {
         document.documentElement.classList.add("dark");
       } else if (savedTheme === "light") {
@@ -142,6 +157,9 @@ function App() {
     } else {
       navigate('erp', '/erp');
     }
+
+    setView('erp');
+    window.history.pushState({}, '', '/erp');
   };
 
   const handleLogout = async () => {
@@ -281,6 +299,24 @@ function App() {
         </div>
       );
     }
+
+    if (!isClientUser(currentUser)) {
+      return (
+        <div className="flex items-center justify-center h-screen bg-slate-50 flex-col gap-4 text-center px-4">
+          <p className="text-gray-600 font-medium tracking-wide">Tài khoản này không thuộc Cổng Khách Hàng.</p>
+          <button
+            onClick={() => {
+              setView(isAdminUser(currentUser) ? 'admin' : 'erp');
+              window.history.pushState({}, '', isAdminUser(currentUser) ? '/cms' : '/erp');
+            }}
+            className="bg-blue-600 text-white px-6 py-2.5 rounded-lg hover:bg-blue-700 transition"
+          >
+            {isAdminUser(currentUser) ? 'Chuyển đến Quản trị' : 'Chuyển đến không gian làm việc'}
+          </button>
+        </div>
+      );
+    }
+
     return (
       <ErrorBoundary>
         <Suspense fallback={<LoadingSpinner />}>

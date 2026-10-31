@@ -115,7 +115,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
 
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem("theme") || localStorage.getItem("lawfirm_theme_mode");
+      const saved = localStorage.getItem("lawfirm_theme_mode") || localStorage.getItem("theme");
       if (saved) return saved === "dark";
       return document.documentElement.classList.contains("dark");
     } catch {
@@ -126,7 +126,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
   useEffect(() => {
     // Initial sync with localStorage on mount
     try {
-      const saved = localStorage.getItem("theme") || localStorage.getItem("lawfirm_theme_mode");
+      const saved = localStorage.getItem("lawfirm_theme_mode") || localStorage.getItem("theme");
       if (saved === "dark") {
         document.documentElement.classList.add("dark");
         setIsDarkMode(true);

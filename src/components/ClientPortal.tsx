@@ -347,13 +347,14 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
                                       rel="noreferrer"
                                       onClick={async () => {
                                         try {
-                                          await fetchApi('/api/portal-activities/client', {
+                                          const response = await fetchApi('/api/portal-activities/client', {
                                             method: 'POST',
                                             headers: { 'Content-Type': 'application/json' },
                                             body: JSON.stringify({
                                               documentTitle: att.name || 'Tài liệu báo cáo'
                                             })
                                           });
+                                          if (!response.ok) throw new Error(`Document access logging failed (${response.status}).`);
                                         } catch (err) {
                                           console.error("Failed to log document access:", err);
                                         }

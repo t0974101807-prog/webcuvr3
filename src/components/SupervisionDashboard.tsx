@@ -1120,7 +1120,7 @@ function SupervisionDashboardForUserScope({
 
   const handleApproveLateAttendance = async (id: number, status: string) => {
     try {
-      const res = await api.req("/api/attendance/approve-late", "POST", { id, status });
+      const res = await api.req("/api/attendance/approve-late", "POST", { id, approve: status === "present" });
       if (res && res.success) {
         alert(status === "present" ? "Đã duyệt chấm công đi muộn thành công!" : "Đã bác bỏ giải trình đi muộn!");
         fetchAttendance();

@@ -2101,7 +2101,7 @@ const seedData = () => {
     admin: { manageUsers: 1, viewAllRecords: 1, editAllRecords: 1, deleteRecords: 1, viewReports: 1, manageWeb: 1, manageFinance: 1, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 1, manageLegalDocs: 1, viewEventHistory: 1 },
     director: { manageUsers: 1, viewAllRecords: 1, editAllRecords: 1, deleteRecords: 1, viewReports: 1, manageWeb: 1, manageFinance: 1, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 1, manageLegalDocs: 1, viewEventHistory: 1 },
     deputyDirector: { manageUsers: 1, viewAllRecords: 1, editAllRecords: 1, deleteRecords: 1, viewReports: 1, manageWeb: 1, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 1, manageLegalDocs: 1, viewEventHistory: 1 },
-    controller: { manageUsers: 1, viewAllRecords: 1, editAllRecords: 1, deleteRecords: 1, viewReports: 1, manageWeb: 1, manageFinance: 1, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 1, manageLegalDocs: 1, viewEventHistory: 1 },
+    controller: { manageUsers: 0, viewAllRecords: 0, editAllRecords: 0, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 0, editPersonalRecords: 0, manageEvents: 0, manageLegalDocs: 0, viewEventHistory: 0 },
     head_of_department: { manageUsers: 0, viewAllRecords: 1, editAllRecords: 1, deleteRecords: 0, viewReports: 1, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 1, manageLegalDocs: 1, viewEventHistory: 1 },
     manager: { manageUsers: 0, viewAllRecords: 1, editAllRecords: 1, deleteRecords: 0, viewReports: 1, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 1, manageLegalDocs: 1, viewEventHistory: 1 },
     prosecutor: { manageUsers: 0, viewAllRecords: 1, editAllRecords: 1, deleteRecords: 0, viewReports: 1, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 1, manageLegalDocs: 1, viewEventHistory: 1 },
@@ -2112,8 +2112,8 @@ const seedData = () => {
     traineeLawyer: { manageUsers: 0, viewAllRecords: 0, editAllRecords: 0, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 0, manageLegalDocs: 0, viewEventHistory: 0 },
     intern: { manageUsers: 0, viewAllRecords: 0, editAllRecords: 0, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 0, manageLegalDocs: 0, viewEventHistory: 0 },
     legal_associate: { manageUsers: 0, viewAllRecords: 1, editAllRecords: 0, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 0, manageLegalDocs: 1, viewEventHistory: 1 },
-    consultant: { manageUsers: 0, viewAllRecords: 1, editAllRecords: 0, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 0, manageLegalDocs: 0, viewEventHistory: 0 },
-    uploader: { manageUsers: 0, viewAllRecords: 1, editAllRecords: 1, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 0, manageLegalDocs: 0, viewEventHistory: 0 },
+    consultant: { manageUsers: 0, viewAllRecords: 0, editAllRecords: 0, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 0, manageEvents: 0, manageLegalDocs: 0, viewEventHistory: 0 },
+    uploader: { manageUsers: 0, viewAllRecords: 0, editAllRecords: 0, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 0, manageEvents: 0, manageLegalDocs: 0, viewEventHistory: 0 },
     user: { manageUsers: 0, viewAllRecords: 0, editAllRecords: 0, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 1, editPersonalRecords: 1, manageEvents: 0, manageLegalDocs: 0, viewEventHistory: 0 },
     hr_admin: { manageUsers: 0, viewAllRecords: 0, editAllRecords: 0, deleteRecords: 0, viewReports: 0, manageWeb: 0, manageFinance: 0, viewPersonalRecords: 0, editPersonalRecords: 0, manageEvents: 0, manageLegalDocs: 0, viewEventHistory: 0, manageHR: 1, createUserAccounts: 1 },
   };
@@ -2122,23 +2122,50 @@ const seedData = () => {
     insertPerm.run(role, perms.manageUsers, perms.viewAllRecords, perms.editAllRecords, perms.deleteRecords, perms.viewReports, perms.manageWeb, perms.manageFinance, perms.viewPersonalRecords, perms.editPersonalRecords, perms.manageEvents, perms.manageLegalDocs, perms.viewEventHistory, perms.manageHR || 0, perms.createUserAccounts || 0);
   }
 
-  // Forced check to guarantee controller role has full permissions set to 1
-  try {
-    const checkController = db.prepare(`SELECT COUNT(*) as count FROM role_permissions WHERE role='controller'`).get() as { count: number };
-    if (checkController.count === 0) {
+  // Apply the least-privilege RBAC correction once so existing databases are updated too.
+  db.exec("CREATE TABLE IF NOT EXISTS applied_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)");
+  const migrationName = "rbac_least_privilege_uploader_consultant_controller_v1";
+  const migrationApplied = db.prepare("SELECT 1 FROM applied_migrations WHERE name = ?").get(migrationName);
+  if (!migrationApplied) {
+    const applyPolicy = db.transaction(() => {
       db.prepare(`
-        INSERT INTO role_permissions (role, manageUsers, viewAllRecords, editAllRecords, deleteRecords, viewReports, manageWeb, manageFinance, viewPersonalRecords, editPersonalRecords, manageEvents, manageLegalDocs, viewEventHistory)
-        VALUES ('controller', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+        UPDATE role_permissions
+        SET viewAllRecords=0, editAllRecords=0, deleteRecords=0, manageUsers=0,
+            viewReports=0, manageWeb=0, manageFinance=0, viewPersonalRecords=1,
+            editPersonalRecords=0, manageEvents=0, manageLegalDocs=0, viewEventHistory=0
+        WHERE role='uploader'
       `).run();
-    } else {
       db.prepare(`
-        UPDATE role_permissions 
-        SET manageUsers=1, viewAllRecords=1, editAllRecords=1, deleteRecords=1, viewReports=1, manageWeb=1, manageFinance=1, viewPersonalRecords=1, editPersonalRecords=1, manageEvents=1, manageLegalDocs=1, viewEventHistory=1
+        UPDATE role_permissions
+        SET viewAllRecords=0, editAllRecords=0, deleteRecords=0, manageUsers=0,
+            viewReports=0, manageWeb=0, manageFinance=0, viewPersonalRecords=1,
+            editPersonalRecords=0, manageEvents=0, manageLegalDocs=0, viewEventHistory=0
+        WHERE role='consultant'
+      `).run();
+      db.prepare(`
+        UPDATE role_permissions
+        SET manageUsers=0, viewAllRecords=0, editAllRecords=0, deleteRecords=0,
+            viewReports=0, manageWeb=0, manageFinance=0, viewPersonalRecords=0,
+            editPersonalRecords=0, manageEvents=0, manageLegalDocs=0, viewEventHistory=0
         WHERE role='controller'
       `).run();
-    }
-  } catch (e: any) {
-    console.error("Failed to configure controller permissions forcefully in SQLite DB", e.message);
+      db.prepare("INSERT INTO applied_migrations (name, applied_at) VALUES (?, ?)").run(migrationName, new Date().toISOString());
+    });
+    applyPolicy();
+  }
+
+  const assignedErpMigration = "rbac_assigned_only_erp_scope_hod_manager_prosecutor_lawyers_v1";
+  const assignedErpMigrationApplied = db.prepare("SELECT 1 FROM applied_migrations WHERE name = ?").get(assignedErpMigration);
+  if (!assignedErpMigrationApplied) {
+    const applyAssignedOnlyPolicy = db.transaction(() => {
+      db.prepare(`
+        UPDATE role_permissions
+        SET viewAllRecords=0, editAllRecords=0, viewPersonalRecords=1
+        WHERE role IN ('head_of_department', 'manager', 'prosecutor', 'lawyer', 'legal_associate')
+      `).run();
+      db.prepare("INSERT INTO applied_migrations (name, applied_at) VALUES (?, ?)").run(assignedErpMigration, new Date().toISOString());
+    });
+    applyAssignedOnlyPolicy();
   }
 
   // Enforce deputyDirector permissions: full management authority, but manageFinance=0 (restricted to Director, Admin, Accountant)

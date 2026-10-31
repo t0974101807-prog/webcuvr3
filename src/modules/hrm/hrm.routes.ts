@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { auth, requirePermission as requireSystemPermission } from "../../middleware/auth";
+import { auth, getAccountType, requirePermission as requireSystemPermission } from "../../middleware/auth";
 import db from "../../db/database";
 import { ATTENDANCE_DEVICE_TYPES } from "../iot/attendanceDeviceTypes";
 import { GoogleGenAI } from "@google/genai";
@@ -64,6 +64,25 @@ const requirePayrollRead = (req: any, res: any, next: any) => {
     req.query.employee_id = String(req.user?.id || '');
     return next();
   });
+};
+
+function canManageHrData(user: any): boolean {
+  if (!user?.role) return false;
+  const mappedRole = mapRoleToDb(user.role);
+  const permissions = db.prepare("SELECT manageUsers FROM role_permissions WHERE role = ?").get(mappedRole) as any;
+  return !!permissions?.manageUsers;
+}
+
+const requireInternalEmployee = (req: any, res: any, next: any) => {
+  const user = req.user || req.session?.user;
+  const accountType = String(user?.account_type || user?.accountType || '').toUpperCase();
+  const roleAccountType = getAccountType(user?.role);
+  const mappedRole = mapRoleToDb(user?.role);
+  const roleExists = !!db.prepare("SELECT 1 FROM role_permissions WHERE role = ?").get(mappedRole);
+  if (!user || !roleExists || roleAccountType !== 'INTERNAL' || accountType === 'CUSTOMER' || accountType === 'PARTNER') {
+    return res.status(403).json({ success: false, error: "Chức năng HR chỉ dành cho nhân sự nội bộ." });
+  }
+  next();
 };
 
 // Helper for AI initialization
@@ -356,6 +375,11 @@ router.delete("/shifts/:id", requirePermission("manageUsers"), (req: any, res: a
 router.get("/attendance", requireHrRead, (req: any, res: any) => {
   try {
     const { date, month, year, employee_id } = req.query;
+    const user = req.user || req.session?.user;
+    if (user?.id === undefined || user?.id === null) {
+      return res.status(403).json({ success: false, error: "Không xác định được nhân viên đang đăng nhập." });
+    }
+    const canViewAll = canManageHrData(user);
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
 
@@ -370,9 +394,12 @@ router.get("/attendance", requireHrRead, (req: any, res: any) => {
       query += " AND a.date LIKE :monthPattern";
       params.monthPattern = `${year}-${String(month).padStart(2, '0')}%`;
     }
-    if (employee_id) {
+    if (canViewAll && employee_id) {
       query += " AND a.employee_id = :employee_id";
       params.employee_id = String(employee_id);
+    } else if (!canViewAll) {
+      query += " AND a.employee_id = :employee_id";
+      params.employee_id = String(user.id);
     }
 
     if (limit !== null) {
@@ -420,6 +447,18 @@ router.get("/attendance", requireHrRead, (req: any, res: any) => {
 router.post("/attendance/check-in-out", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
     const { employee_id, date, time, method, gps, ip, device_id, photo, type } = req.body;
+    const currentUser = req.user || req.session?.user;
+    const currentUserId = currentUser?.id;
+    if (currentUserId === undefined || currentUserId === null) {
+      return res.status(403).json({ success: false, error: "Không xác định được nhân viên đang đăng nhập." });
+    }
+    const requestedEmployeeId = employee_id === undefined || employee_id === null ? String(currentUserId) : String(employee_id);
+    const mappedRole = mapRoleToDb(currentUser.role);
+    const permissions = db.prepare("SELECT manageUsers FROM role_permissions WHERE role = ?").get(mappedRole) as any;
+    const canManageAttendanceForOthers = !!permissions?.manageUsers || ['admin', 'director'].includes(mappedRole);
+    if (requestedEmployeeId !== String(currentUserId) && !canManageAttendanceForOthers) {
+      return res.status(403).json({ success: false, error: "Chỉ được chấm công cho tài khoản đang đăng nhập." });
+    }
     const today = date || new Date().toISOString().split("T")[0];
     const nowTime = time || new Date().toTimeString().split(" ")[0].substring(0, 5);
     const normalizedMethod = String(method || "Mobile App").trim().toUpperCase();
@@ -505,6 +544,11 @@ router.post("/attendance/check-in-out", requirePermission("manageUsers"), (req: 
    ========================================================================== */
 router.get("/leave", requireHrRead, (req: any, res: any) => {
   try {
+    const user = req.user || req.session?.user;
+    if (user?.id === undefined || user?.id === null) {
+      return res.status(403).json({ success: false, error: "Không xác định được nhân viên đang đăng nhập." });
+    }
+    const canViewAll = canManageHrData(user);
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
     const scope = buildLeaveReadScope(req.hrCanViewAll, req.query.employee_id);
@@ -513,6 +557,7 @@ router.get("/leave", requireHrRead, (req: any, res: any) => {
       SELECT l.*, u.name as employee_name, u.staff_code, u.title 
       FROM hr_leave_requests l 
       JOIN users u ON l.employee_id = CAST(u.id AS TEXT)
+      WHERE 1 = 1
     `;
     const params: any = { ...scope.params };
     const conditions = scope.clause ? [scope.clause] : [];
@@ -561,7 +606,7 @@ router.get("/leave", requireHrRead, (req: any, res: any) => {
   }
 });
 
-router.post("/leave", auth, (req: any, res: any) => {
+router.post("/leave", auth, requireInternalEmployee, (req: any, res: any) => {
   try {
     const { leave_type, start_date, end_date, reason, attachment } = req.body;
     const validationError = validateLeaveRequest({ leave_type, start_date, end_date, reason });
@@ -627,17 +672,28 @@ router.put("/leave/:id/approve", requirePermission("manageUsers"), (req: any, re
    ========================================================================== */
 router.get("/business-trip", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
-    const trips = db.prepare("SELECT t.*, u.name as employee_name FROM hr_business_trips t JOIN users u ON t.employee_id = CAST(u.id AS TEXT) ORDER BY t.start_date DESC").all();
+    const user = req.user || req.session?.user;
+    if (user?.id === undefined || user?.id === null) {
+      return res.status(403).json({ success: false, error: "Không xác định được nhân viên đang đăng nhập." });
+    }
+    const canViewAll = canManageHrData(user);
+    const trips = canViewAll
+      ? db.prepare("SELECT t.*, u.name as employee_name FROM hr_business_trips t JOIN users u ON t.employee_id = CAST(u.id AS TEXT) ORDER BY t.start_date DESC").all()
+      : db.prepare("SELECT t.*, u.name as employee_name FROM hr_business_trips t JOIN users u ON t.employee_id = CAST(u.id AS TEXT) WHERE t.employee_id = ? ORDER BY t.start_date DESC").all(String(user.id));
     res.json({ success: true, data: trips });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }
 });
 
-router.post("/business-trip", auth, (req: any, res: any) => {
+router.post("/business-trip", auth, requireInternalEmployee, (req: any, res: any) => {
   try {
     const { destination, start_date, end_date, budget, task_description } = req.body;
-    const empId = String(req.session.user?.id || 1);
+    const employeeId = req.user?.id ?? req.session?.user?.id;
+    if (employeeId === undefined || employeeId === null) {
+      return res.status(403).json({ success: false, error: "Không xác định được nhân viên đang đăng nhập." });
+    }
+    const empId = String(employeeId);
     const id = `TRIP-${Date.now()}`;
     db.prepare("INSERT INTO hr_business_trips (id, employee_id, destination, start_date, end_date, budget, task_description, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(id, empId, destination, start_date, end_date, budget || 0, task_description || "", "Pending");
     res.json({ success: true, id });
@@ -656,10 +712,14 @@ router.get("/overtime", requireHrRead, (req: any, res: any) => {
   }
 });
 
-router.post("/overtime", auth, (req: any, res: any) => {
+router.post("/overtime", auth, requireInternalEmployee, (req: any, res: any) => {
   try {
     const { date, ot_hours, multiplier, reason } = req.body;
-    const empId = String(req.session.user?.id || 1);
+    const employeeId = req.user?.id ?? req.session?.user?.id;
+    if (employeeId === undefined || employeeId === null) {
+      return res.status(403).json({ success: false, error: "Không xác định được nhân viên đang đăng nhập." });
+    }
+    const empId = String(employeeId);
     const id = `OT-${Date.now()}`;
     db.prepare("INSERT INTO hr_overtimes (id, employee_id, date, ot_hours, multiplier, reason, status) VALUES (?, ?, ?, ?, ?, ?, ?)").run(id, empId, date || new Date().toISOString().split("T")[0], ot_hours || 2, multiplier || 1.5, reason || "Hồ sơ gấp", "Pending");
     res.json({ success: true, id });
@@ -1061,7 +1121,7 @@ router.delete("/recruitment/:id", requirePermission("manageUsers"), (req: any, r
 /* ==========================================================================
    11. AI HR ASSISTANT & CHATBOT
    ========================================================================== */
-router.post("/ai-assistant", auth, async (req: any, res: any) => {
+router.post("/ai-assistant", auth, requirePermission("manageUsers"), async (req: any, res: any) => {
   try {
     const { question } = req.body;
     if (!question) return res.status(400).json({ success: false, error: "Trống câu hỏi AI" });

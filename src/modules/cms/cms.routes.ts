@@ -3,6 +3,7 @@ import { auth, getAccountType, requirePermission, requireRoles } from "../../mid
 import db from "../../db/database";
 import { syncRowToFirestore, deleteFromFirestore } from "../../db/firestore-sync";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
+import { mapRoleToDb } from "../../utils/role";
 import { GoogleGenAI, Type } from "@google/genai";
 import fs from "fs";
 import path from "path";
@@ -10,10 +11,16 @@ import { upload } from "../../middleware/upload";
 import { extractTextFromFile } from "../../utils/file";
 import { getConfiguredGeminiProvider } from "../ai/ai.routes";
 import { encodeCursor, decodeCursor } from "../../utils/cursor";
-import { mapRoleToDb } from "../../utils/role";
 
 const router = Router();
 const canEditWeb = requirePermission("manageWeb");
+const APPROVABLE_CMS_TABLES = ["legal_forms", "judgments", "precedents", "testimonials", "news", "services"] as const;
+const canManageUsers = (user: any) => {
+  const role = mapRoleToDb(user?.role);
+  if (role === "admin" || role === "director") return true;
+  const permissions = db.prepare("SELECT manageUsers FROM role_permissions WHERE role = ?").get(role) as any;
+  return !!permissions?.manageUsers;
+};
 
 // Helper to avoid better-sqlite3 TypeError on undefined
 const val = (v: any) => v ?? null;
@@ -1645,6 +1652,9 @@ router.get("/pending-approvals", requireRoles("admin", "director", "controller",
 // POST Approve CMS Content
 router.post("/approve-content", requireRoles("admin", "director", "controller", "prosecutor"), async (req: any, res: any) => {
   const { type, id } = req.body;
+  if (!APPROVABLE_CMS_TABLES.includes(type)) {
+    return res.status(400).json({ error: "Invalid CMS content type" });
+  }
   try {
     if (!["legal_forms", "judgments", "precedents", "testimonials", "news", "services", "land_prices", "subdivision_limits"].includes(String(type))) {
       return res.status(400).json({ error: "Unsupported content type" });
@@ -1660,6 +1670,9 @@ router.post("/approve-content", requireRoles("admin", "director", "controller", 
 // POST Reject/Delete CMS Content
 router.post("/reject-content", requireRoles("admin", "director", "controller", "prosecutor"), async (req: any, res: any) => {
   const { type, id } = req.body;
+  if (!APPROVABLE_CMS_TABLES.includes(type)) {
+    return res.status(400).json({ error: "Invalid CMS content type" });
+  }
   try {
     if (!["legal_forms", "judgments", "precedents", "testimonials", "news", "services", "land_prices", "subdivision_limits"].includes(String(type))) {
       return res.status(400).json({ error: "Unsupported content type" });
@@ -1680,6 +1693,12 @@ router.get("/attendance", auth, (req: any, res: any) => {
     const permissions = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = ?").get(role) as { viewAllRecords?: number } | undefined;
     const canViewAll = Boolean(permissions?.viewAllRecords) || ["admin", "director"].includes(role);
     const { userId, date } = req.query;
+    if (!user?.id) return res.status(403).json({ error: "Không xác định được nhân viên đang đăng nhập." });
+    const canViewAllAttendance = canManageUsers(user);
+    if (userId !== undefined && String(userId) !== String(user.id) && !canViewAllAttendance) {
+      return res.status(403).json({ error: "Bạn không có quyền xem chấm công của nhân viên khác." });
+    }
+    const queryUserId = userId === undefined && canViewAllAttendance ? null : String(userId ?? user.id);
     let query = "SELECT * FROM attendance";
     const params: any[] = [];
 
@@ -1695,13 +1714,14 @@ router.get("/attendance", auth, (req: any, res: any) => {
       params.push(userId, date);
     } else if (userId) {
       query += " WHERE user_id = ?";
-      params.push(userId);
-    } else if (date) {
-      query += " WHERE date = ?";
+      params.push(queryUserId);
+    }
+    if (date) {
+      query += queryUserId === null ? " WHERE date = ?" : " AND date = ?";
       params.push(date);
     }
     query += " ORDER BY date DESC, id DESC";
-    const rows = db.prepare(query).all(params);
+    const rows = db.prepare(query).all(...params);
     res.json(rows);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1781,7 +1801,7 @@ router.get("/unlock-requests", auth, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
     const role = String(user?.role || "").toLowerCase();
-    const adminLike = ["admin", "director", "deputy_director", "deputydirector", "controller", "kiểm soát viên", "kiểm soát chất lượng"].includes(role);
+    const adminLike = ["admin", "director", "deputy_director", "deputydirector"].includes(role);
     const canViewReports = !!(user && (adminLike || role === "manager" || role === "head_of_department" || role === "prosecutor" || role === "lawyer" || role === "legal_associate"));
 
     if (!canViewReports && !adminLike) {
@@ -1820,7 +1840,7 @@ router.post("/unlock-requests/approve", auth, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
     const role = String(user?.role || "").toLowerCase();
-    const adminLike = ["admin", "director", "deputy_director", "deputydirector", "controller", "kiểm soát viên", "kiểm soát chất lượng"].includes(role);
+    const adminLike = ["admin", "director", "deputy_director", "deputydirector"].includes(role);
     if (!adminLike && role !== "manager" && role !== "head_of_department") {
       return res.status(403).json({ success: false, error: "Bạn không có quyền phê duyệt yêu cầu mở báo cáo." });
     }

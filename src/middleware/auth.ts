@@ -51,6 +51,14 @@ function enforcePasswordReset(req: any, res: any, next: NextFunction): void {
 
 export function auth(req: any, res: any, next: NextFunction) {
   const authHeader = req.headers.authorization;
+  const sessionSecret = config.SESSION_SECRET || "";
+  const isWeakSessionSecret = [
+    "",
+    "development-local-secret-change-me",
+    "test-secret",
+    "default-secret",
+    "changeme"
+  ].includes(sessionSecret);
   if (authHeader && authHeader.startsWith('Bearer ') && authHeader !== 'Bearer null' && authHeader !== 'Bearer undefined' && authHeader.substring(7).trim() !== '') {
     const token = authHeader.substring(7);
     try {
@@ -235,57 +243,52 @@ export function checkResourceAccess(
   
   const accountType = getAccountType(user);
   const dataScope = getDataScope(user);
-  
+
+  const record = SystemDataAccess.getRecordById(resourceId) ?? (() => {
+    try {
+      const legacyRow = db.prepare('SELECT * FROM erp_records WHERE id = ?').get(resourceId) as any;
+      if (!legacyRow) return null;
+      return typeof legacyRow.data === 'string' ? JSON.parse(legacyRow.data) : legacyRow.data;
+    } catch (e) {
+      return null;
+    }
+  })();
+
+  if (!record) return false;
+  const recordData: any = record && typeof record === 'object' && 'data' in record ? ((record as any).data || record) : record;
+
   if (dataScope === 'ALL') return true;
-  
-  if (resourceType === 'case' || resourceType === 'record' || resourceType === 'chat') {
-    const record = SystemDataAccess.getRecordById(resourceId) ?? (() => {
-      try {
-        const legacyRow = db.prepare('SELECT * FROM erp_records WHERE id = ?').get(resourceId) as any;
-        if (!legacyRow) return null;
-        return typeof legacyRow.data === 'string' ? JSON.parse(legacyRow.data) : legacyRow.data;
-      } catch (e) {
-        return null;
-      }
-    })();
+  if (accountType === 'CUSTOMER') return matchesClientRecord(recordData, user);
 
-    if (!record) return false;
-    
-    const recordData: any = record && typeof record === 'object' && 'data' in record ? ((record as any).data || record) : record;
+  if (accountType === 'PARTNER') {
+    if (matchesLinkedCaseId(recordData, user)) return true;
 
-    if (accountType === 'CUSTOMER') {
-      return matchesClientRecord(recordData, user, {
-        allowNameFallback: options.allowNameFallback ?? hasUniqueCustomerName(user),
-      });
-    }
-    
-    if (accountType === 'PARTNER') {
-      if (matchesLinkedCaseId(recordData, user)) return true;
+    const userId = String(user.id ?? "");
+    const assignedPartnerIds = [recordData.partnerUserId]
+      .map((id: any) => String(id ?? ""))
+      .filter(Boolean);
+    if (userId && assignedPartnerIds.includes(userId)) return true;
+    if (!(options.allowPartnerNameFallback ?? hasUniquePartnerName(user))) return false;
 
-      const userId = String(user.id ?? "");
-      const assignedPartnerIds = [
-        recordData.partnerUserId,
-      ].map((id: any) => String(id ?? "")).filter(Boolean);
-      if (userId && assignedPartnerIds.includes(userId)) return true;
-      if (!(options.allowPartnerNameFallback ?? hasUniquePartnerName(user))) return false;
+    const userNames = [user.name, user.username].map(normalizeClientMatchValue).filter(Boolean);
+    return [recordData.partner].some(name => userNames.includes(normalizeClientMatchValue(name)));
+  }
 
-      const userNames = [user.name, user.username].map(normalizeClientMatchValue).filter(Boolean);
-      const assignedNames = [recordData.partner];
-      return assignedNames.some(name => userNames.includes(normalizeClientMatchValue(name)));
-    }
-    
-    if (dataScope === 'BRANCH') {
-      const userBranch = normalizeClientMatchValue(user.branch);
-      const recordBranch = normalizeClientMatchValue(recordData.branch);
-      return Boolean(userBranch && recordBranch && userBranch === recordBranch);
-    }
-    
-    if (dataScope === 'ASSIGNED') {
-      const userName = normalizeClientMatchValue(user.name || user.username);
-      if (!userName) return false;
-      const assignedNames = [recordData.mainAssignee, recordData.partner, ...(Array.isArray(recordData.relatedStaff) ? recordData.relatedStaff : [])];
-      return assignedNames.some(name => normalizeClientMatchValue(name) === userName);
-    }
+  if (dataScope === 'BRANCH') {
+    const userBranch = normalizeClientMatchValue(user.branch);
+    const recordBranch = normalizeClientMatchValue(recordData.branch);
+    return Boolean(userBranch && recordBranch && userBranch === recordBranch);
+  }
+
+  if (dataScope === 'ASSIGNED') {
+    const userName = normalizeClientMatchValue(user.name || user.username);
+    if (!userName) return false;
+    const assignedNames = [
+      recordData.mainAssignee,
+      recordData.partner,
+      ...(Array.isArray(recordData.relatedStaff) ? recordData.relatedStaff : []),
+    ];
+    return assignedNames.some(name => normalizeClientMatchValue(name) === userName);
   }
   
   return false;

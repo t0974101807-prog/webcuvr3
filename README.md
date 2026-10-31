@@ -22,6 +22,12 @@ The document registry editor previews authored content with selectable font size
 3. Run the app:
    `npm run dev`
 
+## Firestore validation
+
+Run `npm run test:firestore-rules` to check Firestore Security Rules and the SQLite synchronization integration against the local Firestore Emulator. The integration test uses a temporary SQLite directory and a demo project ID; it requires Java and does not use production credentials.
+
+For staging, set both `FIRESTORE_STAGING_PROJECT_ID` and `FIRESTORE_STAGING_DATABASE_ID` and authenticate Application Default Credentials as a staging-only service identity. The app refuses partial staging configuration and refuses to target the configured primary project unless `FIRESTORE_STAGING_ALLOW_PRIMARY_PROJECT=true` is explicitly set after independent confirmation. Staging configuration cannot be combined with `FIRESTORE_EMULATOR_HOST`. Run `npm run verify:firestore-staging` for a read-only connectivity check. Never use production credentials for staging validation.
+
 ## Repository Guides
 
 - [Production release gate](RELEASE_CHECKLIST.md) — verified checks and blocked staging/production requirements.
