@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  getAiRuntimePresentation,
-  getFirestoreSyncRuntimeStatus,
-  isFirestoreSyncAuditEnabled,
-  getSystemHealthPresentation,
-} from "./aiRuntimePresentation";
+import { getAiRuntimePresentation, getSystemHealthPresentation } from "./aiRuntimePresentation";
 
 test("labels a configured AI runtime without claiming a verified provider connection", () => {
   assert.deepEqual(
@@ -90,45 +85,4 @@ test("system health presentation is localized for English", () => {
     tone: "configured",
     label: "Configured · unverified"
   });
-});
-
-test("does not report an available Firestore client as syncing when all sync paths are disabled", () => {
-  assert.equal(getFirestoreSyncRuntimeStatus({
-    status: "available",
-    outboundSyncEnabled: false,
-    startupImportEnabled: false,
-    realtimeSyncEnabled: false,
-  }), "sync-disabled");
-  assert.deepEqual(getSystemHealthPresentation("sync-disabled"), {
-    tone: "configured",
-    label: "Khả dụng · đồng bộ đang tắt",
-  });
-});
-
-test("reports Firestore sync as configured without claiming a verified connection", () => {
-  assert.equal(getFirestoreSyncRuntimeStatus({
-    status: "available",
-    outboundSyncEnabled: true,
-    startupImportEnabled: false,
-    realtimeSyncEnabled: false,
-  }), "configured");
-  assert.equal(getFirestoreSyncRuntimeStatus({ status: "degraded" }), "degraded");
-  assert.equal(getFirestoreSyncRuntimeStatus({ status: "unavailable" }), "unavailable");
-  assert.equal(getFirestoreSyncRuntimeStatus(null), "unknown");
-});
-
-test("enables Firestore audits only when sync is configured", () => {
-  assert.equal(isFirestoreSyncAuditEnabled({
-    status: "available",
-    outboundSyncEnabled: true,
-    startupImportEnabled: false,
-    realtimeSyncEnabled: false,
-  }), true);
-  assert.equal(isFirestoreSyncAuditEnabled({
-    status: "available",
-    outboundSyncEnabled: false,
-    startupImportEnabled: false,
-    realtimeSyncEnabled: false,
-  }), false);
-  assert.equal(isFirestoreSyncAuditEnabled({ status: "unavailable" }), false);
 });

@@ -68,20 +68,6 @@ test("does not persist a relay state when MQTT command delivery is unavailable",
   assert.equal(pin.current_value, "OFF");
 });
 
-test("rejects relay GPIO pins outside the MQTT device contract", async () => {
-  const result = await executeMcpTool("set_relay", {
-    device_id: deviceId,
-    pin: 1000,
-    state: "ON",
-  }, {
-    email: "iot-admin@example.test",
-    role: "admin",
-  });
-
-  assert.equal(result.success, false);
-  assert.equal(result.status, "INVALID_RELAY_COMMAND");
-});
-
 test("returns configured GPIO mappings in the response shape consumed by the gateway UI", async () => {
   const result = await executeMcpTool("get_gpio_config", { device_id: deviceId }, {
     email: "iot-admin@example.test",

@@ -1,10 +1,8 @@
 import Database from "better-sqlite3";
 import fs from "fs";
 import path from "path";
-import { resolveSqliteDatabaseDirectory } from "../utils/sqliteDatabasePath";
-import { openSqliteDatabase } from "../utils/sqliteDatabase";
 
-const baseDir = resolveSqliteDatabaseDirectory(process.env, process.cwd(), "data");
+const baseDir = process.env.SQLITE_DATA_DIR || (process.env.NODE_ENV === "production" ? "/tmp/data" : "data");
 try {
   fs.mkdirSync(baseDir, { recursive: true });
 } catch (err) {
@@ -24,11 +22,17 @@ export class DatabaseManager {
     }
 
     const dbPath = this.getDbPath(name);
-    const db = openSqliteDatabase(dbPath, [
-      'journal_mode = WAL',
-      'synchronous = NORMAL',
-      'busy_timeout = 5000',
-    ]);
+    let db: Database.Database;
+
+    try {
+      db = new Database(dbPath);
+      db.pragma('journal_mode = WAL');
+      db.pragma('synchronous = NORMAL');
+      db.pragma('busy_timeout = 5000');
+    } catch (err: any) {
+      console.error(`Failed to open domain database ${name} at ${dbPath}; preserving database files.`, err);
+      throw err;
+    }
 
     this.connections.set(name, db);
     this.initializeSchema(name, db);

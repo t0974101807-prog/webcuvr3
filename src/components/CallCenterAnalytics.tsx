@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import DateInput from "./DateInput";
 import { 
   Phone, 
   PhoneCall, 
@@ -646,8 +645,9 @@ function CallCenterAnalyticsForUserScope({ user }: { user: any }) {
           <div>
             <label className="block text-xs font-medium text-neutral-500 mb-1.5">Từ ngày</label>
             <div className="relative">
-              <DateInput
-                value={startDate}
+              <input 
+                type="date" 
+                value={startDate} 
                 onChange={(e) => setStartDate(e.target.value)}
                 className="w-full px-3 py-1.5 text-sm bg-white border border-neutral-200 rounded-lg text-neutral-800 focus:outline-none focus:ring-2 focus:ring-neutral-200 transition-all"
               />
@@ -658,8 +658,9 @@ function CallCenterAnalyticsForUserScope({ user }: { user: any }) {
           <div>
             <label className="block text-xs font-medium text-neutral-500 mb-1.5">Đến ngày</label>
             <div className="relative">
-              <DateInput
-                value={endDate}
+              <input 
+                type="date" 
+                value={endDate} 
                 onChange={(e) => setEndDate(e.target.value)}
                 className="w-full px-3 py-1.5 text-sm bg-white border border-neutral-200 rounded-lg text-neutral-800 focus:outline-none focus:ring-2 focus:ring-neutral-200 transition-all"
               />

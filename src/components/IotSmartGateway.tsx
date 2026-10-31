@@ -610,6 +610,15 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
     }
   };
 
+  const handleDeviceAction = async (deviceId: string, action: string) => {
+    const result = await api.req(`/api/iot/devices/${deviceId}/action`, {
+      method: "POST",
+      body: { action }
+    });
+    if (!result?.success) throw new Error(result?.message || "Thiết bị chưa xác nhận hành động.");
+    await fetchData();
+  };
+
   const handleCreateRuleForDevice = (device: IotDevice) => {
     setEditingRule(null);
     setRuleForm({
@@ -729,6 +738,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
             attendanceEvents={attendanceEvents}
             systemAlerts={systemAlerts}
             automationRules={automationRules}
+            onTriggerAction={handleDeviceAction}
             onMuteAlert={handleMuteAlert}
             onResolveAlert={handleResolveAlert}
           />
@@ -854,7 +864,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
         {/* VIEW 3: DIGITAL TWIN INTERACTIVE OFFICE MAP */}
         {activeTab === "digital_twin" && (
           <div className="h-[500px]">
-            <IotDigitalTwin devices={devices} />
+            <IotDigitalTwin devices={devices} onTriggerAction={handleDeviceAction} />
           </div>
         )}
 

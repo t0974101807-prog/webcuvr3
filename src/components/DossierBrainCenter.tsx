@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { fetchApi } from "../utils/api";
-import { normalizeBranchName } from "../utils/branch";
 import { io } from "socket.io-client";
 import { motion, AnimatePresence } from "motion/react";
 import {
@@ -180,8 +179,7 @@ export default function DossierBrainCenter({
       const q = searchQuery.toLowerCase().trim();
       const matchesSearch = !q || title.includes(q) || client.includes(q) || code.includes(q) || assignee.includes(q) || court.includes(q);
 
-      const matchesBranch = selectedBranch === "all"
-        || normalizeBranchName(r.branch || r.office || "") === normalizeBranchName(selectedBranch);
+      const matchesBranch = selectedBranch === "all" || (r.branch || r.office || "Đà Nẵng") === selectedBranch;
       const matchesCategory = selectedCategory === "all" || r.category === selectedCategory;
       const matchesStatus = selectedStatus === "all" || r.status === selectedStatus;
       const matchesPriority = selectedPriority === "all" || r.priority === selectedPriority;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatDateDDMMYYYY, formatLocalDateISO, normalizeDateOnly, parseLocalDate, toLocalDateKey } from "./dateFormat";
+import { formatLocalDateISO, normalizeDateOnly, parseLocalDate, toLocalDateKey } from "./dateFormat";
 
 test("formats a date-only value using the current local calendar day", () => {
   const previousTimeZone = process.env.TZ;
@@ -62,17 +62,6 @@ test("rejects invalid ISO calendar dates", () => {
 
 test("normalizes Vietnamese spreadsheet date strings without locale ambiguity", () => {
   assert.equal(normalizeDateOnly("04/10/2026"), "2026-10-04");
-});
-
-test("formats date-only values consistently for Vietnamese users", () => {
-  assert.equal(formatDateDDMMYYYY("2026-10-04"), "04/10/2026");
-  assert.equal(formatDateDDMMYYYY("2026-10-04T00:00:00.000Z"), "04/10/2026");
-  assert.equal(formatDateDDMMYYYY("invalid"), "");
-});
-
-test("accepts valid Vietnamese date input and rejects invalid calendar dates", () => {
-  assert.equal(normalizeDateOnly("4/10/2026"), "2026-10-04");
-  assert.equal(normalizeDateOnly("31/02/2026"), null);
 });
 
 test("normalizes Excel serial date values instead of treating them as milliseconds", () => {

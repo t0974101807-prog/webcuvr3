@@ -80,15 +80,9 @@ The backend publishes JSON shaped as:
 ```
 
 Firmware must validate the target device, action, payload, GPIO configuration,
-and command age. The payload contains exactly `pin` and `state`; `pin` is an
-integer from 0 through 999, and `state` is exactly `ON` or `OFF`. `RELAY_SET` is
+and command age. `RELAY_SET` supports `state` values `ON` and `OFF`; it is
 idempotent and must set, not toggle, the requested state. Never perform a
 physical action for an expired command or a command addressed to another device.
-
-The current server command API accepts only `RELAY_ON_<pin>` and
-`RELAY_OFF_<pin>` for a GPIO configured as a writable relay, and translates
-them to the `RELAY_SET` message above. Other actions are rejected before MQTT
-publication; the digital-twin UI does not offer reboot or OTA controls.
 
 ## Acknowledgements
 
@@ -120,7 +114,6 @@ The backend matches both command and device IDs and resolves a command only on a
 final acknowledgement. It updates the stored relay state only after a matching
 `completed` ACK with the expected resulting state. A failed ACK, malformed or
 mismatched ACK, or relay-state mismatch never updates the stored state.
-Acknowledgements larger than 16 KiB are ignored.
 
 If the final ACK does not arrive before the configured deadline, the API returns
 `COMMAND_OUTCOME_UNKNOWN`: the device may have acted, but the backend cannot
@@ -136,8 +129,6 @@ allowlisted HTTPS distribution, bootloader verification, rollback semantics,
 and a final acknowledgement reporting the running version. Until that protocol
 is implemented and tested with the target firmware, the server must not send an
 OTA command or change the stored firmware version.
-Device reboot is also not part of the current command contract and is not
-published by the server.
 
 ## Readiness and verification
 

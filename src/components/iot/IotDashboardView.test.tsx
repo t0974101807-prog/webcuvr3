@@ -103,6 +103,7 @@ test("dashboard derives metrics and renders the latest server telemetry and atte
       automationRules={automationRules}
       attendanceEvents={attendanceEvents}
       weather={weather}
+      onTriggerAction={noOp}
       onMuteAlert={noOp}
       onResolveAlert={noOp}
     />,
@@ -126,6 +127,7 @@ test("dashboard shows explicit empty states instead of implying data is availabl
       automationRules={[]}
       attendanceEvents={[]}
       weather={null}
+      onTriggerAction={noOp}
       onMuteAlert={noOp}
       onResolveAlert={noOp}
     />,

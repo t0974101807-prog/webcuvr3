@@ -1,18 +1,16 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import DateInput from "./DateInput";
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Calculator, FileText, Gavel, Scale, BookOpen, Map, MapPin, 
   ChevronRight, Phone, ArrowRight, FileSpreadsheet, Plus, Trash2, 
   Printer, Copy, Check, Search, RefreshCw, Info, Download, Briefcase,
-  Sparkles, Cpu, BarChart3
+  Sparkles, Cpu
 } from 'lucide-react';
 import { fetchApi, navigateTo } from '../utils/api';
 import { useContactSettings } from '../hooks/useContactSettings';
 import CourtFeeCalculator from './CourtFeeCalculator';
 import { PROVINCES_DATA } from '../data/provinces';
 import DocumentScanner from './DocumentScanner';
-import DataAnalysisTool from './DataAnalysisTool';
 
 interface SelectOption {
   label: string;
@@ -218,7 +216,6 @@ export default function ToolsPage({
     { id: 'land', label: 'Bảng giá đất nhà nước', icon: Map },
     { id: 'forms', label: 'Biểu mẫu pháp lý', icon: FileText },
     { id: 'pdf_scanner', label: 'Quét & Số hóa PDF', icon: Sparkles },
-    ...(user ? [{ id: 'data_analysis', label: 'Phân tích dữ liệu', icon: BarChart3 }] : []),
     { id: 'fee', label: 'Tính án phí Tòa án', icon: Calculator },
     ...(user ? [{ id: 'billing', label: 'Tính bảng kê lãi', icon: FileSpreadsheet }] : []),
   ];
@@ -742,18 +739,6 @@ export default function ToolsPage({
             )}
             <AnimatePresence mode="wait">
               
-              {activeTab === 'data_analysis' && user && (
-                <motion.div
-                  key="data_analysis"
-                  initial={{ opacity: 0, y: 15 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -15 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <DataAnalysisTool />
-                </motion.div>
-              )}
-
               {/* 0. PDF DOCUMENT SCANNER VIEW */}
               {activeTab === 'pdf_scanner' && (
                 <motion.div
@@ -855,7 +840,8 @@ export default function ToolsPage({
                         </div>
                         <div className="flex items-center gap-2 self-start sm:self-auto">
                           <label className="text-xs font-bold text-slate-500 uppercase shrink-0">Ngày chốt tính lãi:</label>
-                          <DateInput
+                          <input
+                            type="date"
                             required
                             value={debtEndDate}
                             onChange={(e) => setDebtEndDate(e.target.value)}
@@ -892,7 +878,8 @@ export default function ToolsPage({
                           </div>
                           <div className="md:col-span-2">
                             <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Ngày bắt đầu quá hạn</label>
-                            <DateInput
+                            <input
+                              type="date"
                               required
                               value={debtStartDate}
                               onChange={(e) => setDebtStartDate(e.target.value)}

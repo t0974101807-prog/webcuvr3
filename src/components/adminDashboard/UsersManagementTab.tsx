@@ -1,5 +1,4 @@
 import React from 'react';
-import DateInput from "../DateInput";
 import {
   ChevronDown,
   CreditCard,
@@ -258,7 +257,8 @@ export default function UsersManagementTab({
                 </div>
                 <div>
                   <label className="mb-1 block text-sm font-medium text-gray-700">Ngày sinh</label>
-                  <DateInput
+                  <input
+                    type="date"
                     value={editingUser?.dob || ''}
                     onChange={(e) => setEditingUser((current) => current ? { ...current, dob: e.target.value } : current)}
                     className="w-full rounded-lg border border-gray-300 px-4 py-2 outline-none focus:ring-2 focus:ring-[var(--color-primary)]"

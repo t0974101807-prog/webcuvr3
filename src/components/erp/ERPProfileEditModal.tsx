@@ -1,6 +1,5 @@
 import React from "react";
 import { Award, X } from "lucide-react";
-import DateInput from "../DateInput";
 
 interface ERPProfileEditModalProps {
   showProfileEditModal: boolean;
@@ -178,7 +177,8 @@ export default function ERPProfileEditModal({
               <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
                 {language === "vi" ? "Ngày sinh" : "Date of Birth"}
               </label>
-              <DateInput
+              <input
+                type="date"
                 value={profileEditData.dob}
                 onChange={(e) =>
                   setProfileEditData({ ...profileEditData, dob: e.target.value })

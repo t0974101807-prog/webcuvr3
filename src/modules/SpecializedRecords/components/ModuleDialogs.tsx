@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from "react";
-import DateInput from "../../../components/DateInput";
 import { getModuleByActiveTab } from "../../../config/modules";
 import { RecordItem } from "../repository/SpecializedRecordsRepository";
 
@@ -363,7 +362,8 @@ export const ModuleDialogs: React.FC<ModuleDialogsProps> = ({
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 {language === "vi" ? "Ngày tiếp nhận" : "Date Received"}
               </label>
-              <DateInput
+              <input
+                type="date"
                 value={formValues.date || ""}
                 onChange={(e) => handleInputChange("date", e.target.value)}
                 className="w-full px-4 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-[var(--color-primary)] outline-none transition"

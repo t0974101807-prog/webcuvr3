@@ -242,11 +242,6 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
 
   const handleLinkClick = (e: React.MouseEvent | undefined, link: { name: string; to: string; key?: string }) => {
     const key = link.key || link.name;
-    if (key === 'Văn hóa doanh nghiệp') {
-      if (e) e.preventDefault();
-      navigateTo('/van-hoa-doanh-nghiep');
-      return;
-    }
     // If the user is currently on the landing page, let react-scroll scroll smoothly to sections
     if (isLanding) {
       // "Công cụ" does not have a section on the landing page, so always navigate
@@ -321,7 +316,6 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
     { name: t('nav.legalServices', 'Dịch vụ'), to: 'legal-services', key: 'Dịch vụ' },
     { name: t('nav.recruitment', 'Tuyển dụng'), to: 'recruitment', key: 'Tuyển dụng' },
     { name: t('nav.tools', 'Công cụ'), to: 'tools', key: 'Công cụ' },
-    { name: 'Văn hóa doanh nghiệp', to: 'van-hoa-doanh-nghiep', key: 'Văn hóa doanh nghiệp' },
     { name: t('nav.contact', 'Liên hệ'), to: 'contact', key: 'Liên hệ' },
   ];
 

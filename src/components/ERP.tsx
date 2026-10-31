@@ -11,7 +11,6 @@ import {
   CustomCalendar,
   ERPRecordCaseDetails,
   SpecializedRecordsView,
-  CaseAssignmentTool,
   RecycleBinView,
   ActivityLogsView,
   ERPRecordFilters,
@@ -55,7 +54,6 @@ import { motion, AnimatePresence } from "motion/react";
 import type { DashboardRecordSummary } from "../modules/system/dashboardStats";
 import {
   Users,
-  Shuffle,
   Camera,
   Briefcase,
   FileText,
@@ -299,7 +297,6 @@ interface ERPProps {
   onProfileClick?: () => void;
   onUpdateUser?: (user: any) => void;
   onChangePasswordClick?: () => void;
-  onManageUsers?: () => void;
 }
 
 export const syncToFirebase = async (record: any) => {
@@ -318,7 +315,7 @@ function getGreetingText(user: any, language: string = 'vi') {
   }
 }
 
-export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onManageUsers }: ERPProps) {
+export default function ERP({ onBack, user, onProfileClick, onUpdateUser }: ERPProps) {
   const [activeTab, setActiveTab] = useState("dashboard");
   const [activeModule, setActiveModule] = useState<string>("tranh_tung");
   const [isTabFS, setIsTabFS] = useState(false);
@@ -712,18 +709,6 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
 
   const fetchRecordsRef = useRef(fetchRecords);
   fetchRecordsRef.current = fetchRecords;
-  const fetchDashboardRecordsRef = useRef(fetchDashboardRecords);
-  fetchDashboardRecordsRef.current = fetchDashboardRecords;
-
-  useEffect(() => {
-    const handleFirestoreUpdate = (event: Event) => {
-      const table = (event as CustomEvent<{ table?: string }>).detail?.table;
-      if (table === "erp_records") fetchRecordsRef.current(true);
-      if (table === "cases" || table === "clients") fetchDashboardRecordsRef.current();
-    };
-    window.addEventListener("firestore-data-updated", handleFirestoreUpdate);
-    return () => window.removeEventListener("firestore-data-updated", handleFirestoreUpdate);
-  }, []);
 
   useEffect(() => {
     if (!hasNextPage || isLoadingMore) return;
@@ -1780,15 +1765,6 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
             </>
           )}
 
-          {["admin", "director", "deputyDirector", "manager", "head_of_department", "controller"].includes(mapRoleToDb(user?.role)) && (
-            <NavItem
-              icon={<Shuffle />}
-              label={language === "vi" ? "Vòng quay phân chia hồ sơ" : "Round-robin case assignment"}
-              active={activeTab === "case_assignment"}
-              onClick={() => setActiveTab("case_assignment")}
-            />
-          )}
-
           {/* 3. CONSULTATION CENTER */}
           {(["consultant", "lawyer", "specialist", "head_of_department", "manager", "prosecutor", "director", "deputyDirector", "admin", "legal_associate"].includes(mapRoleToDb(user?.role)) || myPermissions?.viewAllRecords) && (
             <>
@@ -2386,16 +2362,6 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                     renderLoadMoreControls={renderLoadMoreControls}
                     hasNextPageProp={hasNextPage}
                   />
-                </Suspense>
-              </LegalCaseModule>
-            )}
-            {activeTab === "case_assignment" && (
-              <LegalCaseModule
-                title={language === "vi" ? "Vòng quay phân chia hồ sơ" : "Round-robin case assignment"}
-                subtitle={language === "vi" ? "Phân hồ sơ theo lĩnh vực hoặc cân bằng ngẫu nhiên" : "Assign by practice area or balanced random selection"}
-              >
-                <Suspense fallback={<ModuleLoadingFallback label="phân chia hồ sơ" />}>
-                  <CaseAssignmentTool onManageUsers={onManageUsers} />
                 </Suspense>
               </LegalCaseModule>
             )}

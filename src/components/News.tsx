@@ -70,13 +70,8 @@ export default function News({ isLoggedIn: propIsLoggedIn, user: propUser }: New
     const handleNewsUpdate = () => {
       fetchNews();
     };
-    const handleFirestoreUpdate = (event: Event) => {
-      const table = (event as CustomEvent<{ table?: string }>).detail?.table;
-      if (table === "news") fetchNews();
-    };
 
     window.addEventListener('news-updated', handleNewsUpdate);
-    window.addEventListener('firestore-data-updated', handleFirestoreUpdate);
     const handleOpenNews = (e: any) => {
       setViewingNews(e.detail);
     };
@@ -85,7 +80,7 @@ export default function News({ isLoggedIn: propIsLoggedIn, user: propUser }: New
     return () => {
       window.removeEventListener('open-news-modal', handleOpenNews);
 
-      window.removeEventListener('firestore-data-updated', handleFirestoreUpdate);
+      window.removeEventListener('news-updated', handleNewsUpdate);
     };
   }, []);
 

@@ -28,7 +28,6 @@ const ServicesPage = lazy(() => import('./components/ServicesPage'));
 const ToolsPage = lazy(() => import('./components/ToolsPage'));
 const Recruitment = lazy(() => import('./components/Recruitment'));
 const Contact = lazy(() => import('./components/Contact'));
-const CompanyCulturePage = lazy(() => import('./components/CompanyCulturePage'));
 const QRProfileViewer = lazy(() => import('./components/QRProfileViewer'));
 const GlobalAIAssistant = lazy(() => import('./components/GlobalAIAssistant'));
 const VideoMeetingModal = lazy(() => import('./components/VideoMeetingModal').then(module => ({ default: module.VideoMeetingModal })));
@@ -135,8 +134,6 @@ function App() {
         setView('tuyen_dung');
       } else if (path === '/lien-he') {
         setView('lien_he');
-      } else if (path === '/van-hoa-doanh-nghiep') {
-        setView('company_culture');
       } else {
         setView('landing');
       }
@@ -249,7 +246,6 @@ function App() {
             user={effectiveUser}
             onUpdateUser={setCurrentUser}
             onBack={() => navigate('landing', '/')}
-            initialTab={new URLSearchParams(window.location.search).get('tab') === 'users' ? 'users' : undefined}
           />
         </Suspense>
         <Suspense fallback={null}>
@@ -281,7 +277,6 @@ function App() {
             onUpdateUser={setCurrentUser}
             onBack={() => navigate('landing', '/')}
             onChangePasswordClick={() => setShowChangePassword(true)}
-            onManageUsers={() => navigate('admin', '/cms?tab=users')}
           />
         </Suspense>
         <Suspense fallback={null}>
@@ -375,7 +370,6 @@ function App() {
           {view === 'cong_cu' && <Suspense fallback={<LoadingSpinner />}><ToolsPage user={currentUser} /></Suspense>}
           {view === 'tuyen_dung' && <Suspense fallback={<LoadingSpinner />}><Recruitment /></Suspense>}
           {view === 'lien_he' && <Suspense fallback={<LoadingSpinner />}><Contact /></Suspense>}
-          {view === 'company_culture' && <Suspense fallback={<LoadingSpinner />}><CompanyCulturePage /></Suspense>}
         </main>
         <Footer />
         {shouldShowGlobalAi && (

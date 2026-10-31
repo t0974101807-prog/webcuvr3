@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from "react";
-import DateInput from "../components/DateInput";
 import { api } from "../lib/api";
 import { io } from "socket.io-client";
 import axios from "axios";
@@ -1155,7 +1154,8 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
             <div className="space-y-3">
               <div>
                 <label className="text-[11px] text-slate-400 font-bold block mb-1">Từ ngày</label>
-                <DateInput
+                <input
+                  type="date"
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
                   className={`w-full text-xs p-2 border rounded-lg ${
@@ -1165,7 +1165,8 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
               </div>
               <div>
                 <label className="text-[11px] text-slate-400 font-bold block mb-1">Đến ngày</label>
-                <DateInput
+                <input
+                  type="date"
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
                   className={`w-full text-xs p-2 border rounded-lg ${

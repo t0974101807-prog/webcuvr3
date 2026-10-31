@@ -38,9 +38,7 @@ export class SharedDirectoryRepository {
              contract_type, salary, bonus, avatar, phone, email, dob, gender,
              address, manager_id, practice_areas
       FROM users
-      WHERE role NOT IN ('client', 'partner', 'admin')
-        AND UPPER(COALESCE(account_type, '')) NOT IN ('CUSTOMER', 'PARTNER')
-        AND COALESCE(username, '') != 'admin'
+      WHERE role != 'client'
     `;
     if (cursorId !== undefined) {
       query += " AND id < :cursorId";
@@ -56,9 +54,7 @@ export class SharedDirectoryRepository {
              contract_type, salary, bonus, avatar, phone, email, dob, gender,
              address, manager_id, practice_areas
       FROM users
-      WHERE role NOT IN ('client', 'partner', 'admin')
-        AND UPPER(COALESCE(account_type, '')) NOT IN ('CUSTOMER', 'PARTNER')
-        AND COALESCE(username, '') != 'admin'
+      WHERE role != 'client'
       ORDER BY id DESC
     `).all() as any[];
   }

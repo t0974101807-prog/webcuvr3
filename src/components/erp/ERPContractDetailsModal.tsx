@@ -1,6 +1,5 @@
 import React from "react";
-import { FileText, Loader2, QrCode, Trash2, UploadCloud, X } from "lucide-react";
-import DateInput from "../DateInput";
+import { FileText, QrCode, Trash2, UploadCloud, X } from "lucide-react";
 
 const ERPContractDetailsModal = ({
   formData,
@@ -9,7 +8,6 @@ const ERPContractDetailsModal = ({
   viewingRecord,
   handleCloseContractDetails,
   handleContractDetailsChange,
-  onSaveRecord,
   onUploadAttachments,
 }: {
   formData: any;
@@ -18,22 +16,9 @@ const ERPContractDetailsModal = ({
   viewingRecord: any;
   handleCloseContractDetails: () => void;
   handleContractDetailsChange: (field: string, value: any) => void;
-  onSaveRecord: () => Promise<void>;
   onUploadAttachments: (files: File[]) => Promise<any[]>;
 }) => {
   const [isUploadingAttachments, setIsUploadingAttachments] = React.useState(false);
-  const [isSavingRecord, setIsSavingRecord] = React.useState(false);
-
-  const saveRecord = async () => {
-    if (isSavingRecord) return;
-    setIsSavingRecord(true);
-    try {
-      await onSaveRecord();
-    } finally {
-      setIsSavingRecord(false);
-    }
-  };
-
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
@@ -78,37 +63,6 @@ const ERPContractDetailsModal = ({
               </div>
             </div>
           </div>
-
-          {selectedContractType === "HĐDVPL" && (
-            <div className="bg-white p-6 rounded-lg border border-indigo-200 shadow-sm space-y-4">
-              <div>
-                <h3 className="font-bold text-slate-800">Xác nhận ký hợp đồng dịch vụ pháp lý</h3>
-                <p className="mt-1 text-sm text-slate-500">Khi lưu hồ sơ với trạng thái “Đã ký”, hệ thống sẽ mở biên nhận để hoàn thiện và giao khách hàng.</p>
-              </div>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <label className="text-sm font-medium text-slate-700">
-                  Trạng thái hợp đồng
-                  <select
-                    value={formData.contractDetails?.contractStatus || "unsigned"}
-                    onChange={(event) => handleContractDetailsChange("contractStatus", event.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-                  >
-                    <option value="unsigned">Chưa ký</option>
-                    <option value="signed">Đã ký</option>
-                  </select>
-                </label>
-                <label className="text-sm font-medium text-slate-700">
-                  Ngày ký
-                  <DateInput
-                    disabled={formData.contractDetails?.contractStatus !== "signed"}
-                    value={formData.contractDetails?.contractSignedAt || ""}
-                    onChange={(event) => handleContractDetailsChange("contractSignedAt", event.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-100"
-                  />
-                </label>
-              </div>
-            </div>
-          )}
 
           <div className="bg-white p-6 rounded-lg border border-slate-200 shadow-sm space-y-4">
             <div className="inline-block px-4 py-1.5 bg-blue-100 text-blue-800 font-bold rounded-lg text-sm mb-2">
@@ -447,12 +401,10 @@ const ERPContractDetailsModal = ({
             Đóng
           </button>
           <button
-            onClick={() => void saveRecord()}
-            disabled={isSavingRecord}
+            onClick={handleCloseContractDetails}
             className="px-6 py-2 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white rounded-lg transition-all duration-300 hover:from-blue-700 hover:to-indigo-700 font-medium active:scale-95"
           >
-            {isSavingRecord ? <Loader2 className="mr-2 inline animate-spin" size={16} /> : null}
-            {isSavingRecord ? "Đang lưu hồ sơ..." : "Lưu hồ sơ"}
+            Lưu thông tin
           </button>
         </div>
       </div>

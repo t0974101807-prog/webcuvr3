@@ -11,7 +11,6 @@ export const ContractsView = lazy(() => import("../ContractsView"));
 export const CustomCalendar = lazy(() => import("../CustomCalendar"));
 export const ERPRecordCaseDetails = lazy(() => import("./ERPRecordCaseDetails"));
 export const SpecializedRecordsView = lazy(() => import("../../modules/SpecializedRecords/SpecializedRecordsView"));
-export const CaseAssignmentTool = lazy(() => import("../CaseAssignmentTool"));
 export const RecycleBinView = lazy(() => import("../RecycleBinView").then(m => ({ default: m.RecycleBinView })));
 export const ActivityLogsView = lazy(() => import("../ActivityLogsView").then(m => ({ default: m.ActivityLogsView })));
 export const ERPRecordFilters = lazy(() => import("./ERPRecordFilters"));

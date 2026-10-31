@@ -196,12 +196,6 @@ export default function Services({ isLoggedIn = false, user, onLoginClick }: Ser
 
   useEffect(() => {
     fetchServices();
-    const handleFirestoreUpdate = (event: Event) => {
-      const table = (event as CustomEvent<{ table?: string }>).detail?.table;
-      if (table === "services") fetchServices();
-    };
-    window.addEventListener("firestore-data-updated", handleFirestoreUpdate);
-    return () => window.removeEventListener("firestore-data-updated", handleFirestoreUpdate);
   }, []);
 
   useEffect(() => {

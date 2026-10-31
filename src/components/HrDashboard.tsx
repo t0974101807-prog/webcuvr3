@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo } from "react";
-import DateInput from "./DateInput";
 import {
   Users, BarChart3, Clock, Award, CheckCircle2, Scale, ShieldAlert,
   Search, Download, ArrowUpFromLine, Filter, Calendar, Briefcase,
@@ -21,7 +20,6 @@ import {
 } from "./erp/payrollRecords";
 import { buildMonthlyAttendanceRows } from "./hrAttendance";
 import { buildPayrollImportRows } from "../modules/hrm/payrollImport";
-import { canViewPayroll as hasPayrollReadAccess } from "../utils/hrPermissions";
 
 const SYSTEM_TITLES = [
   'Giám đốc',
@@ -103,7 +101,7 @@ interface HrDashboardProps {
   setRewardLogs: React.Dispatch<React.SetStateAction<any[]>>;
   showToast: (msg: string) => void;
   officesList?: any[];
-  userRole?: string;
+  canViewPayroll?: boolean;
 }
 
 export default function HrDashboard({
@@ -120,7 +118,7 @@ export default function HrDashboard({
   setRewardLogs,
   showToast,
   officesList,
-  userRole
+  canViewPayroll = true
 }: HrDashboardProps) {
   const textTitle = isDarkMode ? "text-slate-100" : "text-slate-800";
   const textLabel = isDarkMode ? "text-slate-200" : "text-slate-700";
@@ -153,7 +151,6 @@ export default function HrDashboard({
   const [overtimes, setOvertimes] = useState<any[]>([]);
   const [payrollList, setPayrollList] = useState<any[]>([]);
   const [canManagePayroll, setCanManagePayroll] = useState(false);
-  const [canReadPayroll, setCanReadPayroll] = useState(false);
   const [canManageHR, setCanManageHR] = useState(false);
   const [canManageWeb, setCanManageWeb] = useState(false);
   const [kpiList, setKpiList] = useState<any[]>([]);
@@ -697,7 +694,6 @@ export default function HrDashboard({
       .then(response => response.json())
       .then(permissions => {
         if (!active) return;
-        setCanReadPayroll(hasPayrollReadAccess(userRole, permissions));
         setCanManagePayroll(Boolean(permissions?.manageFinance));
         setCanManageHR(Boolean(permissions?.manageUsers));
         setCanManageWeb(Boolean(permissions?.manageWeb));
@@ -709,7 +705,7 @@ export default function HrDashboard({
         setCanManageWeb(false);
       });
     return () => { active = false; };
-  }, [userRole]);
+  }, []);
 
   const fetchWebsiteRecruitment = async () => {
     try {
@@ -836,10 +832,8 @@ export default function HrDashboard({
 
   // Sync initial state if api fails
   const displayStaff = useMemo(() => {
-    const staff = employees.length > 0 ? employees : initialStaff;
-    if (canReadPayroll) return staff;
-    return staff.map(({ salary, bonus, ...profile }) => profile);
-  }, [employees, initialStaff, canReadPayroll]);
+    return employees.length > 0 ? employees : initialStaff;
+  }, [employees, initialStaff]);
 
   const displayLeaves = useMemo(() => {
     return leaveData.length > 0 ? leaveData : initialLeaves;
@@ -1461,7 +1455,7 @@ export default function HrDashboard({
           { id: "org", label: "Cơ cấu & Ca làm", icon: <Building2 size={14} /> },
           { id: "attendance", label: "Chấm công & Đi ca", icon: <Clock size={14} /> },
           { id: "requests", label: "Yêu cầu & Workflow", icon: <ClipboardList size={14} />, badge: displayLeaves.filter(l => l.status === "Pending" || l.status === "Chờ duyệt").length || null },
-          ...(canReadPayroll ? [{ id: "payroll", label: "Bảng lương & Payslip", icon: <DollarSign size={14} /> }] : []),
+          ...(canViewPayroll ? [{ id: "payroll", label: "Bảng lương & Payslip", icon: <DollarSign size={14} /> }] : []),
           { id: "performance", label: "KPI & Luật sư", icon: <Award size={14} /> },
           { id: "training", label: "Tuyển dụng & Đào tạo", icon: <BookOpen size={14} /> },
           { id: "ai_assistant", label: "Trợ lý AI HR", icon: <Bot size={14} />, pulse: true }
@@ -2184,7 +2178,8 @@ export default function HrDashboard({
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block text-slate-400 mb-1">Từ ngày</label>
-                    <DateInput
+                    <input
+                      type="date"
                       required
                       value={newLeaveForm.start_date}
                       onChange={(e) => setNewLeaveForm({ ...newLeaveForm, start_date: e.target.value })}
@@ -2193,7 +2188,8 @@ export default function HrDashboard({
                   </div>
                   <div>
                     <label className="block text-slate-400 mb-1">Tới ngày</label>
-                    <DateInput
+                    <input
+                      type="date"
                       required
                       min={newLeaveForm.start_date}
                       value={newLeaveForm.end_date}
@@ -2813,12 +2809,10 @@ export default function HrDashboard({
                 <span className="text-slate-500 block text-[10px] uppercase font-bold">Phòng ban / Lĩnh vực</span>
                 <strong className="text-purple-400 text-sm mt-0.5 block">{selectedPersonnelDetail.department}</strong>
               </div>
-              {canReadPayroll && (
-                <div className={`p-3 rounded-xl border ${innerBoxBg}`}>
-                  <span className="text-slate-500 block text-[10px] uppercase font-bold">Mức lương cơ bản</span>
-                  <strong className="text-amber-400 font-mono mt-0.5 block">{(selectedPersonnelDetail.salary || 25000000).toLocaleString('vi-VN')} VNĐ</strong>
-                </div>
-              )}
+              <div className={`p-3 rounded-xl border ${innerBoxBg}`}>
+                <span className="text-slate-500 block text-[10px] uppercase font-bold">Mức lương cơ bản</span>
+                <strong className="text-amber-400 font-mono mt-0.5 block">{(selectedPersonnelDetail.salary || 25000000).toLocaleString('vi-VN')} VNĐ</strong>
+              </div>
               <div className={`p-3 rounded-xl border ${innerBoxBg}`}>
                 <span className="text-slate-500 block text-[10px] uppercase font-bold">Ngày bắt đầu (Vào làm)</span>
                 <strong className="text-emerald-400 font-mono mt-0.5 block">{selectedPersonnelDetail.join_date}</strong>

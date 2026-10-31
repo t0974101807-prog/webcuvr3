@@ -21,7 +21,6 @@ dist-ssr
 !.env.native
 !.env.native-dev
 .prometheus-metrics-token*
-.local-data/
 
 # Editor directories and files
 .vscode/*

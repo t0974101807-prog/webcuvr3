@@ -2,9 +2,6 @@ import { useState } from "react";
 import { AlertTriangle, CheckCircle2, Download, FileUp, History, X } from "lucide-react";
 import { DOCUMENT_TEXT_MATCH_THRESHOLD } from "../modules/document_registry/documentRegistryQuality";
 import type { DocumentRegistryExportRecord } from "../utils/documentRegistryExport";
-import { formatDateDDMMYYYY } from "../utils/dateFormat";
-import { normalizeBranchName } from "../utils/branch";
-import DateInput from "./DateInput";
 
 export type DocumentRegistryItem = DocumentRegistryExportRecord & {
   id: string;
@@ -141,7 +138,7 @@ export default function DocumentRegistryDetailPanel({
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
         <div>
           <h2 id="document-registry-detail-title" className="font-serif text-xl font-bold text-[var(--color-primary)]">{document.registrationNumber || "Bản nháp"} · {document.title}</h2>
-          <p className="mt-1 text-sm text-slate-600">{document.typeName} · {formatDateDDMMYYYY(document.documentDate) || document.documentDate} · {statusLabel}</p>
+          <p className="mt-1 text-sm text-slate-600">{document.typeName} · {document.documentDate} · {statusLabel}</p>
         </div>
         <button type="button" onClick={onClose} aria-label="Đóng chi tiết" className="rounded-md p-2 text-slate-500 hover:bg-slate-100"><X size={18} /></button>
       </div>
@@ -149,7 +146,7 @@ export default function DocumentRegistryDetailPanel({
         <div><dt className="text-slate-500">Mã hồ sơ</dt><dd className="font-medium">{document.caseId || "Văn bản độc lập"}</dd></div>
         <div><dt className="text-slate-500">Bên liên quan</dt><dd className="font-medium">{document.customerName || "—"}</dd></div>
         <div><dt className="text-slate-500">Người ký</dt><dd className="font-medium">{document.signerName || "—"}</dd></div>
-        <div><dt className="text-slate-500">Chi nhánh</dt><dd className="font-medium">{normalizeBranchName(document.branch) || "—"}</dd></div>
+        <div><dt className="text-slate-500">Chi nhánh</dt><dd className="font-medium">{document.branch || "—"}</dd></div>
         <div><dt className="text-slate-500">Ghi chú</dt><dd className="font-medium">{document.notes || "—"}</dd></div>
         {document.cancellationReason && <div><dt className="text-slate-500">Lý do hủy</dt><dd className="font-medium text-rose-700">{document.cancellationReason}</dd></div>}
       </dl>
@@ -281,9 +278,7 @@ export default function DocumentRegistryDetailPanel({
               const maxLength = field === "content" ? 20000 : field === "notes" ? 4000 : field === "title" ? 500 : 200;
               const input = field === "notes" || field === "content"
                 ? <textarea rows={field === "content" ? 8 : 2} maxLength={maxLength} value={authorizedValues[field] ?? ""} onChange={event => onAuthorizedValueChange(field, event.target.value)} className={className} />
-                : field === "documentDate"
-                  ? <DateInput value={authorizedValues[field] ?? ""} onChange={event => onAuthorizedValueChange(field, event.target.value)} className={className} />
-                  : <input type="text" maxLength={maxLength} value={authorizedValues[field] ?? ""} onChange={event => onAuthorizedValueChange(field, event.target.value)} className={className} />;
+                : <input type={field === "documentDate" ? "date" : "text"} maxLength={maxLength} value={authorizedValues[field] ?? ""} onChange={event => onAuthorizedValueChange(field, event.target.value)} className={className} />;
               return <label key={field} className="space-y-1 text-sm"><span>{label}</span>{input}</label>;
             })}
           </div>

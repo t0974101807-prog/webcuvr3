@@ -109,6 +109,22 @@ export const fetchApi = async (url: string, options: RequestInit = {}) => {
     console.warn('Local storage disabled or failed:', e);
   }
 
+  const normalizedUrl = url.toLowerCase();
+  const isAuthStatusEndpoint =
+    normalizedUrl.includes('/api/auth/me') ||
+    normalizedUrl.includes('/api/me') ||
+    normalizedUrl.includes('/api/permissions/me') ||
+    normalizedUrl.includes('/api/permissions');
+
+  if (!token && isAuthStatusEndpoint) {
+    const fallback = getSafeFallback(url);
+    return new Response(JSON.stringify(fallback), {
+      status: 401,
+      statusText: 'Unauthorized',
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
   const headers = new Headers();
   
   // Safely import provided options.headers

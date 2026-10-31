@@ -382,14 +382,10 @@ router.get("/portal-activities", requireRoles("admin", "director", "manager"), (
   }
 });
 
-router.post("/portal-activities", auth, (req: any, res: any) => {
+router.post("/portal-activities", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   try {
     const payload = req.body || {};
-    const user = req.user || req.session?.user;
-    const activityType = String(payload.type || "");
-    const documentTitle = String(payload.documentTitle || "");
-    const clientName = String(user?.name || user?.username || "");
-    if (activityType !== "document_access" || !clientName || !documentTitle) {
+    if (!payload.type || !payload.clientName) {
       return res.status(400).json({ error: "Thiếu thông tin hoạt động cổng khách hàng." });
     }
     const id = String(payload.id || `portal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -398,12 +394,12 @@ router.post("/portal-activities", auth, (req: any, res: any) => {
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
-      activityType,
-      String(user?.username || user?.id || ""),
-      clientName,
-      documentTitle,
-      null,
-      new Date().toISOString()
+      payload.type,
+      payload.clientId || null,
+      payload.clientName,
+      payload.documentTitle || null,
+      payload.responseTimeMinutes === undefined ? null : Number(payload.responseTimeMinutes),
+      payload.timestamp || new Date().toISOString()
     );
     res.json({ success: true, id });
   } catch (err: any) {

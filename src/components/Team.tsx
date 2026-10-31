@@ -40,30 +40,21 @@ export default function Team() {
   };
 
   useEffect(() => {
-    const fetchTeam = () => {
-      fetchApi(`/api/team?t=${Date.now()}`)
-        .then(res => res.json())
-        .then(data => {
-          if (Array.isArray(data)) {
-            setTeam(data);
-          } else {
-            console.error('Failed to fetch team: expected array, got:', data);
-            setTeam([]);
-          }
-        })
-        .catch(err => console.error('Failed to fetch team', err));
-    };
-    fetchTeam();
+    fetchApi(`/api/team?t=${Date.now()}`)
+      .then(res => res.json())
+      .then(data => {
+        if (Array.isArray(data)) {
+          setTeam(data);
+        } else {
+          console.error('Failed to fetch team: expected array, got:', data);
+          setTeam([]);
+        }
+      })
+      .catch(err => console.error('Failed to fetch team', err));
 
     fetchHeaderSettings();
-    const handleFirestoreUpdate = (event: Event) => {
-      const table = (event as CustomEvent<{ table?: string }>).detail?.table;
-      if (table === "team") fetchTeam();
-    };
-    window.addEventListener('firestore-data-updated', handleFirestoreUpdate);
     window.addEventListener('contact-settings-updated', fetchHeaderSettings);
     return () => {
-      window.removeEventListener('firestore-data-updated', handleFirestoreUpdate);
       window.removeEventListener('contact-settings-updated', fetchHeaderSettings);
     };
   }, []);

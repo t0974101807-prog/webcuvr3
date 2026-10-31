@@ -3,7 +3,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Phone, Mail, MapPin, Send, Loader2, CheckCircle, Smartphone, ExternalLink } from 'lucide-react';
 import { fetchApi, navigateTo } from '../utils/api';
 import { useContactSettings } from '../hooks/useContactSettings';
-import type * as Leaflet from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import L from 'leaflet';
 
 // Fix Leaflet icon issue
 import icon from 'leaflet/dist/images/marker-icon.png';
@@ -108,7 +109,7 @@ export default function ContactTeaser() {
   }, []);
 
   const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapInstanceRef = useRef<Leaflet.Map | null>(null);
+  const mapInstanceRef = useRef<L.Map | null>(null);
   const [inView, setInView] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -136,22 +137,18 @@ export default function ContactTeaser() {
   // Initialize Map
   useEffect(() => {
     if (!inView) return;
-    let cancelled = false;
 
-    const initializeMap = async () => {
-      await import('leaflet/dist/leaflet.css');
-      const { default: L } = await import('leaflet');
-      if (cancelled || !mapContainerRef.current || mapInstanceRef.current) return;
+    // Set default marker icon config
+    const DefaultIcon = L.icon({
+      iconUrl: icon,
+      shadowUrl: iconShadow,
+      iconSize: [25, 41],
+      iconAnchor: [12, 41],
+      popupAnchor: [1, -34]
+    });
+    L.Marker.prototype.options.icon = DefaultIcon;
 
-      const DefaultIcon = L.icon({
-        iconUrl: icon,
-        shadowUrl: iconShadow,
-        iconSize: [25, 41],
-        iconAnchor: [12, 41],
-        popupAnchor: [1, -34]
-      });
-      L.Marker.prototype.options.icon = DefaultIcon;
-
+    if (mapContainerRef.current && !mapInstanceRef.current) {
       const map = L.map(mapContainerRef.current, {
         center: activeBranch.position,
         zoom: 15,
@@ -162,8 +159,10 @@ export default function ContactTeaser() {
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
       }).addTo(map);
 
+      // Add all branch markers
       branches.forEach(branch => {
         const marker = L.marker(branch.position).addTo(map);
+        
         const popupContent = document.createElement('div');
         popupContent.className = 'p-2 min-w-[200px]';
         const heading = document.createElement('h5');
@@ -177,14 +176,9 @@ export default function ContactTeaser() {
       });
 
       mapInstanceRef.current = map;
-    };
-
-    void initializeMap().catch(error => {
-      console.error('Error initializing branch map:', error);
-    });
+    }
 
     return () => {
-      cancelled = true;
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;

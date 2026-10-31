@@ -634,7 +634,7 @@ router.post("/alerts/:id/mute", requireRoles("admin", "director"), (req: Request
   }
 });
 
-// The current device contract supports only explicitly mapped relay commands.
+// 14. Execute Device Command / Action (Reset, OTA Update, etc.)
 router.get("/mqtt/status", auth, (_req: Request, res: Response) => {
   res.json({ success: true, mqtt: mqttTransport.getStatus() });
 });
@@ -652,31 +652,29 @@ router.post("/devices/:id/action", requireRoles("admin", "director", "controller
     if (!device) return res.status(404).json({ success: false, message: "Không tìm thấy thiết bị." });
 
     const normalizedAction = action.trim().toUpperCase();
-    const relayAction = normalizedAction.match(/^RELAY_(ON|OFF)_(0|[1-9]\d{0,2})$/);
-    if (!relayAction) {
-      return res.status(422).json({
-        success: false,
-        status: "UNSUPPORTED_DEVICE_ACTION",
-        message: "Giao thức hiện chỉ hỗ trợ RELAY_ON_<pin> và RELAY_OFF_<pin>; Reset/OTA chưa được hỗ trợ."
-      });
-    }
-
-    const pin = Number(relayAction[2]);
-    const pinConfig = db.prepare("SELECT writable, type FROM device_gpio WHERE device_id = ? AND pin = ?")
-      .get(id, pin) as { writable: number; type: string } | undefined;
-    if (!pinConfig) return res.status(404).json({ success: false, message: `GPIO ${pin} chưa được cấu hình cho thiết bị.` });
-    if (pinConfig.writable !== 1) return res.status(422).json({ success: false, message: `GPIO ${pin} là chân chỉ đọc.` });
-    if (pinConfig.type.toLowerCase() !== "relay") {
-      return res.status(422).json({ success: false, message: `GPIO ${pin} chưa được cấu hình là relay.` });
+    const relayAction = normalizedAction.match(/^RELAY_(ON|OFF)_(\d{1,3})$/);
+    let commandAction = normalizedAction;
+    let commandPayload: Record<string, unknown> = {};
+    if (relayAction) {
+      const pin = Number(relayAction[2]);
+      const pinConfig = db.prepare("SELECT writable, type FROM device_gpio WHERE device_id = ? AND pin = ?")
+        .get(id, pin) as { writable: number; type: string } | undefined;
+      if (!pinConfig) return res.status(404).json({ success: false, message: `GPIO ${pin} chưa được cấu hình cho thiết bị.` });
+      if (pinConfig.writable !== 1) return res.status(422).json({ success: false, message: `GPIO ${pin} là chân chỉ đọc.` });
+      if (pinConfig.type.toLowerCase() !== "relay") {
+        return res.status(422).json({ success: false, message: `GPIO ${pin} chưa được cấu hình là relay.` });
+      }
+      commandAction = "RELAY_SET";
+      commandPayload = { pin, state: relayAction[1] };
     }
 
     const acknowledgement = await mqttTransport.sendDeviceCommand({
       deviceId: id,
-      action: "RELAY_SET",
-      payload: { pin, state: relayAction[1] }
+      action: commandAction,
+      payload: commandPayload
     });
 
-    if (acknowledgement.status === "completed") {
+    if (relayAction && acknowledgement.status === "completed") {
       const acknowledgedState = acknowledgement.result?.state;
       if (acknowledgedState !== relayAction[1]) {
         return res.status(502).json({
@@ -687,7 +685,7 @@ router.post("/devices/:id/action", requireRoles("admin", "director", "controller
         });
       }
       db.prepare("UPDATE device_gpio SET current_value = ? WHERE device_id = ? AND pin = ?")
-        .run(acknowledgedState, id, pin);
+        .run(acknowledgedState, id, Number(relayAction[2]));
     }
 
     if (acknowledgement.status === "failed") {

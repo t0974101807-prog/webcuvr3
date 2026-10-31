@@ -8,7 +8,6 @@ import { MqttTransport, MqttTransportError } from "./mqttTransport";
 class FakeMqttClient extends EventEmitter {
   connected = false;
   emitFinalAck = true;
-  emitOversizedAck = false;
   subscriptions: string[] = [];
   publications: Array<{ topic: string; message: string; options: { qos: number; retain: boolean } }> = [];
 
@@ -27,12 +26,7 @@ class FakeMqttClient extends EventEmitter {
     this.publications.push({ topic, message, options });
     callback(null);
     if (!topic.endsWith("/commands")) return this;
-    const command = JSON.parse(message) as {
-      commandId: string;
-      deviceId: string;
-      action: string;
-      payload?: { state?: string };
-    };
+    const command = JSON.parse(message) as { commandId: string; deviceId: string; action: string };
     const ackTopic = topic.replace("/commands", "/acks");
     this.emit("message", ackTopic, Buffer.from(JSON.stringify({
       commandId: `${command.commandId}-unmatched`,
@@ -45,10 +39,6 @@ class FakeMqttClient extends EventEmitter {
       deviceId: command.deviceId,
       status: "accepted"
     })));
-    if (this.emitOversizedAck) {
-      this.emit("message", ackTopic, Buffer.alloc(16 * 1024 + 1, "x"));
-      return this;
-    }
     if (!this.emitFinalAck) return this;
     this.emit("message", ackTopic, Buffer.from(JSON.stringify({
       commandId: command.commandId,
@@ -56,7 +46,7 @@ class FakeMqttClient extends EventEmitter {
       status: "completed",
       message: "Relay state changed",
       completedAt: new Date().toISOString(),
-      result: command.action === "RELAY_SET" ? { state: command.payload?.state } : undefined
+      result: command.action === "RELAY_SET" ? { state: "ON" } : undefined
     })));
     return this;
   }
@@ -72,7 +62,7 @@ class FakeMqttClient extends EventEmitter {
   }
 }
 
-function makeTransport(timeoutMs = 1000, emitFinalAck = true, emitOversizedAck = false) {
+function makeTransport(timeoutMs = 1000, emitFinalAck = true) {
   let fakeClient: FakeMqttClient | undefined;
   let options: IClientOptions | undefined;
   const result = resolveMqttConfig({
@@ -88,7 +78,6 @@ function makeTransport(timeoutMs = 1000, emitFinalAck = true, emitOversizedAck =
     options = clientOptions;
     fakeClient = new FakeMqttClient();
     fakeClient.emitFinalAck = emitFinalAck;
-    fakeClient.emitOversizedAck = emitOversizedAck;
     setImmediate(() => fakeClient?.connect());
     return fakeClient as unknown as MqttClient;
   });
@@ -128,50 +117,12 @@ test("connects securely, subscribes for acknowledgements, and waits for the matc
   assert.equal(transport.getStatus().state, "connected");
 });
 
-test("accepts relay OFF commands using the lower supported GPIO boundary", async () => {
-  const { transport } = makeTransport();
-  const result = await transport.sendDeviceCommand({
-    deviceId: "relay-1",
-    action: "RELAY_SET",
-    payload: { pin: 0, state: "OFF" }
-  });
-
-  assert.equal(result.status, "completed");
-  assert.equal(result.result?.state, "OFF");
-});
-
 test("rejects invalid topic segments and action names before publishing", async () => {
   const { transport, getClient } = makeTransport();
   await assert.rejects(
     transport.sendDeviceCommand({ deviceId: "relay/1", action: "RELAY_ON" }),
     (error: unknown) => error instanceof MqttTransportError && error.code === "MQTT_INVALID_COMMAND"
   );
-  await assert.rejects(
-    transport.sendDeviceCommand({ deviceId: "relay-1", action: "REBOOT" }),
-    (error: unknown) => error instanceof MqttTransportError && error.code === "MQTT_INVALID_COMMAND"
-  );
-  await assert.rejects(
-    transport.sendDeviceCommand({
-      deviceId: "relay-1",
-      action: "RELAY_SET",
-      payload: { pin: 1, state: "TOGGLE" }
-    }),
-    (error: unknown) => error instanceof MqttTransportError && error.code === "MQTT_INVALID_COMMAND"
-  );
-  for (const payload of [
-    undefined,
-    { pin: "1", state: "ON" },
-    { pin: 1.5, state: "ON" },
-    { pin: -1, state: "ON" },
-    { pin: 1000, state: "ON" },
-    { pin: 1, state: "TOGGLE" },
-    { pin: 1, state: "ON", extra: true },
-  ]) {
-    await assert.rejects(
-      transport.sendDeviceCommand({ deviceId: "relay-1", action: "RELAY_SET", payload }),
-      (error: unknown) => error instanceof MqttTransportError && error.code === "MQTT_INVALID_COMMAND"
-    );
-  }
   assert.equal(getClient(), undefined);
 });
 
@@ -225,19 +176,6 @@ test("accepted acknowledgements are not final and timed-out commands are not ret
   const { transport, getClient } = makeTransport(1000, false);
   await assert.rejects(
     transport.sendDeviceCommand({ deviceId: "relay-1", action: "RELAY_SET", payload: { pin: 1, state: "ON" } }),
-    (error: unknown) => error instanceof MqttTransportError && error.code === "MQTT_COMMAND_TIMEOUT"
-  );
-  assert.equal(getClient()?.publications.length, 1);
-});
-
-test("ignores oversized acknowledgements instead of completing a command", async () => {
-  const { transport, getClient } = makeTransport(1000, false, true);
-  await assert.rejects(
-    transport.sendDeviceCommand({
-      deviceId: "relay-1",
-      action: "RELAY_SET",
-      payload: { pin: 1, state: "ON" }
-    }),
     (error: unknown) => error instanceof MqttTransportError && error.code === "MQTT_COMMAND_TIMEOUT"
   );
   assert.equal(getClient()?.publications.length, 1);

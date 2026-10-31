@@ -1,5 +1,4 @@
 import React, { useState, useMemo, useEffect } from "react";
-import DateInput from "./DateInput";
 import { fetchApi } from "../utils/api";
 import { provinceService } from "../services/provinceService";
 import { io } from "socket.io-client";
@@ -2196,8 +2195,9 @@ export default function LegalDocumentsManager({
                       <label className="block text-sm font-medium text-slate-700 mb-1.5">
                         Ngày ban hành <span className="text-red-500">*</span>
                       </label>
-                      <DateInput
+                      <input
                         required
+                        type="date"
                         value={formData.dateStr}
                         onChange={(e) =>
                           setFormData({ ...formData, dateStr: e.target.value })
@@ -2210,7 +2210,8 @@ export default function LegalDocumentsManager({
                       <label className="block text-sm font-medium text-slate-700 mb-1.5">
                         Ngày có hiệu lực
                       </label>
-                      <DateInput
+                      <input
+                        type="date"
                         value={formData.effectiveDateStr}
                         onChange={(e) =>
                           setFormData({

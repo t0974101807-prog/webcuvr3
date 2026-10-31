@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { fetchApi } from '../utils/api';
 import { io } from 'socket.io-client';
-import DateTimeInput from "./DateTimeInput";
 import YeastarSoftphone from './YeastarSoftphone';
 import { 
   Phone, PhoneOff, PhoneCall, PhoneIncoming, Search, Clock, Play, Pause,
@@ -1338,10 +1337,11 @@ export default function ConsultationCenter({
 
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">{language === 'vi' ? 'Thời gian diễn ra' : 'Date & Time'}</label>
-                    <DateTimeInput
+                    <input
+                      type="datetime-local"
                       required
                       value={newAppt.dateTime}
-                      onChange={(dateTime) => setNewAppt({ ...newAppt, dateTime })}
+                      onChange={(e) => setNewAppt({ ...newAppt, dateTime: e.target.value })}
                       className="w-full text-xs sm:text-sm px-3.5 py-1.5 rounded-xl border border-slate-200 outline-none bg-white focus:border-indigo-500 font-mono font-bold"
                     />
                   </div>

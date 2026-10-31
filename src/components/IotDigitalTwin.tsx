@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from "react";
-import { Layers, Map, Wifi } from "lucide-react";
+import { 
+  Map, Thermometer, Wifi, RefreshCw, Layers, ShieldAlert, Cpu, Eye, CheckCircle2 
+} from "lucide-react";
 import { IotDevice } from "../types/iot";
 
 interface DigitalTwinProps {
   devices: IotDevice[];
+  onTriggerAction: (deviceId: string, action: string) => Promise<void>;
 }
 
 interface DigitalTwinPin {
@@ -16,8 +19,9 @@ interface DigitalTwinPin {
   accent: string;
 }
 
-export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices }) => {
+export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices, onTriggerAction }) => {
   const [selectedPin, setSelectedPin] = useState<string | null>(null);
+  const [actionStatus, setActionStatus] = useState<string | null>(null);
   const [draggedPinId, setDraggedPinId] = useState<string | null>(null);
 
   const [pins, setPins] = useState<DigitalTwinPin[]>([]);
@@ -101,6 +105,16 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices }) => {
       window.removeEventListener("touchend", handleStop);
     };
   }, [draggedPinId]);
+
+  const handleActionClick = async (deviceId: string, action: string) => {
+    setActionStatus(`Đang thực hiện ${action} cho thiết bị ${deviceId}...`);
+    try {
+      await onTriggerAction(deviceId, action);
+      setActionStatus(`Thiết bị đã xác nhận ${action}.`);
+    } catch (error) {
+      setActionStatus(error instanceof Error ? error.message : "Thiết bị chưa xác nhận hành động.");
+    }
+  };
 
   const getDeviceDetails = (id: string) => {
     const matched = devices.find(d => d.id === id);
@@ -274,8 +288,28 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices }) => {
               </div>
 
               {/* Action Buttons */}
-              <div role="status" className="rounded-lg border border-amber-900/60 bg-amber-950/30 p-3 text-[11px] text-amber-200">
-                Khởi động lại và cập nhật firmware từ xa đang tắt vì firmware chưa có giao thức xác thực an toàn. Điều khiển relay khả dụng trong màn hình GPIO khi thiết bị online và MQTT đã kết nối.
+              <div className="space-y-2">
+                {actionStatus && (
+                  <div className="text-[11px] font-mono text-indigo-400 bg-slate-900 p-2 rounded border border-indigo-950">
+                    {actionStatus}
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => handleActionClick(selectedDevice.id, "REBOOT")}
+                    className="flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-bold transition border border-slate-700"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Reset
+                  </button>
+                  <button
+                    onClick={() => handleActionClick(selectedDevice.id, "OTA UPDATE")}
+                    className="flex items-center justify-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition shadow"
+                  >
+                    <Cpu className="w-3.5 h-3.5" />
+                    OTA Update
+                  </button>
+                </div>
               </div>
             </div>
           ) : (

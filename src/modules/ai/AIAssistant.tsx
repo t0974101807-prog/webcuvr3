@@ -294,9 +294,9 @@ export default function AIAssistant({
     // Convert docx into text
     if (ext === "docx") {
       try {
-        const { extractBrowserDocxText } = await import("../../utils/browserDocxText");
+        const { extractDocxText } = await import("../../utils/docxText");
         const arrayBuffer = await file.arrayBuffer();
-        const text = await extractBrowserDocxText(arrayBuffer);
+        const text = await extractDocxText(arrayBuffer);
         return { text, name: file.name };
       } catch (e) {
         console.error("DOCX parsing error:", e);

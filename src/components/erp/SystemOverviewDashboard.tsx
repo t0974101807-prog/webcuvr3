@@ -5,12 +5,7 @@ import { fetchApi } from "../../utils/api";
 import { formatLocalDateISO, toLocalDateKey } from "../../utils/dateFormat";
 import { getRecordBusinessDomain } from "./recordHelpers";
 import { deduplicateDashboardStatsRecords, filterDashboardStatsRecords, type DashboardRecordSummary } from "../../modules/system/dashboardStats";
-import {
-  getAiRuntimePresentation,
-  getFirestoreSyncRuntimeStatus,
-  getSystemHealthPresentation,
-  type FirestoreSyncRuntimeStatus,
-} from "./aiRuntimePresentation";
+import { getAiRuntimePresentation, getSystemHealthPresentation } from "./aiRuntimePresentation";
 
 interface SystemOverviewDashboardProps {
   language: string;
@@ -50,12 +45,7 @@ type InventoryItem = {
 };
 
 export default function SystemOverviewDashboard({ language, records = [], dashboardCounts, users = [], events = [], notifications = [], onNavigate, onRefresh }: SystemOverviewDashboardProps) {
-  const [runtime, setRuntime] = useState<{
-    database: string;
-    api: string;
-    iot: string;
-    firestore: FirestoreSyncRuntimeStatus | "checking";
-  }>({ database: "checking", api: "checking", iot: "checking", firestore: "checking" });
+  const [runtime, setRuntime] = useState<{ database: string; api: string; iot: string; firestore: string }>({ database: "checking", api: "checking", iot: "checking", firestore: "checking" });
   const [systemInventory, setSystemInventory] = useState<Record<string, InventoryItem>>({});
   const [commandView, setCommandView] = useState<"overview" | "hr" | "kpi" | "security" | "qc" | "api">("overview");
 
@@ -73,7 +63,13 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
         database: healthPayload?.database === "connected" ? "online" : "unknown",
         api: healthPayload?.status === "ready" || healthPayload?.status === "ok" ? "online" : "unknown",
         iot: registeredDevices.length === 0 ? "unknown" : onlineDevices > 0 ? "online" : "offline",
-        firestore: getFirestoreSyncRuntimeStatus(healthPayload?.firestore)
+        firestore: healthPayload?.firestore?.status === "available"
+          ? "online"
+          : healthPayload?.firestore?.status === "degraded"
+            ? "degraded"
+            : healthPayload?.firestore?.status === "unavailable"
+              ? "unavailable"
+              : "unknown"
       });
     };
     checkRuntime();
@@ -290,12 +286,10 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
           ? "SQLITE-ONLY"
           : runtime.firestore === "degraded"
             ? "DEGRADED"
-          : runtime.firestore === "sync-disabled"
-            ? "SQLITE-ONLY"
-            : runtime.firestore === "configured"
-              ? "CONFIGURED"
-            : "UNCONFIRMED",
-      detail: `API ${runtime.api === "online" ? "hoạt động" : "đang kiểm tra"} · Firestore ${runtime.firestore === "checking" ? "đang kiểm tra" : getSystemHealthPresentation(runtime.firestore, language).label}`,
+            : runtime.firestore === "online"
+              ? "OK"
+              : "UNCONFIRMED",
+      detail: `API ${runtime.api === "online" ? "hoạt động" : "đang kiểm tra"} · Firestore ${runtime.firestore === "online" ? "online" : runtime.firestore === "degraded" ? "suy giảm" : runtime.firestore === "unavailable" ? "không khả dụng · SQLite-only" : "đang kiểm tra"}`,
       icon: Database,
       tone: "bg-slate-100 text-slate-800",
       target: "sync_management"

@@ -3,8 +3,8 @@ import { CANONICAL_BRANCHES, normalizeBranchName as normalizeCanonicalBranchName
 export const DEFAULT_BRANCH_OPTIONS = [...CANONICAL_BRANCHES];
 
 export const normalizeBranchName = (bName: string): string => {
-  if (!bName) return "";
-  return normalizeCanonicalBranchName(bName) || bName.trim();
+  if (!bName) return "Hội sở Đà Nẵng";
+  return normalizeCanonicalBranchName(bName) || "Hội sở Đà Nẵng";
 };
 
 export const isManagerLikePersonnel = (person: any): boolean => {
@@ -47,5 +47,11 @@ export const isUserInBranch = (userBranch: string, selectedBranch: string): bool
   const normUser = normalizeBranchName(userBranch || "");
   const normSelected = normalizeBranchName(selectedBranch);
 
+  if (normSelected === "Hội sở Đà Nẵng") {
+    return normUser === "Hội sở Đà Nẵng" || normUser === "Hội sở";
+  }
+  if (normSelected === "Chi nhánh TP. Hồ Chí Minh") {
+    return normUser === "Chi nhánh TP. Hồ Chí Minh" || normUser === "Trụ sở chính" || normUser === "Chi nhánh TP.HCM";
+  }
   return normUser === normSelected;
 };

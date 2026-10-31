@@ -1,5 +1,4 @@
 import React from "react";
-import DateInput from "../DateInput";
 import { Combobox } from "./ERPFormControls";
 
 export type ERPRecordWorkContentProps = {
@@ -84,7 +83,8 @@ export default function ERPRecordWorkContent({
 
         <div className="space-y-2">
           <label className="text-sm font-medium text-slate-700">Ngày l.việc gần nhất</label>
-          <DateInput
+          <input
+            type="date"
             value={formData.lastWorkDate || ""}
             onChange={(e) => setFormData({ ...formData, lastWorkDate: e.target.value })}
             className="w-full px-3 py-2 border rounded-lg"

@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from "react";
-import DateInput from "./DateInput";
 import { Download, FileImage, FileText, Pencil, Printer, Save, X } from "lucide-react";
 import { jsPDF } from "jspdf";
 import QRCode from "qrcode";
@@ -249,7 +248,7 @@ export default function EmployeeIDCardModal({ user, onClose, onSaved }: Employee
                 <input type="email" value={draft.email || ""} onChange={event => updateDraft("email", event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm font-normal text-slate-900" />
               </label>
               <label className="text-xs font-semibold text-slate-600">Ngày vào làm
-                <DateInput value={draft.start_date?.slice(0, 10) || ""} onChange={event => updateDraft("start_date", event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm font-normal text-slate-900" />
+                <input type="date" value={draft.start_date?.slice(0, 10) || ""} onChange={event => updateDraft("start_date", event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm font-normal text-slate-900" />
               </label>
               <label className="text-xs font-semibold text-slate-600">Phòng ban / lĩnh vực
                 <input value={draft.practice_areas || ""} onChange={event => updateDraft("practice_areas", event.target.value)} className="mt-1 w-full rounded-md border border-slate-300 px-2.5 py-2 text-sm font-normal text-slate-900" />

@@ -99,7 +99,6 @@ import {
 import { api } from "../../components/erp/erpApi";
 import { filterNonAdminPersonnel, formatPersonnelLabel } from "../../utils/personnelFilters";
 import { DEFAULT_BRANCH_OPTIONS, filterPersonnelByBranch, isManagerLikePersonnel, isStaffLikePersonnel, isUserInBranch, normalizeBranchName } from "../../components/erp/branchHelpers";
-import { shouldOpenCaseReceipt } from "../../utils/contractReceipt";
 import { formatMoneyNumber, getRemainingPaymentValue, syncContractDetailsFromClientData, buildLegalCaseAnalysisPrompt } from "../../components/erp/erpDomainHelpers";
 import { dedupeRecordsById } from "../../components/erp/recordHelpers";
 import { formatCaseCode, formatDisplayDate } from "../../components/erp/erpFormatters";
@@ -127,9 +126,6 @@ import { translateRole } from "../../components/erp/erpUserFormatters";
 import { uploadRecordAttachment } from "../../utils/recordAttachments";
 import { formatLocalDateISO } from "../../utils/dateFormat";
 import { getCaseProgressSummary } from "../cases/caseProgress";
-import CaseReceiptModal from "../../components/CaseReceiptModal";
-import type { CaseReceiptDraft } from "../../utils/caseReceipt";
-import { resolveRecordIdentityForSave } from "../../utils/recordIdentity";
 import {
   ERPRecordHeader,
   ERPRecordFilters,
@@ -360,7 +356,6 @@ export default function RecordsView({
   }, [nonAdmins, formData.branch]);
   const [viewingRecord, setViewingRecord] = useState<any>(null);
   const [showAddRecord, setShowAddRecord] = useState(false);
-  const [caseReceiptRecord, setCaseReceiptRecord] = useState<Record<string, unknown> | null>(null);
   const [isSubmittingRecord, setIsSubmittingRecord] = useState(false);
   const [showYeastar, setShowYeastar] = useState(false);
   const [activeCallDossierId, setActiveCallDossierId] = useState<string | null>(null);
@@ -1096,11 +1091,6 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
       ...formData.contractDetails,
       [field]: value,
     };
-    if (field === "contractStatus") {
-      newDetails.contractSignedAt = value === "signed"
-        ? newDetails.contractSignedAt || formatLocalDateISO()
-        : "";
-    }
 
     if (field === "sameAsRequester" && value === true) {
       newDetails = {
@@ -1167,18 +1157,9 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
   };
 
   const handleSaveRecord = async () => {
-    if (isSubmittingRecord) return false;
+    if (isSubmittingRecord) return;
     setIsSubmittingRecord(true);
-    let recordIdentity: { id: string; systemId: string };
-    try {
-      recordIdentity = resolveRecordIdentityForSave(records, editingRecord, formData.systemId);
-    } catch (identityError) {
-      console.error("Failed to generate a unique record identity:", identityError);
-      alert(language === "vi" ? "Không thể tạo mã hồ sơ an toàn. Vui lòng thử lưu lại." : "Unable to generate a secure record ID. Please try saving again.");
-      setIsSubmittingRecord(false);
-      return false;
-    }
-    const recordIdForAttachments = recordIdentity.id;
+    const recordIdForAttachments = String(editingRecord?.id || formData.systemId || formData.id || `record-${Date.now()}`);
     const timestamp = new Date().toISOString();
     const actionLog = {
       timestamp,
@@ -1189,7 +1170,7 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
     let finalFormData = {
       ...formData,
       id: recordIdForAttachments,
-      systemId: recordIdentity.systemId
+      systemId: editingRecord?.systemId || formData.systemId || recordIdForAttachments
     };
     if (
       formData.reportDomain ||
@@ -1228,7 +1209,7 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
       } catch (error: any) {
         setIsSubmittingRecord(false);
         alert(error?.message || (language === "vi" ? "Không thể tải tài liệu báo cáo lên máy chủ." : "Unable to upload report files to the server."));
-        return false;
+        return;
       }
 
       const newReport = {
@@ -1281,16 +1262,11 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
       finalFormData.lastWorkTime = eventTime;
     }
 
-    let savedRecord: Record<string, unknown> | null = null;
-    const branch = normalizeBranchName(
-      finalFormData.branch || editingRecord?.branch || user?.branch || user?.office || "Chi nhánh Hà Nội"
-    );
     try {
       if (editingRecord) {
         const updatedRecord = {
           ...editingRecord,
           ...finalFormData,
-          branch,
           client: finalFormData.clientName || finalFormData.client || editingRecord.client,
           subAssignee:
             finalFormData.authStaff1 ||
@@ -1309,20 +1285,19 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
         if (viewingRecord?.id === editingRecord.id) {
           setViewingRecord(updatedRecord);
         }
-        savedRecord = updatedRecord;
       } else {
         const generatedId = recordIdForAttachments;
         const newRecord = {
           ...finalFormData,
           id: generatedId,
-          systemId: recordIdentity.systemId,
+          systemId: finalFormData.systemId || generatedId,
           code: finalFormData.code || getCanonicalCaseCode(finalFormData),
           caseCode: finalFormData.code || getCanonicalCaseCode(finalFormData),
           date: finalFormData.date || new Date().toLocaleDateString("vi-VN"),
           client: finalFormData.clientName || finalFormData.client || "Khách hàng",
           role: finalFormData.role || "Khách hàng",
           mainAssignee: finalFormData.mainAssignee || user?.name || "Hệ thống",
-          branch,
+          branch: finalFormData.branch || user?.branch || user?.office || "Hà Nội",
           userEA: user?.username || "",
           subAssignee: finalFormData.authStaff1 || finalFormData.subAssignee,
           court: finalFormData.courtRegion || finalFormData.court,
@@ -1333,21 +1308,15 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
         await api.req("/api/erp-records", "POST", { id: generatedId, data: newRecord, createOnly: true });
         updateRecords([newRecord, ...records], newRecord);
         syncToFirebase(newRecord);
-        savedRecord = newRecord;
       }
     } catch (saveError) {
       console.error("Failed to save record to server:", saveError);
-      const errorMessage = saveError instanceof Error ? saveError.message : "";
-      alert(errorMessage || (language === "vi" ? "Lỗi khi lưu hồ sơ lên hệ thống máy chủ!" : "Error saving record to the server."));
+      alert(language === "vi" ? "Lỗi khi lưu hồ sơ lên hệ thống máy chủ!" : "Error saving record to server!");
       setIsSubmittingRecord(false);
-      return false;
+      return;
     }
-    const shouldOpenReceipt = shouldOpenCaseReceipt(finalFormData, editingRecord);
     setShowAddRecord(false);
     setEditingRecord(null);
-    if (shouldOpenReceipt && savedRecord) {
-      setCaseReceiptRecord(savedRecord);
-    }
     setFormData({
       id: "",
       systemId: "",
@@ -1413,7 +1382,6 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
     setTimeout(() => {
       setIsSubmittingRecord(false);
     }, 1000);
-    return true;
   };
 
   const handleEdit = (record: any) => {
@@ -1958,57 +1926,6 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
       return [];
     }
     return Promise.all(files.map((file) => uploadRecordAttachment(file, recordId, api)));
-  };
-
-  const handleSaveCaseReceipt = async (
-    record: Record<string, unknown>,
-    draft: CaseReceiptDraft,
-    file: File,
-  ) => {
-    const recordId = String(record.id || "").trim();
-    if (!recordId) throw new Error("Hồ sơ chưa có mã để lưu biên nhận.");
-
-    const uploadedFile = await uploadRecordAttachment(file, recordId, api);
-    const attachments = Array.isArray(record.attachments) ? record.attachments : [];
-    const updatedRecord = {
-      ...record,
-      attachments: [...attachments, uploadedFile],
-      caseReceipt: {
-        draft,
-        savedAt: new Date().toISOString(),
-        savedBy: user?.name || user?.username || "",
-        file: uploadedFile,
-      },
-      auditLogs: [
-        ...(Array.isArray(record.auditLogs) ? record.auditLogs : []),
-        {
-          timestamp: new Date().toISOString(),
-          user: user?.name || user?.username || "Hệ thống",
-          action: "Lưu biên nhận hồ sơ",
-        },
-      ],
-    };
-
-    try {
-      await api.req("/api/erp-records", "POST", { id: recordId, data: updatedRecord });
-    } catch (saveError) {
-      console.error("Failed to save case receipt metadata:", saveError);
-      throw new Error(
-        saveError instanceof Error
-          ? `Đã tải PDF lên nhưng chưa cập nhật được hồ sơ: ${saveError.message}`
-          : "Đã tải PDF lên nhưng chưa cập nhật được hồ sơ.",
-      );
-    }
-
-    updateRecords(
-      records.map((item) => String(item.id) === recordId ? updatedRecord : item),
-      updatedRecord,
-    );
-    syncToFirebase(updatedRecord);
-    if (String(viewingRecord?.id || "") === recordId) {
-      setViewingRecord(updatedRecord);
-    }
-    return uploadedFile.url;
   };
 
   const renderViewingRecord = viewingRecord && (
@@ -2620,28 +2537,6 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
                     </div>
                   )}
                 </div>
-                {viewingRecord.contractDetails?.contractStatus === "signed" && (
-                  <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <p className="font-semibold text-emerald-900">Hợp đồng dịch vụ pháp lý đã ký</p>
-                        <p className="mt-1 text-sm text-emerald-800">
-                          {viewingRecord.contractDetails.contractSignedAt
-                            ? `Ngày ký: ${formatDisplayDate(viewingRecord.contractDetails.contractSignedAt)}. `
-                            : ""}
-                          Có thể lập lại biên nhận hồ sơ để giao khách hàng.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setCaseReceiptRecord(viewingRecord)}
-                        className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-800"
-                      >
-                        Lập biên nhận hồ sơ
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
 
@@ -4176,20 +4071,7 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
           viewingRecord={viewingRecord}
           handleCloseContractDetails={handleCloseContractDetails}
           handleContractDetailsChange={handleContractDetailsChange}
-          onSaveRecord={async () => {
-            const saved = await handleSaveRecord();
-            if (saved) setShowContractDetailsModal(false);
-          }}
           onUploadAttachments={handleUploadFormAttachments}
-        />
-      )}
-
-      {caseReceiptRecord && (
-        <CaseReceiptModal
-          record={caseReceiptRecord}
-          user={user}
-          onSaveReceipt={(draft, file) => handleSaveCaseReceipt(caseReceiptRecord, draft, file)}
-          onClose={() => setCaseReceiptRecord(null)}
         />
       )}
 

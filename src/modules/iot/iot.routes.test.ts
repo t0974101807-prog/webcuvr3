@@ -151,10 +151,6 @@ test("does not acknowledge a device action when the command transport is not con
     INSERT INTO iot_devices (id, name, device_type, api_key, status, last_seen)
     VALUES (?, ?, ?, ?, 'offline', NULL)
   `).run(commandDeviceId, "Command Transport Test Device", "esp32", hashDeviceApiKey("command-transport-test-key"));
-  db.prepare(`
-    INSERT INTO device_gpio (device_id, pin, type, name, mode, readable, writable, unit, current_value)
-    VALUES (?, 27, 'relay', 'Command relay', 'OUTPUT', 1, 1, NULL, 'OFF')
-  `).run(commandDeviceId);
 
   const response = await fetch(`${baseUrl}/devices/${commandDeviceId}/action`, {
     method: "POST",
@@ -162,7 +158,7 @@ test("does not acknowledge a device action when the command transport is not con
       "content-type": "application/json",
       Authorization: `Bearer ${trackingAdminToken}`,
     },
-    body: JSON.stringify({ action: "RELAY_ON_27" }),
+    body: JSON.stringify({ action: "RESTART" }),
   });
   const result = await response.json() as { success: boolean; status: string };
   const device = db.prepare("SELECT status, last_seen FROM iot_devices WHERE id = ?")
@@ -173,24 +169,6 @@ test("does not acknowledge a device action when the command transport is not con
   assert.equal(result.status, "COMMAND_TRANSPORT_NOT_CONFIGURED");
   assert.equal(device.status, "offline");
   assert.equal(device.last_seen, null);
-});
-
-test("rejects unsupported reboot and OTA commands before contacting MQTT", async () => {
-  for (const action of ["REBOOT", "OTA_UPDATE", "OTA UPDATE"]) {
-    const response = await fetch(`${baseUrl}/devices/${deviceId}/action`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        Authorization: `Bearer ${trackingAdminToken}`,
-      },
-      body: JSON.stringify({ action }),
-    });
-    const result = await response.json() as { success: boolean; status: string };
-
-    assert.equal(response.status, 422);
-    assert.equal(result.success, false);
-    assert.equal(result.status, "UNSUPPORTED_DEVICE_ACTION");
-  }
 });
 
 test("rejects commands for GPIO pins that are configured as read-only", async () => {

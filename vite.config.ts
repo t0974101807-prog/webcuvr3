@@ -28,18 +28,6 @@ export default defineConfig(({ mode }) => {
           ],
         },
       },
-      preview: {
-        proxy: {
-          '/api': 'http://localhost:3000',
-          '/public-ai': 'http://localhost:3000',
-          '/uploads': 'http://localhost:3000',
-          '/health': 'http://localhost:3000',
-          '/socket.io': {
-            target: 'http://localhost:3000',
-            ws: true,
-          },
-        },
-      },
       plugins: [
         react(),
         tailwindcss(),
@@ -75,27 +63,7 @@ export default defineConfig(({ mode }) => {
         dedupe: ['firebase', '@firebase/app', '@firebase/firestore', '@firebase/auth', '@firebase/component']
       },
       build: {
-        chunkSizeWarningLimit: 2500,
-        rollupOptions: {
-          output: {
-            manualChunks(id) {
-              if (!id.includes('node_modules')) return;
-              if (id.includes('/node_modules/xlsx/') || id.includes('/node_modules/@e965/xlsx/')) return 'vendor-spreadsheet';
-              if (id.includes('/node_modules/jspdf/')) return 'vendor-jspdf';
-              if (id.includes('/node_modules/pdf-lib/')) return 'vendor-pdf-lib';
-              if (id.includes('/node_modules/pako/')) return 'vendor-compression';
-              if (id.includes('/node_modules/html2canvas/')) return 'vendor-canvas';
-              if (id.includes('/node_modules/tailwind-merge/')) return 'vendor-tailwind-merge';
-              if (id.includes('/node_modules/motion/') || id.includes('/node_modules/motion-dom/') || id.includes('/node_modules/motion-utils/') || id.includes('/node_modules/framer-motion/')) return 'vendor-motion';
-              if (id.includes('/node_modules/recharts/')) return 'vendor-recharts';
-              if (id.includes('/node_modules/d3-')) return 'vendor-d3';
-              if (id.includes('/node_modules/firebase/')) return 'vendor-firebase-sdk';
-              if (id.includes('/node_modules/@firebase/auth/')) return 'vendor-firebase-auth';
-              if (id.includes('/node_modules/@firebase/firestore/')) return 'vendor-firebase-firestore';
-              if (id.includes('/node_modules/@firebase/')) return 'vendor-firebase-core';
-            }
-          }
-        }
+        chunkSizeWarningLimit: 2500
       }
     };
 });

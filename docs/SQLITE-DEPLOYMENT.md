@@ -5,31 +5,12 @@ backend instance against the persistent data volume; do not scale the backend
 or run the worker as a second copy of the server. PostgreSQL and Redis variables
 in `.env.example` are legacy and are not connected to the application.
 
-The main database and domain databases now resolve their storage location from
-`SQLITE_DATA_DIR`; the main database also honors `SQLITE_DB_PATH`. Database
-open failures are fail-closed and do not delete or recreate existing files.
-
-> **Existing deployment migration gate:** older production code ignored
-> `SQLITE_DATA_DIR` for the main database and used `/tmp/lawfirm.db`; domain
-> databases used `/tmp/data`. Before deploying the corrected path behavior,
-> stop writes, take a verified backup, and reconcile/migrate every database and
-> uploaded file into the durable volume. There is no automatic migration from
-> those legacy paths. Do not approve a deployment that starts against an empty
-> `/app/data` volume in place of existing business data.
-
-`MULTISITE_SYNC_IDENTITY_MIGRATION=true` runs a transactional validation/index
-migration for the current Firestore-synced tables only. It does not enable
-replication. Run it only on a verified backup and staging copy; it aborts on
-missing or duplicate identities without rewriting rows.
-
 ## Dual-site target: not implemented
 
 The requested target is an on-premises server and a company-controlled VPS,
-both able to accept writes, with the VPS acting as a synchronization hub.
-Selected policies are VPS hub-assigned sequence order, local queued writes
-while disconnected, and manual fenced hub promotion. An offline change received
-later can replace a newer edit already accepted by the hub. This target is
-documented in
+both able to accept writes, with the VPS acting as an encrypted synchronization
+hub. The selected conflict rule is last-write-wins, with the risk of replacing
+an earlier edit explicitly accepted. This target is documented in
 [ADR-0001](./decisions/0001-dual-site-data-synchronization.md); it is not
 available in the current application and is not production-approved.
 

@@ -24,7 +24,6 @@ import { getCanonicalCaseCode } from "../../utils/formatCaseCode";
 import { resolveCaseIdentity } from "../../utils/caseIdentity";
 import { resolveEventCaseLink } from "../../utils/eventCaseLink";
 import { createUniqueSystemId, isCanonicalSystemId, normalizeRecordIdentity } from "../../utils/recordIdentity";
-import { normalizeBranchName } from "../../utils/branch";
 import { summarizeAccessibleUnreadMessages } from "./unreadMessages";
 import { requireAuditLogAccess } from "./auditLogAccess";
 
@@ -1770,7 +1769,7 @@ router.get("/sync/looker-studio-analytics", (req: any, res: any) => {
     });
 
     allRecords.forEach(r => {
-      const branchName = normalizeBranchName(r.branch) || "Chưa phân chi nhánh";
+      const branchName = r.branch || "Hội sở Đà Nẵng";
       if (!branchStatsMap[branchName]) {
         branchStatsMap[branchName] = { total_cases: 0, revenue: 0 };
       }

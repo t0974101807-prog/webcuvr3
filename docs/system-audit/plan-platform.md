@@ -60,8 +60,8 @@ Tasks are recorded in `tasks-platform.md`. The repository's existing `tasks/plan
 - [x] The matrix distinguishes internal, partner, and customer/client accounts where applicable.
 - [x] No role policy is modified during the inventory.
 
-**Verification:** Review source references and compare with existing auth/RBAC tests.
-**Dependencies:** None
+**Verification:** Review source references and compare with existing auth/RBAC tests.  
+**Dependencies:** None  
 **Files likely touched:** `platform-role-matrix.md`  
 **Estimated scope:** Small
 

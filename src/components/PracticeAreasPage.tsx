@@ -173,11 +173,10 @@ export default function PracticeAreasPage() {
   const [areas, setAreas] = useState<Service[]>([]);
   const [loading, setLoading] = useState(true);
   const [relatedNews, setRelatedNews] = useState<any[]>([]);
-  const [refreshVersion, setRefreshVersion] = useState(0);
   const { settings } = useContactSettings();
 
   useEffect(() => {
-    if (refreshVersion === 0) window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
 
     // 1. Fetch practice areas (database table `services`)
     fetchApi(`/api/services?t=${Date.now()}`)
@@ -243,15 +242,6 @@ export default function PracticeAreasPage() {
           setActiveAreaId(fallbackList[0].title);
         }
       });
-  }, [refreshVersion]);
-
-  useEffect(() => {
-    const handleFirestoreUpdate = (event: Event) => {
-      const table = (event as CustomEvent<{ table?: string }>).detail?.table;
-      if (table === "services") setRefreshVersion(version => version + 1);
-    };
-    window.addEventListener("firestore-data-updated", handleFirestoreUpdate);
-    return () => window.removeEventListener("firestore-data-updated", handleFirestoreUpdate);
   }, []);
 
   // Update URL and fetch related news whenever active area changes

@@ -1,6 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
 import { AUTH_SESSION_EXPIRED_EVENT, clearStoredAuthentication, fetchApi } from "../utils/api";
-import { io } from "../utils/socket-client";
 
 export interface CompanySettings {
   companyName: string;
@@ -186,21 +185,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     refreshUser();
-  }, []);
-
-  useEffect(() => {
-    const socket = io();
-    const handleFirestoreUpdate = (update: { table?: string; action?: string }) => {
-      if (update?.table) {
-        window.dispatchEvent(new CustomEvent("firestore-data-updated", { detail: update }));
-      }
-    };
-    socket.on("firestore_data_updated", handleFirestoreUpdate);
-
-    return () => {
-      socket.off("firestore_data_updated", handleFirestoreUpdate);
-      socket.disconnect();
-    };
   }, []);
 
   return (

@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo } from "react";
-import DateInput from "./DateInput";
 import { 
   Database, 
   Cloud, 
@@ -853,13 +852,15 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
                   {isVi ? "Khoảng thời gian" : "Date Range"}
                 </label>
                 <div className="flex gap-2 items-center">
-                  <DateInput
+                  <input
+                    type="date"
                     value={filterDateStart}
                     onChange={(e) => setFilterDateStart(e.target.value)}
                     className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 focus:outline-none focus:border-indigo-500 font-mono"
                   />
                   <span className="text-slate-400 text-xs">→</span>
-                  <DateInput
+                  <input
+                    type="date"
                     value={filterDateEnd}
                     onChange={(e) => setFilterDateEnd(e.target.value)}
                     className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 focus:outline-none focus:border-indigo-500 font-mono"

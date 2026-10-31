@@ -10,7 +10,6 @@ import DatePickerInput from "../DatePickerInput";
 import { Combobox, DOMAIN_OPTIONS } from "./ERPFormControls";
 import { mapRoleToDb } from "../../utils/role";
 import { fetchApi } from "../../utils/api";
-import { formatDateDDMMYYYY } from "../../utils/dateFormat";
 
 function CaseRegisteredDocuments({ caseId }: { caseId: string }) {
   const [documents, setDocuments] = useState<any[]>([]);
@@ -53,7 +52,7 @@ function CaseRegisteredDocuments({ caseId }: { caseId: string }) {
             <li key={document.id} className="flex flex-col gap-1 px-3 py-3 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0">
                 <p className="font-semibold text-slate-800">{document.registrationNumber || "Bản nháp"} · {document.title}</p>
-                <p className="mt-1 text-sm text-slate-600">{document.typeName} · {formatDateDDMMYYYY(document.documentDate) || document.documentDate}</p>
+                <p className="mt-1 text-sm text-slate-600">{document.typeName} · {document.documentDate}</p>
               </div>
               <span className="shrink-0 text-sm text-slate-500">{document.status === "ISSUED" ? "Đã phát hành" : document.status === "CANCELLED" ? "Đã hủy" : document.status === "REGISTERED" ? "Đã đăng ký" : "Bản nháp"}</span>
             </li>
