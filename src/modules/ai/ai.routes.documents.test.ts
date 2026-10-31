@@ -17,13 +17,20 @@ process.env.ADMIN_INITIAL_PASSWORD ||= randomBytes(32).toString("hex");
 process.env.SQLITE_DATA_DIR = isolatedRoot;
 process.env.SQLITE_DB_PATH = path.join(isolatedRoot, "lawfirm.db");
 
-const [{ default: db }, { default: aiRouter }, { AuthService }, { encryptSecret }] = await Promise.all([
+const [{ default: db }, { default: aiRouter }, { AuthService }, { encryptSecret }, { SystemDataAccess }] = await Promise.all([
   import("../../db/database"),
   import("./ai.routes"),
   import("../auth/auth.service"),
   import("../../services/secretEncryption"),
+  import("../../system/data-access/SystemDataAccess"),
 ]);
 
+SystemDataAccess.saveRecord({
+  id: "ai-private-case",
+  title: "AI document test case",
+  client: "AI Document Client",
+  category: "Dân sự",
+} as any);
 db.prepare(`
   INSERT INTO users (username, password, name, role, account_type)
   VALUES (?, ?, ?, ?, 'INTERNAL')

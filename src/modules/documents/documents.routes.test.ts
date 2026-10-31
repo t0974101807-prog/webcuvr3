@@ -15,10 +15,11 @@ process.env.SQLITE_DB_PATH = path.join(isolatedRoot, "lawfirm.db");
 process.env.GEMINI_API_KEY = "";
 process.env.ADMIN_INITIAL_PASSWORD = randomBytes(32).toString("hex");
 
-const [{ default: db }, { default: documentsRouter }, { AuthService }] = await Promise.all([
+const [{ default: db }, { default: documentsRouter }, { AuthService }, { SystemDataAccess }] = await Promise.all([
   import("../../db/database"),
   import("./documents.routes"),
   import("../auth/auth.service"),
+  import("../../system/data-access/SystemDataAccess"),
 ]);
 
 const documentTestUserId = Number(db.prepare(`
@@ -34,6 +35,14 @@ db.prepare(`
   VALUES ('consultant', 0)
 `).run();
 
+for (const caseId of ["private-case-a", "private-case-b"]) {
+  SystemDataAccess.saveRecord({
+    id: caseId,
+    title: `Document test case ${caseId}`,
+    client: "Document Test Client",
+    category: "Dân sự",
+  } as any);
+}
 db.prepare("INSERT INTO files (id, case_id, filename, path, is_deleted) VALUES (?, ?, ?, ?, 0)")
   .run("private-file-a", "private-case-a", "private-a.txt", "/unused/private-a.txt");
 db.prepare("INSERT INTO case_text (file_id, content) VALUES (?, ?)")

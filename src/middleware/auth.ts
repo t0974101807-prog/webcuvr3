@@ -258,7 +258,9 @@ export function checkResourceAccess(
   const recordData: any = record && typeof record === 'object' && 'data' in record ? ((record as any).data || record) : record;
 
   if (dataScope === 'ALL') return true;
-  if (accountType === 'CUSTOMER') return matchesClientRecord(recordData, user);
+  if (accountType === 'CUSTOMER') {
+    return matchesClientRecord(recordData, user, { allowNameFallback: hasUniqueCustomerName(user) });
+  }
 
   if (accountType === 'PARTNER') {
     if (matchesLinkedCaseId(recordData, user)) return true;
