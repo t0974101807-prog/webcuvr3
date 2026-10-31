@@ -1,8 +1,212 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Application users authenticate through the backend JWT/session boundary.
-    // All Firestore access must use Firebase Admin on the server.
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function hasRole(roles) {
+      return signedIn() &&
+        (('role' in request.auth.token && request.auth.token.role in roles) ||
+         ('userRole' in request.auth.token && request.auth.token.userRole in roles));
+    }
+
+    function isInternalStaff() {
+      return signedIn() &&
+        !hasRole(['controller', 'uploader', 'consultant']) &&
+        (('accountType' in request.auth.token &&
+          request.auth.token.accountType in ['INTERNAL', 'STAFF', 'EMPLOYEE']) ||
+         hasRole([
+           'admin', 'director', 'deputyDirector', 'deputy_director',
+           'head_of_department', 'manager', 'prosecutor', 'lawyer', 'legal_associate',
+           'specialist', 'accountant', 'editor', 'traineeLawyer', 'trainee_lawyer',
+           'intern', 'staff', 'employee', 'operations', 'hr',
+           'human_resources'
+         ]));
+    }
+
+    function isFinanceStaff() {
+      return hasRole(['admin', 'director', 'accountant']);
+    }
+
+    function isHrManager() {
+      return hasRole(['admin', 'director', 'deputyDirector', 'deputy_director']);
+    }
+
+    function isWebManager() {
+      return hasRole(['admin', 'director', 'deputyDirector', 'deputy_director', 'editor']);
+    }
+
+    function isLegalDocumentManager() {
+      return hasRole([
+        'admin', 'director', 'deputyDirector', 'deputy_director',
+        'head_of_department', 'manager', 'prosecutor', 'lawyer', 'legal_associate'
+      ]);
+    }
+
+    function isAuditReader() {
+      return hasRole([
+        'admin', 'director', 'deputyDirector', 'deputy_director',
+        'head_of_department', 'manager', 'prosecutor', 'lawyer', 'legal_associate'
+      ]);
+    }
+
+    function canReadAllErpRecords() {
+      return hasRole([
+        'admin', 'director', 'deputyDirector', 'deputy_director',
+      ]);
+    }
+
+    function canEditAllErpRecords() {
+      return hasRole([
+        'admin', 'director', 'deputyDirector', 'deputy_director'
+      ]);
+    }
+
+    function isAiAdministrator() {
+      return hasRole(['admin', 'director']);
+    }
+
+    function canDeleteErpRecords() {
+      return hasRole(['admin', 'director', 'deputyDirector', 'deputy_director']);
+    }
+
+    function isAssignedToCurrentUser(value) {
+      return signedIn() &&
+        (('name' in request.auth.token && value == request.auth.token.name) ||
+         ('username' in request.auth.token && value == request.auth.token.username) ||
+         ('email' in request.auth.token && value == request.auth.token.email));
+    }
+
+    function isAssignedErpRecord(data) {
+      return (('mainAssignee' in data && isAssignedToCurrentUser(data.mainAssignee)) ||
+        ('partner' in data && isAssignedToCurrentUser(data.partner)) ||
+        ('relatedStaff' in data && data.relatedStaff is list &&
+          ((('name' in request.auth.token) && data.relatedStaff.hasAny([request.auth.token.name])) ||
+           (('username' in request.auth.token) && data.relatedStaff.hasAny([request.auth.token.username])) ||
+           (('email' in request.auth.token) && data.relatedStaff.hasAny([request.auth.token.email])))));
+    }
+
+    function canReadAssignedErpRecord() {
+      return hasRole([
+        'uploader', 'consultant', 'head_of_department', 'manager',
+        'prosecutor', 'lawyer', 'legal_associate'
+      ]) && isAssignedErpRecord(resource.data);
+    }
+
+    function canEditAssignedErpRecord() {
+      return hasRole([
+        'head_of_department', 'manager', 'prosecutor', 'lawyer',
+        'legal_associate', 'specialist', 'traineeLawyer', 'trainee_lawyer', 'intern'
+      ]) && isAssignedErpRecord(resource.data) && isAssignedErpRecord(request.resource.data);
+    }
+
+    function canCreateAssignedErpRecord() {
+      return hasRole([
+        'head_of_department', 'manager', 'prosecutor', 'lawyer',
+        'legal_associate', 'specialist', 'traineeLawyer', 'trainee_lawyer', 'intern'
+      ]) && isAssignedErpRecord(request.resource.data);
+    }
+
+    function isFinanceCollection(collectionName) {
+      return collectionName in [
+        'payments', 'payment_schedules', 'payment_transactions', 'payment_events',
+        'receipts', 'finance_transactions', 'company_assets', 'company_debts', 'invoices',
+        'splits', 'case_qr_tokens', 'tax_reports', 'budget_plans', 'salary_payment_orders',
+        'payrolls', 'monthly_payrolls', 'hr_payrolls'
+      ];
+    }
+
+    function isHrCollection(collectionName) {
+      return collectionName in [
+        'employees', 'users', 'attendance', 'hr_attendance', 'hr_leave_requests',
+        'hr_performances', 'hr_contracts', 'hr_equipment', 'hr_training', 'hr_recruitment',
+        'hr_workflows', 'hr_business_trips', 'hr_overtimes', 'recruitment',
+        'hr_departments', 'hr_positions', 'hr_shifts',
+        'quality_assurance_evaluations'
+      ];
+    }
+
+    function isAdminCollection(collectionName) {
+      return collectionName in [
+        'ai_providers', 'ai_models', 'role_permissions', 'gmail_accounts', 'settings',
+        'contact_settings', 'system_metrics', 'system_performance_metrics', 'test',
+        'qc_rules', 'qc_records', 'ai_logs', 'messages'
+      ];
+    }
+
+    function isErpCollection(collectionName) {
+      return collectionName in [
+        'clients', 'cases', 'files', 'case_text', 'court_schedule', 'tasks', 'erp_records',
+        'record_messages', 'live_messages', 'land_documents',
+        'litigation_cases', 'consultation_cases', 'representation_cases',
+        'compliance_cases', 'arbitration_cases'
+      ];
+    }
+
+    function isLegalDocumentCollection(collectionName) {
+      return collectionName in ['legal_documents'];
+    }
+
+    function isWebCollection(collectionName) {
+      return collectionName in [
+        'services', 'legal_services', 'team', 'recruitment_benefits', 'recruitment_process',
+        'news', 'legal_forms', 'judgments', 'precedents', 'testimonials', 'record_types',
+        'offices', 'land_prices', 'subdivision_limits'
+      ];
+    }
+
+    function isGeneralInternalCollection(collectionName) {
+      return collectionName in [
+        'visitor_stats', 'voip_calls', 'portal_activities'
+      ];
+    }
+
+    function canReadCollection(collectionName) {
+      return (isFinanceCollection(collectionName) && isFinanceStaff()) ||
+        (isHrCollection(collectionName) && isHrManager()) ||
+        (isAdminCollection(collectionName) && isAiAdministrator()) ||
+        (isLegalDocumentCollection(collectionName) && isLegalDocumentManager()) ||
+        (isWebCollection(collectionName) && isInternalStaff()) ||
+        (isErpCollection(collectionName) && (canReadAllErpRecords() || canReadAssignedErpRecord())) ||
+        (collectionName == 'recycle_bin' && canDeleteErpRecords()) ||
+        (isGeneralInternalCollection(collectionName) && isInternalStaff());
+    }
+
+    function canWriteCollection(collectionName) {
+      return (isFinanceCollection(collectionName) && isFinanceStaff()) ||
+        (isHrCollection(collectionName) && isHrManager()) ||
+        (isAdminCollection(collectionName) && isAiAdministrator()) ||
+        (isLegalDocumentCollection(collectionName) && isLegalDocumentManager()) ||
+        (isWebCollection(collectionName) && isWebManager()) ||
+        (isErpCollection(collectionName) && canEditAllErpRecords()) ||
+        (collectionName == 'recycle_bin' && canDeleteErpRecords()) ||
+        (isGeneralInternalCollection(collectionName) && isInternalStaff());
+    }
+
+    match /qr_records/{recordId} {
+      allow read, write: if isFinanceStaff();
+    }
+
+    match /audit_logs/{auditLogId} {
+      allow read: if isAuditReader();
+      allow write: if isAiAdministrator();
+    }
+
+    match /legal_documents_history/{historyId} {
+      allow read: if isAuditReader();
+      allow write: if isAiAdministrator();
+    }
+
+    match /{collectionName}/{docId} {
+      allow read: if canReadCollection(collectionName);
+      allow create: if canWriteCollection(collectionName) ||
+        (isErpCollection(collectionName) && canCreateAssignedErpRecord());
+      allow update: if canWriteCollection(collectionName) ||
+        (isErpCollection(collectionName) && canEditAssignedErpRecord());
+      allow delete: if canWriteCollection(collectionName);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
