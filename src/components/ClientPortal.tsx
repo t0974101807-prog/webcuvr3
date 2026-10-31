@@ -352,7 +352,7 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
                                             headers: { 'Content-Type': 'application/json' },
                                             body: JSON.stringify({
                                               documentTitle: att.name || 'Tài liệu báo cáo'
-                                            })
+                                            }),
                                           });
                                           if (!response.ok) throw new Error(`Document access logging failed (${response.status}).`);
                                         } catch (err) {

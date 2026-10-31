@@ -81,8 +81,12 @@ export class SharedDirectoryService {
 
   static listPersonnel(options: PersonnelDirectoryOptions = {}): Personnel[] {
     const roleFilters = ["1 = 1"];
-    if (!options.includeClients) roleFilters.push("role != 'client'");
-    if (!options.includePartners) roleFilters.push("role != 'partner'");
+    if (!options.includeClients) {
+      roleFilters.push("role != 'client'", "UPPER(COALESCE(account_type, '')) != 'CUSTOMER'");
+    }
+    if (!options.includePartners) {
+      roleFilters.push("role != 'partner'", "UPPER(COALESCE(account_type, '')) != 'PARTNER'");
+    }
     if (!options.includeAdmins) {
       roleFilters.push("role != 'admin'");
       roleFilters.push("COALESCE(username, '') != 'admin'");

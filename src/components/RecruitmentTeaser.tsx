@@ -20,6 +20,8 @@ export default function RecruitmentTeaser() {
           if (Array.isArray(data)) {
             loadedJobs = data;
           }
+        } else {
+          throw new Error(`Recruitment request failed with status ${res.status}`);
         }
       } catch (err) {
         console.error('Failed to fetch recruitment positions for teaser', err);

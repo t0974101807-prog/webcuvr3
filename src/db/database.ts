@@ -1,41 +1,29 @@
-import Database from "better-sqlite3";
 import fs from "fs";
-import path from "path";
+import path from "node:path";
 import bcrypt from "bcrypt";
 import { findUniqueQaStaff } from "../utils/qualityAssurance";
+import { openSqliteDatabase } from "../utils/sqliteDatabase";
+import { resolveSqliteDatabasePath } from "../utils/sqliteDatabasePath";
+import { ensureUniqueRecordIdentities } from "../utils/sqliteSyncIdentity";
 import { requireInitialAdminPassword } from "../utils/initialCredentials";
 import { initializeDocumentRegistrySchema } from "../modules/document_registry/documentRegistrySchema";
+import {
+  getArbitrationDb,
+  getComplianceDb,
+  getConsultationDb,
+  getLitigationDb,
+  getRepresentationDb,
+} from "./DatabaseManager";
 
-const sqliteDataDir = process.env.SQLITE_DATA_DIR || (process.env.NODE_ENV === "production" ? "/tmp/data" : process.cwd());
-fs.mkdirSync(sqliteDataDir, { recursive: true });
-const dbPath = process.env.SQLITE_DB_PATH || path.join(sqliteDataDir, "lawfirm.db");
+const dbPath = resolveSqliteDatabasePath();
+fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
-let db: Database.Database;
-try {
-  db = new Database(dbPath);
-  db.pragma('journal_mode = WAL');
-  db.pragma('synchronous = NORMAL');
-  db.pragma('temp_store = MEMORY');
-  db.pragma('cache_size = 10000');
-} catch (err: any) {
-  if (err && err.message && (err.message.includes("malformed") || err.message.includes("corrupt"))) {
-    console.error("Database disk image is malformed or corrupt. Deleting and recreating...", err);
-    try {
-      if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath);
-      if (fs.existsSync(`${dbPath}-wal`)) fs.unlinkSync(`${dbPath}-wal`);
-      if (fs.existsSync(`${dbPath}-shm`)) fs.unlinkSync(`${dbPath}-shm`);
-    } catch (unlinkErr) {
-      console.error("Failed to delete corrupt database files:", unlinkErr);
-    }
-    db = new Database(dbPath);
-    db.pragma('journal_mode = WAL');
-    db.pragma('synchronous = NORMAL');
-    db.pragma('temp_store = MEMORY');
-    db.pragma('cache_size = 10000');
-  } else {
-    throw err;
-  }
-}
+const db = openSqliteDatabase(dbPath, [
+  'journal_mode = WAL',
+  'synchronous = NORMAL',
+  'temp_store = MEMORY',
+  'cache_size = 10000',
+]);
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS employees(id TEXT, name TEXT, position TEXT, salary INTEGER, dependents INTEGER);
@@ -2504,6 +2492,36 @@ const SYNCED_TABLES = [
   "quality_assurance_evaluations",
   "call_events"
 ];
+
+if (process.env.MULTISITE_SYNC_IDENTITY_MIGRATION === "true") {
+  const identityColumnsByTable: Record<string, string[]> = {
+    splits: ["case_id", "employee_id"],
+    payrolls: ["employee_id"],
+    case_text: ["file_id"],
+    role_permissions: ["role"],
+    contact_settings: ["key"],
+    call_events: ["event_id"],
+  };
+  const identities = Object.fromEntries(
+    SYNCED_TABLES.map(tableName => [tableName, identityColumnsByTable[tableName] || ["id"]])
+  );
+  ensureUniqueRecordIdentities(db, identities);
+  for (const domainDatabase of [
+    getLitigationDb(),
+    getConsultationDb(),
+    getRepresentationDb(),
+    getComplianceDb(),
+    getArbitrationDb(),
+  ]) {
+    ensureUniqueRecordIdentities(domainDatabase, {
+      litigation_cases: ["id"],
+      consultation_cases: ["id"],
+      representation_cases: ["id"],
+      compliance_cases: ["id"],
+      arbitration_cases: ["id"],
+    });
+  }
+}
 
 // Initialize table and triggers for real-time sync tracking
 try {

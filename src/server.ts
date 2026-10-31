@@ -15,7 +15,7 @@ import { Server } from "socket.io";
 import db from "./db/database";
 import { getFirestoreSyncStatus, startRealTimeSync, stopRealTimeSync, syncFromFirestore } from "./db/firestore-sync";
 import { getAiRuntimeStatus } from "./modules/ai/ai.gateway";
-import { getHealthInfoStatus, isDatabaseReady } from "./modules/system/healthInfoStatus";
+import { getHealthInfoStatus } from "./modules/system/healthInfoStatus";
 import { mqttTransport } from "./modules/iot/mqttTransport";
 import { runMigration } from "./db/migration";
 import { RequestTracker } from "./middleware/RequestTracker";
@@ -56,6 +56,7 @@ import { setPaymentSocketServer } from "./modules/payment/payment.socket";
 import { TrashService } from "./services/trash.service";
 import { retryFirestoreSync } from "./db/firestore-sync";
 import { domainRecordEvents } from "./domain/events/domainRecordEvents";
+import { verifyDatabaseReadiness } from "./utils/databaseReadiness";
 import { startEventReminderScheduler } from "./services/EventReminderScheduler";
 import { isPublicUploadPath, NAS_STORAGE_PATH } from "./utils/file";
 import { isAllowedCorsOrigin } from "./config/cors";
@@ -282,20 +283,17 @@ app.get("/health/live", (req, res) => {
 app.get("/health/ready", (req, res) => {
   // Readiness probe: checks core database availability
   try {
-    const isDbAlive = isDatabaseReady(() => db.prepare("SELECT 1 AS ready").get());
-    if (isDbAlive) {
-      return res.status(200).json({
-        status: initializationState,
-        database: "connected",
-        firestore: getFirestoreSyncStatus(),
-        mqtt: mqttTransport.getStatus(),
-        memory: process.memoryUsage().heapUsed 
-      });
-    }
-    return res.status(503).json({ status: "degraded", error: "Database not ready" });
+    verifyDatabaseReadiness(db);
+    return res.status(200).json({
+      status: initializationState,
+      database: "connected",
+      firestore: getFirestoreSyncStatus(),
+      mqtt: mqttTransport.getStatus(),
+      memory: process.memoryUsage().heapUsed
+    });
   } catch (error) {
     console.error("[Health] Readiness check failed:", error);
-    return res.status(503).json({ status: "degraded", error: "Health check unavailable" });
+    return res.status(503).json({ status: "degraded", error: "Database not ready" });
   }
 });
 app.get("/health/info", (req, res) => {

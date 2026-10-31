@@ -4,6 +4,7 @@ import {
   isFirestoreOutboundSyncEnabled,
   isFirestoreRealtimeSyncEnabled,
   isFirestoreStartupImportEnabled,
+  getFirestoreStartupSyncTables,
 } from "./firestoreSyncPolicy";
 import { applyFirestoreRecordChange } from "./recordFirestoreSync";
 import { debugLog } from "../utils/logger";
@@ -151,13 +152,18 @@ export async function syncFromFirestore(): Promise<{ status: "synced" } | { stat
   (db as any).isSyncingFromFirestore = true;
   const failedTables = new Set<string>();
   let fallbackReason = "";
-  const configuredTables = process.env.FIRESTORE_STARTUP_SYNC_TABLES
-    ?.split(",")
-    .map(table => table.trim())
-    .filter(Boolean);
-  const startupTables = new Set(configuredTables?.length ? configuredTables : DEFAULT_STARTUP_SYNC_TABLES);
+  let configuredTables: string[];
   try {
-    for (const tableName of TABLES_TO_SYNC.filter(table => startupTables.has(table))) {
+    configuredTables = getFirestoreStartupSyncTables(TABLES_TO_SYNC);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "Invalid Firestore startup sync configuration.";
+    console.error("[Firestore] Invalid startup sync configuration:", reason);
+    (db as any).isSyncingFromFirestore = false;
+    return { status: "local-fallback", reason };
+  }
+  const startupTables = new Set(configuredTables.length ? configuredTables : DEFAULT_STARTUP_SYNC_TABLES);
+  try {
+    for (const tableName of startupTables) {
       try {
         const targetDb = getDbForTable(tableName);
         const colRef = firestoreDb.collection(tableName);
@@ -274,7 +280,7 @@ export async function syncFromFirestore(): Promise<{ status: "synced" } | { stat
             console.error(`Error uploading default seeded local data for "${tableName}" to Firestore:`, uploadErr.message);
           }
         } else {
-          debugLog(`[Firestore] Collection "${tableName}" is empty; retaining local SQLite data without automatic bulk seeding.`);
+          console.info(`Firestore collection "${tableName}" is empty; leaving local SQLite data unchanged.`);
         }
       } catch (tableErr: any) {
         if (isQuotaError(tableErr)) {
@@ -317,6 +323,7 @@ export async function syncFromFirestore(): Promise<{ status: "synced" } | { stat
  * Syncs a single record of a table to Firestore.
  */
 export async function syncToFirestore(tableName: string, id: string | number, data: any) {
+  if (!isFirestoreOutboundSyncEnabled()) return;
   if (tableName.startsWith("chat_")) return;
   if (tableName === "system_performance_metrics" || firestoreQuotaBlocked || process.env.NODE_ENV === "test" || !firestoreDb || !isFirestoreOutboundSyncEnabled()) return;
   try {
@@ -423,6 +430,7 @@ export async function syncRowToFirestore(tableName: string, id: string | number)
  * Deletes a record from Firestore.
  */
 export async function deleteFromFirestore(tableName: string, id: string | number) {
+  if (!isFirestoreOutboundSyncEnabled()) return;
   if (tableName.startsWith("chat_")) return;
   if (firestoreQuotaBlocked || process.env.NODE_ENV === "test" || !firestoreDb || !isFirestoreOutboundSyncEnabled()) return;
   try {
@@ -453,8 +461,7 @@ export async function clearAllFirestoreCollections(): Promise<number> {
   let deletedCount = 0;
   for (const tableName of TABLES_TO_SYNC) {
     try {
-      const colRef = firestoreDb.collection(tableName);
-      const snapshot = await colRef.get();
+      const snapshot = await firestoreDb.collection(tableName).get();
       const seededDocs = snapshot.docs.filter((document) => {
         const data = document.data();
         if (data.is_seed === true || data.is_seed === 1) return true;
@@ -552,10 +559,10 @@ export async function flushFirestoreSyncOutbox(): Promise<number> {
 }
 
 export async function retryFirestoreSync(): Promise<void> {
-  if (!firestoreDb) return;
+  if (!firestoreDb || (!isFirestoreOutboundSyncEnabled() && !isFirestoreRealtimeSyncEnabled())) return;
   firestoreQuotaBlocked = false;
-  await flushFirestoreSyncOutbox();
-  if (!firestoreQuotaBlocked) startRealTimeSync();
+  if (isFirestoreOutboundSyncEnabled()) await flushFirestoreSyncOutbox();
+  if (!firestoreQuotaBlocked && isFirestoreRealtimeSyncEnabled()) startRealTimeSync();
 }
 
 /**
@@ -563,7 +570,7 @@ export async function retryFirestoreSync(): Promise<void> {
  */
 export function startRealTimeSync() {
   if (!isFirestoreRealtimeSyncEnabled()) {
-    debugLog("[RealTimeSync] Inbound sync is disabled; Firestore listeners remain inactive.");
+    console.info("[RealTimeSync] Firestore listeners disabled by configuration.");
     return;
   }
   if (!firestoreDb) {

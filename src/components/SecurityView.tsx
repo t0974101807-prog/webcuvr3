@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import DateInput from "./DateInput";
 import HrDashboard from "./HrDashboard";
 import UnderstandAnything from "./UnderstandAnything";
 import LegalOSUltimate from "./LegalOSUltimate";
@@ -2017,15 +2018,13 @@ export default function SecurityView({
                       {isVi ? "Khoảng thời gian" : "Date Range"}
                     </label>
                     <div className="flex gap-1.5 items-center">
-                      <input
-                        type="date"
+                      <DateInput
                         value={syncFilterDateStart}
                         onChange={(e) => setSyncFilterDateStart(e.target.value)}
                         className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-blue-500 font-mono"
                       />
                       <span className="text-slate-400 text-xs">→</span>
-                      <input
-                        type="date"
+                      <DateInput
                         value={syncFilterDateEnd}
                         onChange={(e) => setSyncFilterDateEnd(e.target.value)}
                         className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-blue-500 font-mono"
@@ -2344,7 +2343,7 @@ export default function SecurityView({
           setRewardLogs={setRewardLogs}
           showToast={showToast}
           officesList={officesList}
-          canViewPayroll={mapRoleToDb(user?.role) !== 'hr_admin'}
+          userRole={user?.role}
         />
       )}
 
@@ -2852,11 +2851,11 @@ export default function SecurityView({
                       <div className="grid grid-cols-2 gap-2">
                         <label className="block text-xs text-slate-300">
                           Từ ngày
-                          <input required type="date" value={leaveForm.start_date} onChange={event => setLeaveForm(current => ({ ...current, start_date: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100" />
+                          <DateInput required value={leaveForm.start_date} onChange={event => setLeaveForm(current => ({ ...current, start_date: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100" />
                         </label>
                         <label className="block text-xs text-slate-300">
                           Đến ngày
-                          <input required type="date" min={leaveForm.start_date || undefined} value={leaveForm.end_date} onChange={event => setLeaveForm(current => ({ ...current, end_date: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100" />
+                          <DateInput required min={leaveForm.start_date || undefined} value={leaveForm.end_date} onChange={event => setLeaveForm(current => ({ ...current, end_date: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100" />
                         </label>
                       </div>
                       <label className="block text-xs text-slate-300">
