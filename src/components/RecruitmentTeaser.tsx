@@ -20,6 +20,8 @@ export default function RecruitmentTeaser() {
           if (Array.isArray(data)) {
             loadedJobs = data;
           }
+        } else {
+          throw new Error(`Recruitment request failed with status ${res.status}`);
         }
       } catch (err) {
         console.error('Failed to fetch recruitment positions for teaser', err);
@@ -32,7 +34,15 @@ export default function RecruitmentTeaser() {
     };
 
     loadJobs();
-    return () => { isMounted = false; };
+    const handleFirestoreUpdate = (event: Event) => {
+      const table = (event as CustomEvent<{ table?: string }>).detail?.table;
+      if (table === "recruitment") loadJobs();
+    };
+    window.addEventListener("firestore-data-updated", handleFirestoreUpdate);
+    return () => {
+      isMounted = false;
+      window.removeEventListener("firestore-data-updated", handleFirestoreUpdate);
+    };
   }, []);
 
   const displayJobs = jobs.slice(0, 2);

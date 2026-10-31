@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { FileText, X } from "lucide-react";
+import DateInput from "./DateInput";
 import { fetchApi } from "../utils/api";
 import { sortDocumentTypesAlphabetically } from "../modules/document_registry/documentRegistryDomain";
 import { DOCUMENT_REGISTRY_TEMPLATES } from "../modules/document_registry/documentRegistryTemplates";
@@ -206,7 +207,7 @@ export default function DocumentRegistryEditor({
             </label>
             <label className="space-y-1 text-sm font-semibold text-slate-700">
               <span>Ngày văn bản <span className="text-rose-600">*</span></span>
-              <input required type="date" value={value.documentDate} onChange={event => update("documentDate", event.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 font-normal" />
+              <DateInput required value={value.documentDate} onChange={event => update("documentDate", event.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 font-normal" />
             </label>
           </div>
           <label className="block space-y-1 text-sm font-semibold text-slate-700">

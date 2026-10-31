@@ -8,10 +8,46 @@ export type SystemHealthPresentation = {
   label: string;
 };
 
+export type FirestoreSyncRuntimeStatus =
+  | "configured"
+  | "sync-disabled"
+  | "degraded"
+  | "unavailable"
+  | "unknown";
+
+export function getFirestoreSyncRuntimeStatus(payload: unknown): FirestoreSyncRuntimeStatus {
+  if (!payload || typeof payload !== "object") return "unknown";
+  const firestore = payload as {
+    status?: unknown;
+    outboundSyncEnabled?: unknown;
+    startupImportEnabled?: unknown;
+    realtimeSyncEnabled?: unknown;
+  };
+  if (firestore.status === "degraded") return "degraded";
+  if (firestore.status === "unavailable") return "unavailable";
+  if (firestore.status !== "available") return "unknown";
+
+  return firestore.outboundSyncEnabled === true
+    || firestore.startupImportEnabled === true
+    || firestore.realtimeSyncEnabled === true
+    ? "configured"
+    : "sync-disabled";
+}
+
+export function isFirestoreSyncAuditEnabled(payload: unknown): boolean {
+  return getFirestoreSyncRuntimeStatus(payload) === "configured";
+}
+
 export function getSystemHealthPresentation(status: string, language = "vi"): SystemHealthPresentation {
   const isVi = language === "vi";
   if (status === "online" || status === "managed") {
     return { tone: "online", label: isVi ? "Đang hoạt động" : "Online" };
+  }
+  if (status === "sync-disabled") {
+    return {
+      tone: "configured",
+      label: isVi ? "Khả dụng · đồng bộ đang tắt" : "Available · sync disabled",
+    };
   }
   if (status === "offline") {
     return { tone: "offline", label: isVi ? "Ngoại tuyến" : "Offline" };

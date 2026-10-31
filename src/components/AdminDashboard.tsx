@@ -25,7 +25,6 @@ import { fetchBranches } from '../utils/firestore';
 import { usePersonnel } from '../hooks/usePersonnel';
 import DatePickerInput from './DatePickerInput';
 import PasswordStrengthMeter from './PasswordStrengthMeter';
-import ToolsPage from './ToolsPage';
 import { AiProviderManager } from './AiProviderManager';
 import DashboardOverview from './DashboardOverview';
 import { io } from 'socket.io-client';
@@ -58,12 +57,14 @@ import LegalPerformanceReport from './adminDashboard/LegalPerformanceReport';
 import MonthlyDemandChart from './adminDashboard/MonthlyDemandChart';
 import ServicePerformanceCharts from './adminDashboard/ServicePerformanceCharts';
 import UsersManagementTab from './adminDashboard/UsersManagementTab';
+import AdminReleaseManager from './AdminReleaseManager';
+import CompanyCultureManager from './CompanyCultureManager';
 
 interface AdminDashboardProps {
   onBack: () => void;
   user: User | null;
   onUpdateUser?: (user: any) => void;
-  initialTab?: 'services' | 'legal_services' | 'news' | 'recruitment' | 'team' | 'users' | 'clients' | 'messages' | 'stats' | 'profile' | 'settings' | 'offices' | 'contacts' | 'tools' | 'dashboard_overview';
+  initialTab?: 'services' | 'legal_services' | 'news' | 'recruitment' | 'team' | 'users' | 'clients' | 'messages' | 'stats' | 'profile' | 'settings' | 'offices' | 'contacts' | 'tools' | 'dashboard_overview' | 'releases' | 'company_culture';
 }
 
 interface Service {
@@ -170,7 +171,7 @@ import { mapRoleToDb } from '../utils/role';
 export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab = 'dashboard_overview' }: AdminDashboardProps) {
   const cmsContentRef = useRef<HTMLElement | null>(null);
   const { isFullscreen: isCmsFullscreen, toggleFullscreen: toggleCmsFullscreen, virtualClass: cmsFullscreenClass } = useFullscreen(cmsContentRef);
-  const [activeTab, setActiveTab] = useState<'services' | 'legal_services' | 'news' | 'recruitment' | 'team' | 'users' | 'clients' | 'messages' | 'stats' | 'profile' | 'settings' | 'offices' | 'contacts' | 'brand' | 'tools' | 'dashboard_overview'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'services' | 'legal_services' | 'news' | 'recruitment' | 'team' | 'users' | 'clients' | 'messages' | 'stats' | 'profile' | 'settings' | 'offices' | 'contacts' | 'brand' | 'tools' | 'dashboard_overview' | 'releases' | 'company_culture'>(initialTab);
   const [messages, setMessages] = useState<any[]>([]);
   const [formMessages, setFormMessages] = useState<any[]>([]);
   const [activeMessageTab, setActiveMessageTab] = useState<'live' | 'form'>('live');
@@ -642,6 +643,8 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
 
   const normalizedRole = mapRoleToDb(String(user?.role || ''));
   const isSystemAdminOrDirector = ['admin', 'director', 'deputyDirector'].includes(normalizedRole);
+  const canManageReleases = ['admin', 'director'].includes(normalizedRole);
+  const canManageCompanyCulture = ['admin', 'director'].includes(normalizedRole);
     const canManageBrandIdentity = ['admin', 'director'].includes(normalizedRole);
   const canManageUsers = isSystemAdminOrDirector || Boolean(myPermissions?.manageUsers) || ['admin', 'director', 'deputyDirector', 'manager', 'head_of_department', 'controller'].includes(normalizedRole);
   const canCreateUserAccounts = isSystemAdminOrDirector || Boolean(myPermissions?.createUserAccounts) || normalizedRole === 'hr_admin';
@@ -2059,6 +2062,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                 <div className="mt-6 mb-2 px-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Hệ thống</div>
                 <NavItem icon={<Users />} label="Người dùng" active={activeTab === 'users'} onClick={() => { setActiveTab('users'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(createOnlyUserAccounts ? { id: 0, username: '', name: '', role: 'specialist', title: 'Chuyên viên pháp lý', password: '', practice_areas: '' } : null); setEditingOffice(null); setIsAdding(createOnlyUserAccounts); }} />
                 {canManageUsers && <NavItem icon={<Building2 />} label="Hệ thống văn phòng" active={activeTab === 'offices'} onClick={() => { setActiveTab('offices'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
+                {canManageReleases && <NavItem icon={<History />} label="Phiên bản & cập nhật" active={activeTab === 'releases'} onClick={() => { setActiveTab('releases'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
               </>
             )}
 
@@ -2067,6 +2071,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                 <div className="mt-6 mb-2 px-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Cấu hình</div>
                 {(canManageUsers || canEditContent) && <NavItem icon={<Phone />} label="Quản lý liên hệ" active={activeTab === 'contacts'} onClick={() => { setActiveTab('contacts'); setCmsSubTab('hero'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
                 {(canManageUsers || canEditContent || canManageBrandIdentity) && <NavItem icon={<ImageIcon />} label="Logo & bộ nhận diện thương hiệu" active={activeTab === 'brand'} onClick={() => { setActiveTab('brand'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
+                {canManageCompanyCulture && <NavItem icon={<BookOpen />} label="Văn hóa doanh nghiệp" active={activeTab === 'company_culture'} onClick={() => { setActiveTab('company_culture'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
                 {(canManageUsers || canEditContent) && <NavItem icon={<Settings />} label="Cài đặt" active={activeTab === 'settings'} onClick={() => { setActiveTab('settings'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
               </>
             )}
@@ -5326,8 +5331,10 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                         : cmsLogoSettingsPanel}
                     </section>
                   )}
+                  {activeTab === 'company_culture' && canManageCompanyCulture && <CompanyCultureManager />}
 
 {/* Settings Tab */}
+                  {activeTab === 'releases' && canManageReleases && <AdminReleaseManager />}
                   {activeTab === 'settings' && (canManageUsers || canEditContent) && (
                     <div className="space-y-6">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

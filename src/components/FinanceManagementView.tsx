@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import DateInput from "./DateInput";
 import { PaymentCenterView } from "./PaymentCenterView";
 import { 
   DollarSign, ArrowUpRight, ArrowDownRight, ClipboardList, TrendingUp, 
@@ -1163,8 +1164,7 @@ export default function FinanceManagementView({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">{language === "vi" ? "Ngày giao dịch" : "Transaction Date"}</label>
-                <input
-                  type="date"
+                <DateInput
                   required
                   value={txForm.date}
                   onChange={(e) => setTxForm({ ...txForm, date: e.target.value })}

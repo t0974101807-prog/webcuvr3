@@ -40,6 +40,13 @@ db.prepare("INSERT OR REPLACE INTO role_permissions (role, manageWeb) VALUES ('e
 
 const app = express();
 app.use(express.json());
+app.use((req: any, _res: any, next: () => void) => {
+  if (req.get("x-test-session") === "revoked") {
+    req.session = { user: { id: 999, role: "admin" } };
+    req.sessionID = "revoked-cms-session";
+  }
+  next();
+});
 app.use("/api", cmsRouter);
 app.use("/api/cms", cmsRouter);
 const server = app.listen(0, "127.0.0.1");
@@ -69,6 +76,19 @@ test("public services list excludes unapproved entries", async () => {
   await assertUnapprovedContentIsHidden("services", () => {
     db.prepare("INSERT INTO services (title, is_approved) VALUES (?, 0)").run("CMS_APPROVAL_SENTINEL_services");
   }, "services");
+});
+
+test("revoked session cookies fall back to public approved services", async () => {
+  const marker = "CMS_REVOKED_SESSION_DRAFT";
+  db.prepare("INSERT INTO services (title, is_approved) VALUES (?, 0)").run(marker);
+  const response = await fetch(`${baseUrl}/api/services`, {
+    headers: { "x-test-session": "revoked" },
+  });
+  const rows = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.ok(Array.isArray(rows));
+  assert.equal(JSON.stringify(rows).includes(marker), false);
 });
 
 test("authorized CMS reviewers can still see pending services", async () => {
@@ -158,6 +178,12 @@ test("CMS draft creation, approval, and publication flow is end-to-end", async (
   const publicDrafts = await publicDraftResponse.json();
   assert.equal(JSON.stringify(publicDrafts).includes(title), false);
 
+  const reviewerDraftResponse = await fetch(`${baseUrl}/api/news`, {
+    headers: { authorization: `Bearer ${adminToken}` },
+  });
+  const reviewerDrafts = await reviewerDraftResponse.json();
+  assert.equal(reviewerDrafts.find((item: { id: number }) => item.id === created.id)?.is_approved, 0);
+
   const pendingResponse = await fetch(`${baseUrl}/api/cms/pending-approvals`, {
     headers: { authorization: `Bearer ${adminToken}` },
   });
@@ -173,7 +199,9 @@ test("CMS draft creation, approval, and publication flow is end-to-end", async (
 
   const publicPublishedResponse = await fetch(`${baseUrl}/api/news`);
   const publicPublished = await publicPublishedResponse.json();
-  assert.equal(JSON.stringify(publicPublished).includes(title), true);
+  const publishedItem = publicPublished.find((item: { id: number }) => item.id === created.id);
+  assert.equal(publishedItem?.title, title);
+  assert.equal(publishedItem?.is_approved, 1);
 
   const updateResponse = await fetch(`${baseUrl}/api/news/${created.id}`, {
     method: "PUT",

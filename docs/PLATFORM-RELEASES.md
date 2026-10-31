@@ -24,7 +24,7 @@ The desktop origins `https://tauri.localhost` and `tauri://localhost` are added 
 
 ## Firestore replication
 
-SQLite remains the local application database. Startup replication defaults to the core collections listed in `.env.example`; set `FIRESTORE_STARTUP_SYNC_TABLES` to a comma-separated subset or extension for a deployment. Server-side collection listeners are disabled by default because broad listeners can exhaust Firestore quota; enable them deliberately with `FIRESTORE_REALTIME_SYNC=true` and monitor the quota dashboard.
+SQLite remains the local application database. Startup replication defaults to the core collections listed in `.env.example`; set `FIRESTORE_STARTUP_SYNC_TABLES` to a comma-separated subset or extension for a deployment. Server-side collection listeners are disabled by default. When enabled with `FIRESTORE_REALTIME_SYNC=true`, listeners subscribe only to the explicitly configured `FIRESTORE_STARTUP_SYNC_TABLES`; an unset or empty table list starts no listeners. Review this list carefully because incoming Firestore changes are applied to the matching local SQLite tables, and monitor the quota dashboard.
  
 Empty cloud collections are not bulk-populated from local seed data by default. Set `FIRESTORE_SEED_EMPTY_COLLECTIONS=true` only during a planned initial migration after verifying billing/quota and backups.
 

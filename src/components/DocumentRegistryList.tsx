@@ -1,6 +1,8 @@
 import { Search } from "lucide-react";
+import DateInput from "./DateInput";
 import type { DocumentRegistryItem } from "./DocumentRegistryDetailPanel";
 import { sortDocumentTypesAlphabetically } from "../modules/document_registry/documentRegistryDomain";
+import { formatDateDDMMYYYY } from "../utils/dateFormat";
 
 export type DocumentRegistryFilters = {
   query: string;
@@ -80,8 +82,8 @@ export default function DocumentRegistryList({
           <option value="">Mọi trạng thái</option>{Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
         <div className="flex gap-2">
-          <input aria-label="Từ ngày văn bản" type="date" value={filters.dateFrom} onChange={event => updateFilter("dateFrom", event.target.value)} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-2 text-xs" />
-          <input aria-label="Đến ngày văn bản" type="date" value={filters.dateTo} onChange={event => updateFilter("dateTo", event.target.value)} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-2 text-xs" />
+          <DateInput aria-label="Từ ngày văn bản" value={filters.dateFrom} onChange={event => updateFilter("dateFrom", event.target.value)} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-2 text-xs" />
+          <DateInput aria-label="Đến ngày văn bản" value={filters.dateTo} onChange={event => updateFilter("dateTo", event.target.value)} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-2 text-xs" />
         </div>
       </div>
       <div className="overflow-x-auto">
@@ -93,7 +95,7 @@ export default function DocumentRegistryList({
             {documents.map(document => (
               <tr key={document.id} className="hover:bg-slate-50">
                 <td className="whitespace-nowrap px-4 py-3 font-mono font-semibold text-[var(--color-primary)]">{document.registrationNumber || "—"}</td>
-                <td className="px-4 py-3"><span className="block">{document.documentDate}</span><span className="text-xs text-slate-500">{document.typeName}</span></td>
+                <td className="px-4 py-3"><span className="block">{formatDateDDMMYYYY(document.documentDate) || document.documentDate}</span><span className="text-xs text-slate-500">{document.typeName}</span></td>
                 <td className="max-w-sm px-4 py-3 font-medium text-slate-800">{document.title}</td>
                 <td className="px-4 py-3"><span className="block">{document.caseId || "Văn bản độc lập"}</span><span className="text-xs text-slate-500">{userLabel(users.find(item => Number(item.id) === Number(document.responsibleUserId))) || "Chưa phân công"}</span></td>
                 <td className="whitespace-nowrap px-4 py-3">{statusLabels[document.status] || document.status}</td>

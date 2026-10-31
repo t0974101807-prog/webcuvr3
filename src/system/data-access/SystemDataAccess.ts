@@ -6,6 +6,7 @@ import { ComplianceRepository } from "../../modules/compliance/repositories/Comp
 import { ArbitrationRepository } from "../../modules/arbitration/repositories/ArbitrationRepository";
 import db from "../../db/database";
 import { emitDomainRecordChange } from "../../domain/events/domainRecordEvents";
+import { normalizeBranchName, normalizeRecordBranch } from "../../utils/branch";
 
 export const DOMAINS = ["litigation", "consultation", "representation", "compliance", "arbitration"];
 
@@ -96,7 +97,7 @@ export class SystemDataAccess {
         console.error(`Fault Isolation: Failed to fetch records from domain "${d}"`, err);
       }
     }
-    return all;
+    return all.map(normalizeRecordBranch);
   }
 
   public static getRecordById(id: string): RecordItem | null {
@@ -109,7 +110,7 @@ export class SystemDataAccess {
         else if (d === "compliance") record = ComplianceRepository.getById(id);
         else if (d === "arbitration") record = ArbitrationRepository.getById(id);
         
-        if (record) return record;
+        if (record) return normalizeRecordBranch(record);
       } catch (err) {
         console.error(`Fault Isolation: Failed to getRecordById from domain "${d}"`, err);
       }
@@ -131,7 +132,7 @@ export class SystemDataAccess {
     ) || null;
   }
 
-  public static saveRecord(record: RecordItem): void {
+  public static saveRecord(record: RecordItem, emitChange = true): void {
     const category = record.category || record.practice_area;
     const domain = mapCategoryToDomain(category);
     try {
@@ -152,12 +153,14 @@ export class SystemDataAccess {
       console.warn("Write-through to legacy erp_records table skipped or failed:", e.message);
     }
 
-    emitDomainRecordChange({
-      action: "upsert",
-      domain,
-      id: String(record.id),
-      data: record,
-    });
+    if (emitChange) {
+      emitDomainRecordChange({
+        action: "upsert",
+        domain,
+        id: String(record.id),
+        data: record,
+      });
+    }
   }
 
   public static deleteRecord(id: string): void {
@@ -239,7 +242,7 @@ export class SystemDataAccess {
       }
 
       if (options.branch && options.branch !== "Tất cả" && options.branch !== "All" && options.branch !== "Chọn chi nhánh" && options.branch !== "Select Branch") {
-        if (r.branch !== options.branch) return false;
+        if (normalizeBranchName(r.branch) !== normalizeBranchName(options.branch)) return false;
       }
 
       if (options.mainAssignee && options.mainAssignee !== "Tất cả" && options.mainAssignee !== "All") {

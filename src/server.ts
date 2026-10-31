@@ -13,9 +13,9 @@ import { config } from "./config/env";
 import { createServer } from "http";
 import { Server } from "socket.io";
 import db from "./db/database";
-import { getFirestoreSyncStatus, startRealTimeSync, stopRealTimeSync, syncFromFirestore } from "./db/firestore-sync";
+import { getFirestoreSyncStatus, retryFirestoreSync, startRealTimeSync, stopRealTimeSync, syncFromFirestore } from "./db/firestore-sync";
 import { getAiRuntimeStatus } from "./modules/ai/ai.gateway";
-import { getHealthInfoStatus, isDatabaseReady } from "./modules/system/healthInfoStatus";
+import { getHealthInfoStatus } from "./modules/system/healthInfoStatus";
 import { mqttTransport } from "./modules/iot/mqttTransport";
 import { runMigration } from "./db/migration";
 import { RequestTracker } from "./middleware/RequestTracker";
@@ -33,6 +33,7 @@ import { AuthService } from "./modules/auth/auth.service";
 import usersRoutes from "./modules/users/users.routes";
 import clientsRoutes from "./modules/clients/clients.routes";
 import casesRoutes from "./modules/cases/cases.routes";
+import caseAssignmentRoutes from "./modules/cases/caseAssignment.routes";
 import documentsRoutes from "./modules/documents/documents.routes";
 import cmsRoutes from "./modules/cms/cms.routes";
 import payrollRoutes from "./modules/payroll/payroll.routes";
@@ -46,6 +47,7 @@ import callsRoutes from "./modules/calls/calls.routes";
 import paymentRoutes from "./modules/payment/payment.routes";
 import hrmRoutes from "./modules/hrm/hrm.routes";
 import iotRoutes from "./modules/iot/iot.routes";
+import trashRoutes from "./modules/trash/trash.routes";
 import { cleanupExpiredPersonTracks } from "./modules/iot/personTracking.routes";
 import gatewayRoutes from "./modules/api_gateway/gateway.routes";
 import telephonyRoutes from "./controllers/telephony.controller";
@@ -54,11 +56,12 @@ import { startMeetingAppointmentScheduler } from "./modules/VideoMeeting/meeting
 import documentRegistryRoutes from "./modules/document_registry/documentRegistry.routes";
 import { setPaymentSocketServer } from "./modules/payment/payment.socket";
 import { TrashService } from "./services/trash.service";
-import { retryFirestoreSync } from "./db/firestore-sync";
 import { domainRecordEvents } from "./domain/events/domainRecordEvents";
+import { verifyDatabaseReadiness } from "./utils/databaseReadiness";
 import { startEventReminderScheduler } from "./services/EventReminderScheduler";
 import { isPublicUploadPath, NAS_STORAGE_PATH } from "./utils/file";
 import { isAllowedCorsOrigin } from "./config/cors";
+import { getLocalOriginRedirect } from "./config/localOrigin";
 
 const app = express();
 let initializationState: "initializing" | "ready" | "degraded" | "failed" = "initializing";
@@ -101,6 +104,77 @@ TrashService.setSocketServer(io);
 startEventReminderScheduler(io);
 startMeetingAppointmentScheduler(io);
 
+const firestoreCmsTables = new Set([
+  "services",
+  "legal_services",
+  "team",
+  "recruitment",
+  "recruitment_benefits",
+  "recruitment_process",
+  "news",
+  "legal_forms",
+  "judgments",
+  "precedents",
+  "testimonials",
+  "offices",
+  "legal_documents"
+]);
+const firestoreFinanceTables = new Set([
+  "finance_transactions",
+  "company_assets",
+  "company_debts",
+  "tax_reports",
+  "budget_plans",
+  "salary_payment_orders",
+  "payments",
+  "payment_schedules",
+  "payment_transactions",
+  "payment_events",
+  "receipts",
+  "payrolls",
+  "monthly_payrolls",
+  "hr_payrolls"
+]);
+
+const notifyFirestoreChange = (tableName: string, action: "upsert" | "delete") => {
+  io.emit("firestore_data_updated", {
+    table: tableName,
+    action,
+    timestamp: new Date().toISOString()
+  });
+  if (firestoreCmsTables.has(tableName)) {
+    io.emit("cms_updated", { type: tableName, method: "SYNC" });
+    if (tableName === "offices") io.emit("offices_updated");
+  }
+  if (tableName === "users" || tableName === "clients") {
+    io.emit("users_updated");
+    if (tableName === "clients") io.emit("clients_updated");
+  }
+  if (tableName === "contact_settings" || tableName === "settings") {
+    io.emit("settings_updated");
+  }
+  if (tableName === "legal_documents") io.emit("legal_docs_updated");
+  if (tableName === "system_events" || tableName === "court_schedule") {
+    io.emit("events_updated", { action: "sync" });
+  }
+  if (tableName === "system_notifications") {
+    io.emit("notifications_updated", { action: "sync" });
+  }
+  if (tableName === "recycle_bin") {
+    io.emit("recycle_bin_updated", { action: "sync" });
+  }
+  if (firestoreFinanceTables.has(tableName)) {
+    io.emit("finance_updated");
+    if (tableName === "payrolls" || tableName === "monthly_payrolls" || tableName === "hr_payrolls") {
+      io.emit("payroll_updated");
+    }
+  }
+  if (tableName === "voip_calls") io.emit("call_log_updated");
+  if (tableName.startsWith("hr_")) {
+    io.emit("hrm_updated", { path: tableName, timestamp: new Date().toISOString() });
+  }
+};
+
 domainRecordEvents.on("changed", (change) => {
   if (change.action === "upsert") {
     io.to("authenticated_users").emit("erp_record_updated");
@@ -110,6 +184,14 @@ domainRecordEvents.on("changed", (change) => {
 });
 
 const PORT = config.PORT;
+const localCanonicalOrigin = process.env.LOCAL_CANONICAL_ORIGIN;
+if (config.NODE_ENV !== "production" && localCanonicalOrigin === `http://localhost:${PORT}`) {
+  app.use((req, res, next) => {
+    const redirect = getLocalOriginRedirect(req.get("host"), req.originalUrl, PORT);
+    if (redirect) return res.redirect(308, redirect);
+    return next();
+  });
+}
 
 /* SYSTEM & SECURITY LOGS */
 export const systemLogs: { timestamp: string; ip: string; url: string; reason: string; action: string; resolution: string }[] = [];
@@ -282,20 +364,17 @@ app.get("/health/live", (req, res) => {
 app.get("/health/ready", (req, res) => {
   // Readiness probe: checks core database availability
   try {
-    const isDbAlive = isDatabaseReady(() => db.prepare("SELECT 1 AS ready").get());
-    if (isDbAlive) {
-      return res.status(200).json({
-        status: initializationState,
-        database: "connected",
-        firestore: getFirestoreSyncStatus(),
-        mqtt: mqttTransport.getStatus(),
-        memory: process.memoryUsage().heapUsed 
-      });
-    }
-    return res.status(503).json({ status: "degraded", error: "Database not ready" });
+    verifyDatabaseReadiness(db);
+    return res.status(200).json({
+      status: initializationState,
+      database: "connected",
+      firestore: getFirestoreSyncStatus(),
+      mqtt: mqttTransport.getStatus(),
+      memory: process.memoryUsage().heapUsed
+    });
   } catch (error) {
     console.error("[Health] Readiness check failed:", error);
-    return res.status(503).json({ status: "degraded", error: "Health check unavailable" });
+    return res.status(503).json({ status: "degraded", error: "Database not ready" });
   }
 });
 app.get("/health/info", (req, res) => {
@@ -337,6 +416,7 @@ app.use("/api", authRoutes);
 app.use("/api", usersRoutes);
 app.use("/api", clientsRoutes);
 app.use("/api", casesRoutes);
+app.use("/api/case-assignments", caseAssignmentRoutes);
 app.use("/api", documentsRoutes);
 app.use("/api", cmsRoutes);
 app.use("/api/cms", cmsRoutes);
@@ -347,6 +427,7 @@ app.use("/public-ai", aiRoutes);
 app.use("/api", permissionsRoutes);
 app.use("/api/legal_documents", legalDocumentsRoutes);
 app.use("/api/system", systemRoutes);
+app.use("/api/trash", trashRoutes);
 app.use("/api/finance", financeRoutes);
 app.use("/api/calls", callsRoutes);
 app.use("/api/payment", paymentRoutes);
@@ -834,10 +915,10 @@ async function startServer() {
         TrashService.cleanupExpired(30).catch((err) => console.error("Scheduled trash cleanup failed:", err));
       }, 60 * 60 * 1000));
       backgroundIntervals.push(setInterval(() => {
-        retryFirestoreSync().catch((err) => console.error("Scheduled Firestore retry failed:", err));
+        retryFirestoreSync(notifyFirestoreChange).catch((err) => console.error("Scheduled Firestore retry failed:", err));
       }, 5 * 60 * 1000));
       try {
-        startRealTimeSync();
+        startRealTimeSync(notifyFirestoreChange);
       } catch (errSync) {
         console.error("Failed to start server-side real-time sync listeners:", errSync);
       }

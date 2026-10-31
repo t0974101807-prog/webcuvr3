@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
+import DateInput from "./DateInput";
 import { fetchApi } from "../utils/api";
 import {
   DEFAULT_BLACKLIST_KEYWORDS,
@@ -5482,8 +5483,7 @@ function SupervisionDashboardForUserScope({
 
               <div className="flex flex-col gap-1.5">
                 <label className="font-bold">{language === "vi" ? "Hạn chót hoàn thành (SLA Due Date)" : "SLA Due Date"}</label>
-                <input
-                  type="date"
+                <DateInput
                   value={newStageDueDate}
                   onChange={(e) => setNewStageDueDate(e.target.value)}
                   className="px-3.5 py-2.5 border border-slate-200 focus:outline-none focus:border-slate-400 rounded-xl"

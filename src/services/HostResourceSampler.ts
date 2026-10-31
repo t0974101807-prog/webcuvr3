@@ -2,6 +2,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveSqliteDatabasePath } from "../utils/sqliteDatabasePath";
+
+export { resolveSqliteDatabasePath } from "../utils/sqliteDatabasePath";
 
 interface CpuSnapshot {
   total: number;
@@ -30,12 +33,6 @@ export interface HostResourceSnapshot {
   networkOutMbps: number | null;
   networkSource: string | null;
   databaseFileBytes: number | null;
-}
-
-export function resolveSqliteDatabasePath(environment: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): string {
-  const dataDir = environment.SQLITE_DATA_DIR
-    || (environment.NODE_ENV === "production" ? "/tmp/data" : cwd);
-  return path.resolve(cwd, environment.SQLITE_DB_PATH || path.join(dataDir, "lawfirm.db"));
 }
 
 function readCpuSnapshot(): CpuSnapshot {
