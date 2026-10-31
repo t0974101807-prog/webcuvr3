@@ -853,7 +853,7 @@ async function startServer() {
         console.error("CRITICAL: Legacy data migration failed; API startup remains blocked.", migrationError);
         return;
       }
-      if (migrationResult.status === "degraded") {
+      if (migrationResult?.status === "degraded") {
         migrationIssue = migrationResult.reason;
       }
       initializationState = firestoreSyncIssue || migrationIssue ? "degraded" : "ready";
