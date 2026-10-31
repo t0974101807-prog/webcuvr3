@@ -50,3 +50,34 @@ export const createUniqueSystemId = (
   }
   throw new Error("Could not generate a unique 10-digit system ID.");
 };
+
+export const resolveRecordIdentityForSave = (
+  records: Array<Record<string, unknown>>,
+  existingRecord: Record<string, unknown> | null,
+  requestedSystemId?: unknown,
+  createCandidate?: () => string,
+): { id: string; systemId: string } => {
+  const existingId = String(existingRecord?.id ?? "").trim();
+  const otherRecords = existingRecord
+    ? records.filter((record) => String(record.id ?? "") !== existingId)
+    : records;
+  const usedIds = new Set(
+    otherRecords.flatMap((record) => [record.systemId, record.system_id, record.id])
+      .map((value) => String(value ?? "").trim())
+      .filter(isCanonicalSystemId),
+  );
+  const candidates = [
+    existingRecord?.systemId,
+    requestedSystemId,
+    existingRecord?.id,
+  ];
+  const systemId = candidates
+    .map((value) => String(value ?? "").trim())
+    .find((value) => isCanonicalSystemId(value) && !usedIds.has(value))
+    || createUniqueSystemId(otherRecords, createCandidate);
+
+  return {
+    id: existingRecord ? existingId || systemId : systemId,
+    systemId,
+  };
+};

@@ -257,7 +257,13 @@ export interface McpTool {
 }
 
 async function executeRelayCommand(deviceId: unknown, pin: unknown, state: unknown) {
-  if (typeof deviceId !== "string" || typeof pin !== "number" || !Number.isInteger(pin) || pin < 0) {
+  if (
+    typeof deviceId !== "string"
+    || typeof pin !== "number"
+    || !Number.isSafeInteger(pin)
+    || pin < 0
+    || pin > 999
+  ) {
     return { success: false, status: "INVALID_RELAY_COMMAND", message: "Thiết bị và chân GPIO không hợp lệ." };
   }
   const requestedState = typeof state === "string" ? state.toUpperCase() : "";

@@ -5,6 +5,13 @@ export function formatLocalDateISO(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+export function formatDateDDMMYYYY(value: string): string {
+  const isoDate = normalizeDateOnly(value) || normalizeDateOnly(value.slice(0, 10));
+  if (!isoDate) return "";
+  const [year, month, day] = isoDate.split("-");
+  return `${day}/${month}/${year}`;
+}
+
 export function parseLocalDate(value: string): Date {
   const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!dateOnly) return new Date(value);

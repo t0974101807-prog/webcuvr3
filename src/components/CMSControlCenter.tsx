@@ -34,6 +34,7 @@ import {
   YAxis,
 } from "recharts";
 import { fetchApi } from "../utils/api";
+import { getCmsPublicationStatus } from "../utils/cmsPublicationStatus";
 import DashboardWidget from "./DashboardWidget";
 
 interface CMSControlCenterProps {
@@ -56,6 +57,7 @@ const contentLabels: Record<string, string> = {
   team: "Đội ngũ",
   recruitment: "Tuyển dụng",
 };
+const publicListingContentTypes = new Set(["legalServices", "team", "recruitment"]);
 
 export default function CMSControlCenter({ language = "vi" }: CMSControlCenterProps) {
   const [refreshing, setRefreshing] = useState(false);
@@ -116,11 +118,15 @@ export default function CMSControlCenter({ language = "vi" }: CMSControlCenterPr
     .sort((a: any, b: any) => String(b.updated_at || b.created_at || b.date || "").localeCompare(String(a.updated_at || a.created_at || a.date || "")))
     .slice(0, 6);
 
-  const publishedCount = Object.values(content.data).flat().filter((row: any) => {
-    const status = String(row.status || row.publish_status || row.state || "").toLowerCase();
-    return ["published", "đã xuất bản", "published"].some((value) => status.includes(value));
-  }).length;
-  const draftCount = Object.values(content.data).flat().filter((row: any) => String(row.status || row.publish_status || row.state || "").toLowerCase().includes("draft")).length;
+  const contentRows = Object.entries(content.data).flatMap(([type, rows]) => rows.map(row => ({
+    row,
+    status: getCmsPublicationStatus(row, publicListingContentTypes.has(type)),
+  })));
+  const publicationStatusCount = contentRows.filter(item => item.status !== "unknown").length;
+  const publishedCount = contentRows.filter(item => item.status === "published").length;
+  const draftCount = contentRows.filter(item => item.status === "draft").length;
+  const pendingReviewCount = contentRows.filter(item => item.status === "pending").length;
+  const unknownStatusCount = contentRows.filter(item => item.status === "unknown").length;
   const contentTotal = Object.values(content.data).reduce((total, rows) => total + rows.length, 0);
   const publicationRate = contentTotal ? Math.round((publishedCount / contentTotal) * 100) : 0;
   const visitorCount = Number(summary.totalVisitorsThisMonth || 0);
@@ -133,11 +139,12 @@ export default function CMSControlCenter({ language = "vi" }: CMSControlCenterPr
     return hasLiveMetrics ? "0" : emptyLabel;
   };
   const formatWorkflowValue = (value: number) => (value > 0 ? value.toLocaleString("vi-VN") : "Chưa có");
-  const getContentStatus = (row: any) => {
-    const rawStatus = String(row.status || row.publish_status || row.state || "").toLowerCase();
-    if (rawStatus.includes("publish") || rawStatus.includes("xuất bản")) return { label: "Đã xuất bản", className: "bg-emerald-50 text-emerald-700 border-emerald-100" };
-    if (rawStatus.includes("draft") || rawStatus.includes("nháp")) return { label: "Bản nháp", className: "bg-amber-50 text-amber-700 border-amber-100" };
-    return { label: row.status || "Đang quản lý", className: "bg-slate-50 text-slate-600 border-slate-200" };
+  const getContentStatus = (row: any, publiclyVisibleByDefault = false) => {
+    const status = getCmsPublicationStatus(row, publiclyVisibleByDefault);
+    if (status === "published") return { label: "Đã xuất bản", className: "bg-emerald-50 text-emerald-700 border-emerald-100" };
+    if (status === "draft") return { label: "Bản nháp", className: "bg-amber-50 text-amber-700 border-amber-100" };
+    if (status === "pending") return { label: "Chờ phê duyệt", className: "bg-amber-50 text-amber-700 border-amber-100" };
+    return { label: "Chưa có trạng thái", className: "bg-slate-50 text-slate-600 border-slate-200" };
   };
   const formatContentDate = (row: any) => {
     const rawDate = row.updated_at || row.created_at || row.date;
@@ -147,18 +154,22 @@ export default function CMSControlCenter({ language = "vi" }: CMSControlCenterPr
   };
   const contentHealth = Object.entries(contentLabels).map(([key, label]) => {
     const rows = content.data[key] || [];
-    const published = rows.filter((row: any) => getContentStatus(row).label === "Đã xuất bản").length;
-    return { key, label, total: rows.length, published, percentage: rows.length ? Math.round((published / rows.length) * 100) : 0 };
+    const statuses = rows.map(row => getCmsPublicationStatus(row, publicListingContentTypes.has(key)));
+    const tracked = statuses.filter(status => status !== "unknown").length;
+    const published = statuses.filter(status => status === "published").length;
+    return { key, label, total: rows.length, tracked, published, percentage: tracked ? Math.round((published / tracked) * 100) : 0 };
   });
   const workflowChecks = [
-    { label: "Nội dung đã xuất bản", value: `${publishedCount}/${contentTotal}`, complete: contentTotal > 0 && publishedCount === contentTotal, icon: CheckCircle2 },
+    { label: "Nội dung đã xuất bản", value: `${publishedCount}/${contentTotal} đã xuất bản`, complete: contentTotal > 0 && publicationStatusCount === contentTotal && publishedCount === contentTotal, icon: CheckCircle2 },
     { label: "Bản nháp cần hoàn thiện", value: draftCount > 0 ? draftCount : "Chưa có", complete: draftCount === 0, icon: BookOpen },
+    { label: "Nội dung chờ phê duyệt", value: pendingReviewCount > 0 ? pendingReviewCount : "Chưa có", complete: pendingReviewCount === 0, icon: AlertCircle },
+    { label: "Nội dung chưa rõ trạng thái", value: unknownStatusCount > 0 ? unknownStatusCount : "Chưa có", complete: unknownStatusCount === 0, icon: AlertCircle },
     { label: "Tin nhắn đang chờ xử lý", value: Number(summary.unreadMessages || 0) > 0 ? Number(summary.unreadMessages || 0) : "Chưa có", complete: Number(summary.unreadMessages || 0) === 0, icon: MessageSquare },
   ];
 
   const kpis = [
-    { label: "Tổng nội dung", value: contentTotal, icon: FileText, tone: "text-slate-900", note: "Từ các nguồn CMS hiện có" },
-    { label: "Đã xuất bản", value: publishedCount, icon: CheckCircle2, tone: "text-emerald-700", note: "Theo trạng thái thực tế" },
+    { label: "Tổng nội dung", value: contentTotal, icon: FileText, tone: "text-slate-900", note: "Tin tức, lĩnh vực, dịch vụ, đội ngũ và tuyển dụng" },
+    { label: "Đã xuất bản", value: publishedCount, icon: CheckCircle2, tone: "text-emerald-700", note: unknownStatusCount ? `${unknownStatusCount} nội dung chưa xác định trạng thái` : "Theo trạng thái thực tế" },
     { label: "Bản nháp", value: draftCount, icon: BookOpen, tone: "text-amber-700", note: "Cần hoàn thiện nếu có" },
     { label: "Tin nhắn chưa đọc", value: Number(summary.unreadMessages || 0), icon: Bell, tone: "text-rose-700", note: "Từ hệ thống tin nhắn" },
   ];
@@ -178,7 +189,7 @@ export default function CMSControlCenter({ language = "vi" }: CMSControlCenterPr
             <LayoutDashboard size={12} /> CMS Control Center
           </span>
           <h2 className="text-2xl font-extrabold text-primary-token tracking-tight">Trung tâm điều hành nội dung</h2>
-          <p className="text-sm text-secondary-token mt-1">Quản lý nội dung website, xuất bản và tương tác theo dữ liệu thực tế.</p>
+          <p className="text-sm text-secondary-token mt-1">Quản lý tin tức, lĩnh vực, dịch vụ, đội ngũ, tuyển dụng và tương tác theo dữ liệu thực tế.</p>
         </div>
         <div className="flex items-center gap-3">
           <span className="text-xs font-semibold text-slate-500">Tháng {new Date().getMonth() + 1}/{new Date().getFullYear()}</span>
@@ -203,7 +214,7 @@ export default function CMSControlCenter({ language = "vi" }: CMSControlCenterPr
 
       <section className="grid grid-cols-1 md:grid-cols-3 gap-3">
         {[
-          { label: "Tỷ lệ xuất bản", value: `${publicationRate}%`, detail: `${publishedCount} nội dung đã xuất bản`, icon: Target, color: "text-blue-700", bar: "bg-blue-600", progress: publicationRate },
+          { label: "Tỷ lệ xuất bản", value: contentTotal ? `${publicationRate}%` : "Chưa có dữ liệu", detail: `${publishedCount}/${contentTotal} nội dung xác nhận đã xuất bản${unknownStatusCount ? ` · ${unknownStatusCount} chưa rõ trạng thái` : ""}`, icon: Target, color: "text-blue-700", bar: "bg-blue-600", progress: publicationRate },
           { label: "Mức tương tác", value: `${engagementRate}%`, detail: `${chatCount.toLocaleString("vi-VN")} chat / ${visitorCount.toLocaleString("vi-VN")} khách`, icon: TrendingUp, color: "text-emerald-700", bar: "bg-emerald-500", progress: Math.min(engagementRate, 100) },
           { label: "Lượt xem mỗi khách", value: visitorCount ? (pageViewCount / visitorCount).toFixed(1) : "0", detail: `${pageViewCount.toLocaleString("vi-VN")} lượt xem trong tháng`, icon: Eye, color: "text-violet-700", bar: "bg-violet-500", progress: Math.min(visitorCount ? (pageViewCount / visitorCount) * 10 : 0, 100) },
         ].map(({ label, value, detail, icon: Icon, color, bar, progress }) => (
@@ -224,7 +235,7 @@ export default function CMSControlCenter({ language = "vi" }: CMSControlCenterPr
         </div>
         <div className="surface-panel surface-border border rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between mb-4"><div><h3 className="font-bold text-lg text-slate-900">Sức khỏe nội dung</h3><p className="text-xs text-slate-500 mt-1">Mức hoàn thiện theo từng nhóm CMS.</p></div><Sparkles size={18} className="text-amber-500" /></div>
-          <div className="space-y-4">{contentHealth.map(({ key, label, total, published, percentage }) => <div key={key}><div className="flex items-center justify-between mb-1.5"><span className="text-sm font-semibold text-slate-700">{label}</span><span className="text-xs font-bold text-slate-500">{published}/{total}</span></div><div className="h-2 bg-slate-100 rounded-full overflow-hidden"><div className={`h-full rounded-full ${percentage >= 80 ? "bg-emerald-500" : percentage > 0 ? "bg-amber-500" : "bg-slate-300"}`} style={{ width: `${percentage}%` }} /></div></div>)}</div>
+          <div className="space-y-4">{contentHealth.map(({ key, label, total, tracked, published, percentage }) => <div key={key}><div className="flex items-center justify-between mb-1.5"><span className="text-sm font-semibold text-slate-700">{label}</span><span className="text-xs font-bold text-slate-500">{tracked ? `${published}/${tracked}` : "Chưa có trạng thái"}</span></div><div className="h-2 bg-slate-100 rounded-full overflow-hidden"><div className={`h-full rounded-full ${percentage >= 80 ? "bg-emerald-500" : percentage > 0 ? "bg-amber-500" : "bg-slate-300"}`} style={{ width: `${percentage}%` }} /></div>{tracked < total && <p className="mt-1 text-[11px] text-slate-400">{tracked}/{total} nội dung có trạng thái</p>}</div>)}</div>
         </div>
       </section>
 
@@ -232,11 +243,11 @@ export default function CMSControlCenter({ language = "vi" }: CMSControlCenterPr
         <div className="surface-panel surface-border border rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between mb-4"><div><h3 className="font-bold text-lg text-slate-900">Trạng thái vận hành</h3><p className="text-xs text-slate-500 mt-1">Các việc cần kiểm tra trước khi kết thúc ngày.</p></div><ListChecks size={18} className="text-emerald-600" /></div>
           <div className="space-y-2.5">{workflowChecks.map(({ label, value, complete, icon: Icon }) => <div key={label} className={`flex items-center justify-between gap-3 p-3 rounded-xl border ${complete ? "bg-emerald-50/60 border-emerald-100" : "bg-amber-50/70 border-amber-100"}`}><div className="flex items-center gap-3"><Icon size={17} className={complete ? "text-emerald-600" : "text-amber-600"} /><span className="text-sm font-semibold text-slate-700">{label}</span></div><span className={`text-sm font-black ${complete ? "text-emerald-700" : "text-amber-700"}`}>{value}</span></div>)}</div>
-          <div className="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-start gap-3"><ShieldCheck size={17} className="text-blue-600 mt-0.5 shrink-0" /><p className="text-xs leading-relaxed text-slate-600">Dashboard chỉ tổng hợp dữ liệu CMS đã ghi nhận. Các số liệu chưa có nguồn sẽ được hiển thị là 0 hoặc trạng thái trống.</p></div>
+          <div className="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-100 flex items-start gap-3"><ShieldCheck size={17} className="text-blue-600 mt-0.5 shrink-0" /><p className="text-xs leading-relaxed text-slate-600">Chỉ số xuất bản dựa trên trạng thái phê duyệt hoặc khả năng hiển thị công khai của tin tức, lĩnh vực, dịch vụ, đội ngũ và tuyển dụng. Văn hóa doanh nghiệp, biểu mẫu và quy chế nội bộ chưa nằm trong phạm vi thống kê này.</p></div>
         </div>
         <div className="surface-panel surface-border border rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between mb-4"><div><h3 className="font-bold text-lg text-slate-900">Dòng nội dung mới nhất</h3><p className="text-xs text-slate-500 mt-1">Theo dõi nhanh bản ghi vừa cập nhật trong CMS.</p></div><ArrowUpRight size={18} className="text-[var(--color-primary)]" /></div>
-          {recentContent.length ? <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr className="text-[10px] uppercase tracking-wide text-slate-400 border-b border-slate-100"><th className="pb-2 font-bold">Nội dung</th><th className="pb-2 font-bold">Nhóm</th><th className="pb-2 font-bold">Trạng thái</th><th className="pb-2 font-bold text-right">Ngày</th></tr></thead><tbody>{recentContent.map((item, index) => { const status = getContentStatus(item); return <tr key={`${item.id || index}-detail`} className="border-b last:border-0 border-slate-50"><td className="py-3 pr-3"><div className="max-w-[230px] truncate text-sm font-semibold text-slate-700">{item.title || item.name || "Nội dung không có tiêu đề"}</div></td><td className="py-3 pr-3 text-xs text-slate-500">{contentLabels[item.contentType] || item.contentType}</td><td className="py-3 pr-3"><span className={`inline-flex px-2 py-1 rounded-full border text-[10px] font-bold whitespace-nowrap ${status.className}`}>{status.label}</span></td><td className="py-3 text-right text-xs text-slate-400 whitespace-nowrap">{formatContentDate(item)}</td></tr>; })}</tbody></table></div> : <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 text-sm text-slate-500">Chưa phát sinh nội dung gần đây.</div>}
+          {recentContent.length ? <div className="overflow-x-auto"><table className="w-full text-left"><thead><tr className="text-[10px] uppercase tracking-wide text-slate-400 border-b border-slate-100"><th className="pb-2 font-bold">Nội dung</th><th className="pb-2 font-bold">Nhóm</th><th className="pb-2 font-bold">Trạng thái</th><th className="pb-2 font-bold text-right">Ngày</th></tr></thead><tbody>{recentContent.map((item, index) => { const status = getContentStatus(item, publicListingContentTypes.has(item.contentType)); return <tr key={`${item.id || index}-detail`} className="border-b last:border-0 border-slate-50"><td className="py-3 pr-3"><div className="max-w-[230px] truncate text-sm font-semibold text-slate-700">{item.title || item.name || "Nội dung không có tiêu đề"}</div></td><td className="py-3 pr-3 text-xs text-slate-500">{contentLabels[item.contentType] || item.contentType}</td><td className="py-3 pr-3"><span className={`inline-flex px-2 py-1 rounded-full border text-[10px] font-bold whitespace-nowrap ${status.className}`}>{status.label}</span></td><td className="py-3 text-right text-xs text-slate-400 whitespace-nowrap">{formatContentDate(item)}</td></tr>; })}</tbody></table></div> : <div className="p-4 rounded-xl bg-slate-50 border border-slate-100 text-sm text-slate-500">Chưa phát sinh nội dung gần đây.</div>}
         </div>
       </section>
 

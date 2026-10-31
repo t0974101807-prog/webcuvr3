@@ -125,3 +125,28 @@ test("fetchApi preserves an explicit credentials policy", async () => {
 
   assert.equal(credentials, "omit");
 });
+
+test("auth status requests without a bearer token still use the session cookie", async () => {
+  const values = new Map<string, string>();
+  let credentials: RequestCredentials | undefined;
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => values.get(key) ?? null,
+      removeItem: (key: string) => values.delete(key),
+    },
+  });
+  globalThis.fetch = async (_input, init) => {
+    credentials = init?.credentials;
+    return new Response(JSON.stringify({ success: true, user: { id: 7 } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+
+  const response = await fetchApi("/api/auth/me");
+
+  assert.equal(credentials, "include");
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { success: true, user: { id: 7 } });
+});

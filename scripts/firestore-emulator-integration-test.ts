@@ -12,6 +12,7 @@ process.env.SQLITE_DATA_DIR = path.join(tempDir, "data");
 process.env.GCLOUD_PROJECT = "demo-anh-duong-rbac";
 process.env.FIRESTORE_INITIAL_LOCAL_UPLOAD = "false";
 process.env.FIRESTORE_STARTUP_SYNC_DIRECTION = "firestore_to_sqlite";
+process.env.FIRESTORE_STARTUP_SYNC_TABLES = "cases";
 process.env.FIRESTORE_OUTBOUND_SYNC = "true";
 process.env.FIRESTORE_REALTIME_SYNC = "true";
 
