@@ -830,12 +830,12 @@ async function startServer() {
 
     const startBackgroundMaintenance = () => {
       TrashService.cleanupExpired(30).catch((err) => console.error("Initial trash cleanup failed:", err));
-      setInterval(() => {
+      backgroundIntervals.push(setInterval(() => {
         TrashService.cleanupExpired(30).catch((err) => console.error("Scheduled trash cleanup failed:", err));
-      }, 60 * 60 * 1000);
-      setInterval(() => {
+      }, 60 * 60 * 1000));
+      backgroundIntervals.push(setInterval(() => {
         retryFirestoreSync().catch((err) => console.error("Scheduled Firestore retry failed:", err));
-      }, 5 * 60 * 1000);
+      }, 5 * 60 * 1000));
       try {
         startRealTimeSync();
       } catch (errSync) {
@@ -862,36 +862,16 @@ async function startServer() {
 
     // Start background work only after the server has successfully bound its port.
     syncFromFirestore()
-      .then(() => {
-        runMigration();
-        TrashService.cleanupExpired(30).catch((err) => console.error("Initial trash cleanup failed:", err));
-        backgroundIntervals.push(setInterval(() => {
-          TrashService.cleanupExpired(30).catch((err) => console.error("Scheduled trash cleanup failed:", err));
-        }, 60 * 60 * 1000));
-        backgroundIntervals.push(setInterval(() => {
-          retryFirestoreSync().catch((err) => console.error("Scheduled Firestore retry failed:", err));
-        }, 5 * 60 * 1000));
-        try {
-          startRealTimeSync();
-        } catch (errSync) {
-          console.error("Failed to start server-side real-time sync listeners:", errSync);
+      .then((result) => {
+        if (result.status === "local-fallback" && getFirestoreSyncStatus().startupImportEnabled) {
+          firestoreSyncIssue = result.reason;
         }
+        completeStartup();
       })
       .catch((err) => {
         console.error("Failed to sync from Firestore on startup:", err);
-        runMigration();
-        TrashService.cleanupExpired(30).catch((cleanupErr) => console.error("Initial trash cleanup failed:", cleanupErr));
-        backgroundIntervals.push(setInterval(() => {
-          TrashService.cleanupExpired(30).catch((cleanupErr) => console.error("Scheduled trash cleanup failed:", cleanupErr));
-        }, 60 * 60 * 1000));
-        backgroundIntervals.push(setInterval(() => {
-          retryFirestoreSync().catch((retryErr) => console.error("Scheduled Firestore retry failed:", retryErr));
-        }, 5 * 60 * 1000));
-        try {
-          startRealTimeSync();
-        } catch (errSync) {
-          console.error("Failed to start server-side real-time sync listeners after error:", errSync);
-        }
+        firestoreSyncIssue = "Firestore startup synchronization failed.";
+        completeStartup();
       });
 
     try {
