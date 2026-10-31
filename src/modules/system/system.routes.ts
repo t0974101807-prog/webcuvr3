@@ -16,16 +16,143 @@ import { SystemDataAccess } from "../../system/data-access/SystemDataAccess";
 import { countRecentTimestampedEvents, getDashboardStatsRecords, isNewDeviceLoginAudit, isOnLocalDay, summarizeDashboardRecords } from "./dashboardStats";
 import { hostResourceSampler, resolveSqliteDatabasePath } from "../../services/HostResourceSampler";
 import { DEFAULT_BRAND_IDENTITY, normalizeBrandIdentity } from "../../utils/brandIdentity";
+import {
+  DEFAULT_COMPANY_CULTURE,
+  normalizeCompanyCulture,
+  toPublicCompanyCulture,
+  validateCompanyCultureWorkflow,
+  type CompanyCultureData,
+  type CompanyCultureRevision,
+  type CompanyCultureRevisionChange,
+} from "../../utils/companyCulture";
 import qaEvaluationRoutes from "./qa.routes";
 import { isFirestoreManualSyncEnabled } from "../../db/firestoreSyncPolicy";
 import { filterGlobalSearchRecords, searchLegacyCases, searchLegacyFiles } from "./globalSearchAccess";
 import { requireAuditLogAccess, requireInternalAuditLogWrite, requireInternalRoleAccess } from "../cases/auditLogAccess";
 import { requireSystemMonitorAccess } from "./systemAccess";
 import { isValidPrometheusBearerToken, renderPrometheusProcessMetrics } from "./prometheusMetrics";
+import { compareVersions, parseGitHubReleases, validateGitHubRepository } from "./releaseManagement";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 const router = Router();
 const firestoreDb = getAdminFirestore();
 router.use(qaEvaluationRoutes);
+
+function loadCompanyCulture() {
+  const stored = db.prepare("SELECT value FROM settings WHERE key = ?").get("company_culture") as { value?: string } | undefined;
+  return stored?.value
+    ? normalizeCompanyCulture(JSON.parse(stored.value), { validateWorkflow: false })
+    : normalizeCompanyCulture(DEFAULT_COMPANY_CULTURE, { validateWorkflow: false });
+}
+
+function loadCompanyCultureHistory(): CompanyCultureRevision[] {
+  const stored = db.prepare("SELECT value FROM settings WHERE key = ?").get("company_culture_history") as { value?: string } | undefined;
+  if (!stored?.value) return [];
+  const history = JSON.parse(stored.value);
+  if (!Array.isArray(history)) throw new Error("Lịch sử bộ văn hóa doanh nghiệp không hợp lệ.");
+  return history as CompanyCultureRevision[];
+}
+
+function compareCultureItems(
+  category: string,
+  previous: Array<{ id?: string; code?: string; title?: string }>,
+  next: Array<{ id?: string; code?: string; title?: string }>,
+): CompanyCultureRevisionChange[] {
+  const previousById = new Map(previous.map(item => [item.id || item.code || "", item]));
+  const nextById = new Map(next.map(item => [item.id || item.code || "", item]));
+  const ids = new Set([...previousById.keys(), ...nextById.keys()]);
+  return [...ids].flatMap(id => {
+    const before = previousById.get(id);
+    const after = nextById.get(id);
+    if (JSON.stringify(before) === JSON.stringify(after)) return [];
+    return [{
+      category,
+      code: id,
+      label: after?.title || before?.title || id,
+      before: before ? JSON.stringify(before) : "",
+      after: after ? JSON.stringify(after) : "",
+    }];
+  });
+}
+
+function getCompanyCultureChanges(previous: CompanyCultureData, next: CompanyCultureData): CompanyCultureRevisionChange[] {
+  const changes: CompanyCultureRevisionChange[] = [];
+  if (previous.title !== next.title) {
+    changes.push({ category: "Thông tin chung", code: "title", label: "Tiêu đề", before: previous.title, after: next.title });
+  }
+  if (previous.subtitle !== next.subtitle) {
+    changes.push({ category: "Thông tin chung", code: "subtitle", label: "Thông điệp", before: previous.subtitle, after: next.subtitle });
+  }
+  changes.push(...compareCultureItems("Nội dung công khai", previous.sections, next.sections));
+  changes.push(...compareCultureItems("Giá trị cốt lõi", previous.values, next.values));
+  changes.push(...compareCultureItems("Quy chế nội bộ", previous.policies, next.policies));
+  changes.push(...compareCultureItems("Biểu mẫu nội bộ", previous.forms, next.forms));
+  return changes;
+}
+
+let releaseCache: {
+  expiresAt: number;
+  repository: string;
+  releases: ReturnType<typeof parseGitHubReleases>;
+} | null = null;
+
+router.get("/releases", requireRoles("admin", "director"), async (_req, res) => {
+  const repository = process.env.GITHUB_REPOSITORY || "t0974101807-prog/webcuvr3";
+  let safeRepository: string;
+  try {
+    safeRepository = validateGitHubRepository(repository);
+  } catch (error) {
+    console.error("Release repository configuration is invalid:", error);
+    return res.status(500).json({ success: false, error: "GitHub release repository is misconfigured." });
+  }
+
+  let releases: ReturnType<typeof parseGitHubReleases>;
+  if (releaseCache?.repository === safeRepository && releaseCache.expiresAt > Date.now()) {
+    releases = releaseCache.releases;
+  } else {
+    try {
+      const headers: Record<string, string> = {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      };
+      if (process.env.GITHUB_TOKEN) {
+        headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+      }
+      const response = await fetch(
+        `https://api.github.com/repos/${safeRepository}/releases?per_page=20`,
+        { headers, signal: AbortSignal.timeout(8_000) },
+      );
+      if (!response.ok) {
+        console.error("GitHub releases request failed:", { status: response.status, repository: safeRepository });
+        return res.status(502).json({
+          success: false,
+          error: `GitHub Releases could not be loaded (HTTP ${response.status}).`,
+        });
+      }
+      releases = parseGitHubReleases(await response.json(), safeRepository);
+      releaseCache = { repository: safeRepository, releases, expiresAt: Date.now() + 5 * 60 * 1000 };
+    } catch (error) {
+      console.error("GitHub releases request failed:", error);
+      return res.status(502).json({ success: false, error: "GitHub Releases could not be loaded. Try again later." });
+    }
+  }
+
+  const packageVersion = JSON.parse(readFileSync(path.resolve(process.cwd(), "package.json"), "utf8")).version;
+  const currentVersion = process.env.APP_VERSION || process.env.npm_package_version || packageVersion;
+  const latestRelease = releases.find((release) => !release.prerelease) || null;
+  const comparison = latestRelease ? compareVersions(latestRelease.tagName, currentVersion) : null;
+  return res.json({
+    success: true,
+    currentVersion,
+    latestRelease,
+    updateAvailable: comparison !== null && comparison > 0,
+    releases,
+    releasesUrl: `https://github.com/${safeRepository}/releases`,
+    deploymentWorkflowUrl: `https://github.com/${safeRepository}/actions/workflows/deploy-vps.yml`,
+    cachedForSeconds: 300,
+  });
+});
 
 router.get("/lan-topology", requireSystemMonitorAccess, async (_req, res) => {
   try {
@@ -194,6 +321,82 @@ router.get("/dashboard/overview", requireSystemMonitorAccess, (req: any, res: an
       res.status(500).json({ success: false, error: "Không thể lưu bộ nhận diện thương hiệu" });
     }
   });
+
+router.get("/company-culture/public", (_req, res) => {
+  try {
+    res.json({ success: true, data: toPublicCompanyCulture(loadCompanyCulture()) });
+  } catch (error) {
+    console.error("GET /system/company-culture/public error:", error);
+    res.status(500).json({ success: false, error: "Không thể tải nội dung văn hóa doanh nghiệp" });
+  }
+});
+
+router.get("/company-culture/manage", requireRoles("admin", "director"), (_req, res) => {
+  try {
+    res.json({ success: true, data: loadCompanyCulture(), history: loadCompanyCultureHistory() });
+  } catch (error) {
+    console.error("GET /system/company-culture/manage error:", error);
+    res.status(500).json({ success: false, error: "Không thể tải bộ văn hóa doanh nghiệp" });
+  }
+});
+
+router.put("/company-culture/manage", requireRoles("admin", "director"), (req: any, res: any) => {
+  let culture: CompanyCultureData;
+  try {
+    culture = normalizeCompanyCulture(req.body);
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      error: error instanceof Error ? error.message : "Dữ liệu văn hóa doanh nghiệp không hợp lệ.",
+    });
+  }
+
+  try {
+    const previousCulture = loadCompanyCulture();
+    try {
+      validateCompanyCultureWorkflow(previousCulture, culture);
+    } catch (error) {
+      return res.status(400).json({
+        success: false,
+        error: error instanceof Error ? error.message : "Luồng phê duyệt văn hóa doanh nghiệp không hợp lệ.",
+      });
+    }
+    const changes = getCompanyCultureChanges(previousCulture, culture);
+    const user = req.user || req.session?.user;
+    const updatedAt = new Date().toISOString();
+    const updatedBy = String(user?.name || user?.username || "");
+    let history = loadCompanyCultureHistory();
+    if (changes.length > 0) {
+      const reason = typeof req.body?.changeReason === "string" ? req.body.changeReason.trim() : "";
+      if (!reason || reason.length > 500) {
+        return res.status(400).json({ success: false, error: "Cần nhập lý do thay đổi (tối đa 500 ký tự) để lưu lịch sử phiên bản." });
+      }
+      history = [{
+        id: randomUUID(),
+        updatedAt,
+        updatedBy,
+        reason,
+        changes,
+      }, ...history].slice(0, 20);
+    }
+    const updatedCulture = { ...culture, updatedAt, updatedBy };
+    const persist = db.transaction(() => {
+      db.prepare(`
+        INSERT INTO settings (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `).run("company_culture", JSON.stringify(updatedCulture));
+      db.prepare(`
+        INSERT INTO settings (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `).run("company_culture_history", JSON.stringify(history));
+    });
+    persist();
+    res.json({ success: true, data: updatedCulture, history });
+  } catch (error) {
+    console.error("PUT /system/company-culture/manage error:", error);
+    return res.status(500).json({ success: false, error: "Không thể lưu bộ văn hóa doanh nghiệp" });
+  }
+});
 
 router.post("/audit-logs", requireInternalAuditLogWrite, (req: any, res) => {
   const { action, target } = req.body || {};

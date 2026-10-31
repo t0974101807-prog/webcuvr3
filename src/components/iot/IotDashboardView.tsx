@@ -33,7 +33,6 @@ type IotDashboardViewProps = {
   attendanceEvents: AttendanceEvent[];
   systemAlerts: AlarmEvent[];
   automationRules: AutomationRule[];
-  onTriggerAction: (deviceId: string, action: string) => Promise<void>;
   onMuteAlert: (id: string) => void | Promise<void>;
   onResolveAlert: (id: string) => void | Promise<void>;
 };
@@ -45,7 +44,6 @@ export function IotDashboardView({
   attendanceEvents,
   systemAlerts,
   automationRules,
-  onTriggerAction,
   onMuteAlert,
   onResolveAlert,
 }: IotDashboardViewProps) {
@@ -186,7 +184,7 @@ export function IotDashboardView({
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
         <div className="xl:col-span-2">
-          <IotDigitalTwin devices={devices} onTriggerAction={onTriggerAction} />
+          <IotDigitalTwin devices={devices} />
         </div>
         <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-xl">
           <div>

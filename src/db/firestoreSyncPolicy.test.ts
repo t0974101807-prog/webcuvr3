@@ -6,6 +6,7 @@ import {
   isFirestoreRealtimeSyncEnabled,
   isFirestoreRemoteResetEnabled,
   isFirestoreStartupImportEnabled,
+  getFirestoreRealtimeSyncTables,
   getFirestoreStartupSyncTables,
 } from "./firestoreSyncPolicy";
 
@@ -39,6 +40,26 @@ test("each Firestore synchronization direction requires its explicit flag", () =
   assert.deepEqual(getFirestoreStartupSyncTables(["cases", "clients"], {
     FIRESTORE_STARTUP_SYNC_TABLES: "cases, clients, cases",
   }), ["cases", "clients"]);
+  assert.deepEqual(getFirestoreRealtimeSyncTables(["cases", "clients"], {
+    FIRESTORE_STARTUP_SYNC_DIRECTION: "firestore_to_sqlite",
+    FIRESTORE_REALTIME_SYNC: "true",
+    FIRESTORE_STARTUP_SYNC_TABLES: "clients",
+  }), ["clients"]);
+});
+
+test("realtime listeners require an explicit table allowlist", () => {
+  const enabled = {
+    FIRESTORE_STARTUP_SYNC_DIRECTION: "firestore_to_sqlite",
+    FIRESTORE_REALTIME_SYNC: "true",
+  };
+  assert.deepEqual(getFirestoreRealtimeSyncTables(["cases", "clients"], enabled), []);
+  assert.throws(
+    () => getFirestoreRealtimeSyncTables(["cases", "clients"], {
+      ...enabled,
+      FIRESTORE_STARTUP_SYNC_TABLES: "cases,unknown",
+    }),
+    /Unsupported Firestore startup sync table\(s\): unknown/,
+  );
 });
 
 test("remote reset cannot be enabled by ordinary outbound synchronization", () => {

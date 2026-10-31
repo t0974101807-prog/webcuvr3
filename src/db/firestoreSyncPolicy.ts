@@ -43,6 +43,14 @@ export function isFirestoreRealtimeSyncEnabled(
     && environment.FIRESTORE_REALTIME_SYNC === "true";
 }
 
+export function getFirestoreRealtimeSyncTables(
+  allowedTables: readonly string[],
+  environment: FirestoreSyncEnvironment = process.env
+): string[] {
+  if (!isFirestoreRealtimeSyncEnabled(environment)) return [];
+  return getFirestoreStartupSyncTables(allowedTables, environment);
+}
+
 export function isFirestoreRemoteResetEnabled(
   environment: FirestoreSyncEnvironment = process.env
 ): boolean {

@@ -48,7 +48,6 @@ type PendingCommand = {
 type ClientFactory = (url: string, options: IClientOptions) => MqttClient;
 
 const deviceSegmentPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-const actionPattern = /^[A-Z][A-Z0-9_]{0,63}$/;
 const eventTopicPattern = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
 const MAX_EVENT_PAYLOAD_BYTES = 16 * 1024;
 const defaultConfigResult = resolveMqttConfig({
@@ -110,11 +109,29 @@ export class MqttTransport {
 
   async sendDeviceCommand(command: DeviceCommand): Promise<DeviceCommandAck> {
     const config = this.getConfiguredOptions();
-    if (!deviceSegmentPattern.test(command.deviceId) || !actionPattern.test(command.action)) {
-      throw new MqttTransportError("Device ID or action is not valid for the MQTT command contract.", "MQTT_INVALID_COMMAND");
-    }
-    if (command.payload && (Array.isArray(command.payload) || typeof command.payload !== "object")) {
-      throw new MqttTransportError("Command payload must be a JSON object.", "MQTT_INVALID_COMMAND");
+    const payload = command.payload;
+    const payloadKeys = payload && typeof payload === "object" && !Array.isArray(payload)
+      ? Object.keys(payload).sort()
+      : [];
+    if (
+      !deviceSegmentPattern.test(command.deviceId)
+      || command.action !== "RELAY_SET"
+      || !payload
+      || Array.isArray(payload)
+      || typeof payload !== "object"
+      || payloadKeys.length !== 2
+      || payloadKeys[0] !== "pin"
+      || payloadKeys[1] !== "state"
+      || typeof payload.pin !== "number"
+      || !Number.isSafeInteger(payload.pin)
+      || payload.pin < 0
+      || payload.pin > 999
+      || (payload.state !== "ON" && payload.state !== "OFF")
+    ) {
+      throw new MqttTransportError(
+        "Only RELAY_SET with an integer pin and ON/OFF state is supported by the current device contract.",
+        "MQTT_INVALID_COMMAND"
+      );
     }
 
     await this.ensureConnected();
@@ -129,7 +146,7 @@ export class MqttTransport {
       commandId,
       deviceId: command.deviceId,
       action: command.action,
-      payload: command.payload || {},
+      payload,
       issuedAt: new Date().toISOString()
     });
 
@@ -310,6 +327,10 @@ export class MqttTransport {
     if (!match) return;
 
     let acknowledgement: unknown;
+    if (payload.length > 16 * 1024) {
+      console.warn("[IoT MQTT] Ignored oversized command acknowledgement.");
+      return;
+    }
     try {
       acknowledgement = JSON.parse(payload.toString("utf8"));
     } catch {

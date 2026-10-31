@@ -20,6 +20,7 @@ import { filterNonAdminPersonnel } from "../utils/personnelFilters";
 import { mapRoleToDb } from "../utils/role";
 import { buildCaseDomainStats, buildCaseFinancialSummary, buildCaseMonthlyTrendStats, buildPersonnelDepartmentStats, countPersonnelAssignedCases, getCaseDomainKey, getCaseStatusCounts } from "./securityViewStats";
 import { getCallCenterGatewayStatus, getCallCenterGatewayStatusLabel, type CallCenterGatewayStatus } from "./callCenterGatewayStatus";
+import { getFirestoreSyncRuntimeStatus } from "./erp/aiRuntimePresentation";
 
 export default function SecurityView({
   language = "vi",
@@ -331,6 +332,9 @@ export default function SecurityView({
 
   const [syncAuditData, setSyncAuditData] = useState<any[]>([]);
   const [isSyncAuditLoading, setIsSyncAuditLoading] = useState<boolean>(false);
+  const [syncAuditAvailability, setSyncAuditAvailability] = useState<"checking" | "enabled" | "disabled" | "unavailable">("checking");
+  const [syncAuditError, setSyncAuditError] = useState<string | null>(null);
+  const [syncAuditLoaded, setSyncAuditLoaded] = useState(false);
 
   // Advanced sync filters
   const [syncFilterDateStart, setSyncFilterDateStart] = useState<string>("");
@@ -404,18 +408,34 @@ export default function SecurityView({
     });
   }, [syncAuditData, syncFilterDateStart, syncFilterDateEnd, syncFilterUserRole, syncFilterEventType]);
 
-  const fetchSyncAudit = async () => {
+  const fetchSyncAudit = async (notify = false) => {
+    if (syncAuditAvailability !== "enabled") {
+      const message = syncAuditAvailability === "disabled"
+        ? (isVi ? "Đồng bộ Firestore đang tắt; không thể đối soát dữ liệu từ đám mây." : "Firestore sync is disabled; cloud reconciliation is unavailable.")
+        : (isVi ? "Chưa xác minh được cấu hình đồng bộ Firestore." : "Firestore sync configuration has not been verified.");
+      setSyncAuditError(message);
+      if (notify) showToast(message);
+      return;
+    }
+
     setIsSyncAuditLoading(true);
+    setSyncAuditError(null);
     try {
       const res = await fetchApi("/api/system/sync-audit");
       const json = await res.json();
-      if (json && json.success) {
+      if (res.ok && json?.success && Array.isArray(json.data)) {
         setSyncAuditData(json.data);
+        setSyncAuditLoaded(true);
       } else {
-        showToast(isVi ? "Không thể tải nhật ký đối soát đồng bộ." : "Failed to load sync audit log.");
+        throw new Error(json?.error || `HTTP ${res.status}`);
       }
     } catch (err) {
-      console.error("Error fetching sync audit:", err);
+      const message = isVi ? "Không thể tải nhật ký đối soát đồng bộ." : "Failed to load sync audit log.";
+      setSyncAuditError(message);
+      if (notify) {
+        console.error("Error fetching sync audit:", err);
+        showToast(message);
+      }
     } finally {
       setIsSyncAuditLoading(false);
     }
@@ -431,7 +451,7 @@ export default function SecurityView({
       const json = await res.json();
       if (json && json.success) {
         showToast(isVi ? `Đồng bộ thành công (${direction === "push" ? "Đè đám mây" : "Đè cục bộ"})!` : `Sync successful (${direction === "push" ? "Push" : "Pull"})!`);
-        fetchSyncAudit();
+        fetchSyncAudit(true);
       } else {
         showToast(json.error || (isVi ? "Thao tác đồng bộ thất bại." : "Sync override failed."));
       }
@@ -441,20 +461,36 @@ export default function SecurityView({
   };
 
   useEffect(() => {
+    let active = true;
+    fetchApi("/health/ready")
+      .then(async response => {
+        if (!response.ok) throw new Error(`Health check failed: HTTP ${response.status}`);
+        const payload = await response.json();
+        if (!active) return;
+        const status = getFirestoreSyncRuntimeStatus(payload?.firestore);
+        setSyncAuditAvailability(status === "configured" ? "enabled" : status === "sync-disabled" ? "disabled" : "unavailable");
+      })
+      .catch(() => {
+        if (active) setSyncAuditAvailability("unavailable");
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
     fetchStatus();
-    if (activeTab === 'monitor') {
+    if (activeTab === 'monitor' && syncAuditAvailability === "enabled") {
       fetchSyncAudit();
     }
     if (refreshInterval > 0) {
       const interval = setInterval(() => {
         fetchStatus();
-        if (activeTab === 'monitor') {
+        if (activeTab === 'monitor' && syncAuditAvailability === "enabled") {
           fetchSyncAudit();
         }
       }, refreshInterval);
       return () => clearInterval(interval);
     }
-  }, [activeTab, refreshInterval]);
+  }, [activeTab, refreshInterval, syncAuditAvailability]);
 
   const formatUptime = (seconds: number) => {
     if (!seconds) return "Chưa có dữ liệu";
@@ -1973,8 +2009,9 @@ export default function SecurityView({
 
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => fetchSyncAudit()}
-                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition-all flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => fetchSyncAudit(true)}
+                  disabled={isSyncAuditLoading || syncAuditAvailability !== "enabled"}
+                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition-all flex items-center gap-1.5 cursor-pointer"
                 >
                   <RefreshCw size={13} className={isSyncAuditLoading ? "animate-spin" : ""} />
                   <span>{isVi ? "Đối soát ngay" : "Audit Now"}</span>
@@ -2081,7 +2118,27 @@ export default function SecurityView({
               </div>
             </div>
 
-            {isSyncAuditLoading && syncAuditData.length === 0 ? (
+            {syncAuditAvailability === "checking" ? (
+              <div className="py-8 text-center text-xs text-slate-400">
+                <RefreshCw size={24} className="animate-spin mx-auto text-indigo-500 mb-2" />
+                <span>{isVi ? "Đang kiểm tra cấu hình đồng bộ..." : "Checking sync configuration..."}</span>
+              </div>
+            ) : syncAuditAvailability === "disabled" ? (
+              <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl bg-slate-100/40 dark:bg-slate-900/10">
+                <Database size={24} className="mx-auto mb-2 text-slate-400" />
+                <span>{isVi ? "Đồng bộ Firestore đang tắt. SQLite vẫn là nguồn dữ liệu chính; đối soát đám mây chưa được thực hiện." : "Firestore sync is disabled. SQLite remains the primary data source; cloud reconciliation has not been run."}</span>
+              </div>
+            ) : syncAuditAvailability === "unavailable" ? (
+              <div className="py-8 text-center text-xs text-amber-600 dark:text-amber-400 border border-dashed border-amber-300 dark:border-amber-800 rounded-xl bg-amber-50/40 dark:bg-amber-900/10">
+                <AlertTriangle size={24} className="mx-auto mb-2" />
+                <span>{isVi ? "Không thể xác minh cấu hình Firestore; trạng thái đồng bộ chưa được xác nhận." : "Firestore configuration could not be verified; sync status is unconfirmed."}</span>
+              </div>
+            ) : syncAuditError ? (
+              <div className="py-8 text-center text-xs text-rose-600 dark:text-rose-400 border border-dashed border-rose-300 dark:border-rose-800 rounded-xl bg-rose-50/40 dark:bg-rose-900/10">
+                <AlertTriangle size={24} className="mx-auto mb-2" />
+                <span>{syncAuditError}</span>
+              </div>
+            ) : isSyncAuditLoading && !syncAuditLoaded ? (
               <div className="py-8 text-center text-xs text-slate-400">
                 <RefreshCw size={24} className="animate-spin mx-auto text-indigo-500 mb-2" />
                 <span>{isVi ? "Đang truy vấn trạng thái SQLite & Firestore..." : "Querying SQLite & Firestore states..."}</span>
@@ -3375,12 +3432,16 @@ export default function SecurityView({
                     <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
                       <div className="flex justify-between border-b border-slate-200 dark:border-slate-800/80 pb-2">
                         <span className="text-slate-500 font-bold">{isVi ? "Đối soát Đồng bộ" : "Sync Conflict Status"}</span>
-                        <span className={`font-bold ${syncAuditData.some(i => i.status === 'conflict') ? 'text-rose-500' : syncAuditData.length > 0 ? 'text-emerald-500' : 'text-slate-500'}`}>
-                          {syncAuditData.some(i => i.status === 'conflict')
+                        <span className={`font-bold ${syncAuditAvailability !== "enabled" || syncAuditError || !syncAuditLoaded ? 'text-amber-500' : syncAuditData.some(i => i.status === 'conflict') ? 'text-rose-500' : 'text-emerald-500'}`}>
+                          {syncAuditAvailability === "disabled"
+                            ? (isVi ? "Đồng bộ đang tắt" : "Sync disabled")
+                            : syncAuditAvailability !== "enabled" || syncAuditError || !syncAuditLoaded
+                              ? (isVi ? "Chưa xác minh" : "Unverified")
+                              : syncAuditData.some(i => i.status === 'conflict')
                             ? (isVi ? "Phát hiện Xung đột!" : "Discrepancy Detected!")
-                            : syncAuditData.length > 0
-                              ? (isVi ? "Không có xung đột đã ghi nhận" : "No recorded conflicts")
-                              : (isVi ? "Chưa có dữ liệu đối soát" : "No reconciliation data")}
+                              : syncAuditData.length > 0
+                                ? (isVi ? "Không có xung đột đã ghi nhận" : "No recorded conflicts")
+                                : (isVi ? "Chưa có dữ liệu đối soát" : "No reconciliation data")}
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-400 space-y-1">

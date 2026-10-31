@@ -31,6 +31,15 @@ const requireHrManage = (req: any, res: any, next: any) => {
 const requirePermission = (permissionKey: string) =>
   permissionKey === 'manageUsers' ? requireHrManage : requireSystemPermission(permissionKey);
 
+const requireEmployeeDirectoryRead = (req: any, res: any, next: any) => {
+  auth(req, res, () => {
+    const role = mapRoleToDb(req.user?.role || req.session?.user?.role || '');
+    const permissions = db.prepare('SELECT manageHR, manageUsers, manageFinance FROM role_permissions WHERE role = ?').get(role) as any;
+    if (permissions?.manageHR || permissions?.manageUsers || canViewPayroll(role, permissions)) return next();
+    return res.status(403).json({ success: false, error: 'Bạn không có quyền xem danh sách nhân sự.' });
+  });
+};
+
 const requireHrRead = (req: any, res: any, next: any) => {
   auth(req, res, () => {
     const role = mapRoleToDb(req.user?.role || req.session?.user?.role || '');
@@ -184,7 +193,7 @@ router.get("/dashboard", requirePermission("manageUsers"), (req: any, res: any) 
 /* ==========================================================================
    2. EMPLOYEES MANAGEMENT
    ========================================================================== */
-router.get("/employees", requirePermission("manageUsers"), (req: any, res: any) => {
+router.get("/employees", requireEmployeeDirectoryRead, (req: any, res: any) => {
   try {
     const role = mapRoleToDb(req.user?.role || req.session?.user?.role || "");
     const permissions = db.prepare("SELECT manageUsers, manageFinance FROM role_permissions WHERE role = ?").get(role) as any;

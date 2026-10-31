@@ -1,6 +1,7 @@
 import React from "react";
 import { CalendarClock, Clock, Moon, Plus, ShieldCheck, Sparkles, Sun, Trash2, Users, Video } from "lucide-react";
 import { ERPMeetingRoomModals } from "../../components/erp/ERPModuleRegistry";
+import DateTimeInput from "../../components/DateTimeInput";
 import { fetchApi } from "../../utils/api";
 import { getReviewCandidateGroup, getReviewCandidateGroups } from "./adversarialReview";
 
@@ -312,12 +313,11 @@ export default function VideoMeetingWorkspace({
                       </div>
                       <div>
                         <label htmlFor="meeting-appointment-time" className="block text-sm font-semibold mb-1.5">Ngày và giờ bắt đầu</label>
-                        <input
+                        <DateTimeInput
                           id="meeting-appointment-time"
-                          type="datetime-local"
                           required
                           value={appointmentStartsAt}
-                          onChange={(event) => setAppointmentStartsAt(event.target.value)}
+                          onChange={setAppointmentStartsAt}
                           min={(() => {
                             const minDate = new Date(Date.now() + 60_000);
                             minDate.setMinutes(minDate.getMinutes() - minDate.getTimezoneOffset());

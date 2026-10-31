@@ -69,6 +69,7 @@ export default function Footer() {
               <li><a href="#" className="hover:text-white transition-colors">Dịch vụ</a></li>
               <li><a href="#" className="hover:text-white transition-colors">Tin tức & Sự kiện</a></li>
               <li><a href="#" className="hover:text-white transition-colors">Tuyển dụng</a></li>
+              <li><a href="/van-hoa-doanh-nghiep" className="hover:text-white transition-colors">Văn hóa doanh nghiệp</a></li>
             </ul>
           </div>
 

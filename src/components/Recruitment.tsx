@@ -110,34 +110,45 @@ export default function Recruitment() {
   const [isSubmitted, setIsSubmitted] = useState(false);
 
   useEffect(() => {
-    fetchApi(`/api/recruitment?t=${Date.now()}`)
-      .then(res => res.json())
-      .then(data => {
-        if (Array.isArray(data)) {
-          setPositions(data);
-        }
-      })
-      .catch(err => {
-        console.error('Failed to fetch recruitment data', err);
-      });
+    const loadRecruitmentData = () => {
+      fetchApi(`/api/recruitment?t=${Date.now()}`)
+        .then(res => res.json())
+        .then(data => {
+          if (Array.isArray(data)) {
+            setPositions(data);
+          }
+        })
+        .catch(err => {
+          console.error('Failed to fetch recruitment data', err);
+        });
 
-    fetchApi(`/api/recruitment-benefits?t=${Date.now()}`)
-      .then(res => res.json())
-      .then(data => {
-        if (Array.isArray(data)) {
-          setBenefits(data);
-        }
-      })
-      .catch(err => console.error('Failed to fetch benefits', err));
+      fetchApi(`/api/recruitment-benefits?t=${Date.now()}`)
+        .then(res => res.json())
+        .then(data => {
+          if (Array.isArray(data)) {
+            setBenefits(data);
+          }
+        })
+        .catch(err => console.error('Failed to fetch benefits', err));
 
-    fetchApi(`/api/recruitment-process?t=${Date.now()}`)
-      .then(res => res.json())
-      .then(data => {
-        if (Array.isArray(data)) {
-          setProcessSteps(data);
-        }
-      })
-      .catch(err => console.error('Failed to fetch process', err));
+      fetchApi(`/api/recruitment-process?t=${Date.now()}`)
+        .then(res => res.json())
+        .then(data => {
+          if (Array.isArray(data)) {
+            setProcessSteps(data);
+          }
+        })
+        .catch(err => console.error('Failed to fetch process', err));
+    };
+    loadRecruitmentData();
+    const handleFirestoreUpdate = (event: Event) => {
+      const table = (event as CustomEvent<{ table?: string }>).detail?.table;
+      if (["recruitment", "recruitment_benefits", "recruitment_process"].includes(table || "")) {
+        loadRecruitmentData();
+      }
+    };
+    window.addEventListener("firestore-data-updated", handleFirestoreUpdate);
+    return () => window.removeEventListener("firestore-data-updated", handleFirestoreUpdate);
   }, []);
 
   const displayBenefits = benefits.length > 0 ? benefits : DEFAULT_BENEFITS;

@@ -258,10 +258,11 @@ export default function ServicesPage() {
   const [services, setServices] = useState<Service[]>([]);
   const [loading, setLoading] = useState(true);
   const [relatedNews, setRelatedNews] = useState<any[]>([]);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const { settings } = useContactSettings();
 
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (refreshVersion === 0) window.scrollTo({ top: 0, behavior: 'smooth' });
 
     // 1. Fetch legal services (database table `legal_services`)
     fetchApi(`/api/legal-services?t=${Date.now()}`)
@@ -327,6 +328,15 @@ export default function ServicesPage() {
           setActiveServiceId(fallbackList[0].title);
         }
       });
+  }, [refreshVersion]);
+
+  useEffect(() => {
+    const handleFirestoreUpdate = (event: Event) => {
+      const table = (event as CustomEvent<{ table?: string }>).detail?.table;
+      if (table === "legal_services") setRefreshVersion(version => version + 1);
+    };
+    window.addEventListener("firestore-data-updated", handleFirestoreUpdate);
+    return () => window.removeEventListener("firestore-data-updated", handleFirestoreUpdate);
   }, []);
 
   // Update URL and fetch related news whenever active service changes

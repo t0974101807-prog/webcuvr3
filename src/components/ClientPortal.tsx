@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import DateInput from "./DateInput";
 import { Shield, MessageCircle, FileText, Clock, CheckCircle, AlertCircle, Send, ChevronRight, Paperclip, Download, Calendar, PenTool, Maximize2, Minimize2 } from 'lucide-react';
 import { fetchApi } from '../utils/api';
 import { motion } from 'motion/react';
@@ -524,8 +525,7 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-semibold text-slate-500 mb-1">Ngày hẹn</label>
-                      <input 
-                        type="date" 
+                      <DateInput
                         required
                         value={apptDate}
                         onChange={(e) => setApptDate(e.target.value)}
