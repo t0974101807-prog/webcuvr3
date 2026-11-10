@@ -67,6 +67,24 @@ function filterRecordsForUser(records: any[], currentUser: any) {
   );
 }
 
+function normalizeIdentityLookup(value: unknown): string {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/[đĐ]/g, "d")
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .toLowerCase();
+}
+
+function normalizeIdentityDate(value: unknown): string {
+  const text = String(value || "").trim();
+  const dayFirst = text.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);
+  if (dayFirst) return `${dayFirst[3]}${dayFirst[2].padStart(2, "0")}${dayFirst[1].padStart(2, "0")}`;
+  const yearFirst = text.match(/^(\d{4})[/. -](\d{1,2})[/. -](\d{1,2})$/);
+  if (yearFirst) return `${yearFirst[1]}${yearFirst[2].padStart(2, "0")}${yearFirst[3].padStart(2, "0")}`;
+  return normalizeIdentityLookup(text);
+}
+
 function requireCaseCreationPermission(req: any, res: any, next: any) {
   const user = req.user || req.session?.user;
   const mappedRole = mapRoleToDb(user?.role);
@@ -402,6 +420,46 @@ router.get("/erp-records/all", auth, (req: any, res: any) => {
   } catch(e: any) {
     console.error("GET erp-records/all error:", e);
     res.status(500).json({ error: "Server error: " + e.message });
+  }
+});
+
+router.get("/erp-records/identity-candidates", requireInternalAccountAccess, (req: any, res: any) => {
+  try {
+    const idNumber = normalizeIdentityLookup(String(req.query.idNumber || "").slice(0, 40));
+    const name = normalizeIdentityLookup(String(req.query.name || "").slice(0, 160));
+    const dob = normalizeIdentityDate(String(req.query.dob || "").slice(0, 32));
+    if (!idNumber && !(name && dob)) {
+      return res.status(400).json({ success: false, error: "Cần có số CCCD hoặc cả họ tên và ngày sinh để đối chiếu." });
+    }
+
+    const currentUser = req.user || req.session?.user;
+    const accessibleRecords = filterRecordsForUser(SystemDataAccess.getAllRecords(), currentUser);
+    const matches = accessibleRecords.filter((record: any) => {
+      const details = record.contractDetails || {};
+      const recordId = normalizeIdentityLookup(
+        record.clientIdCard || details.customerIdCard || details.obligorIdCard || "",
+      );
+      if (idNumber && recordId === idNumber) return true;
+      const recordName = normalizeIdentityLookup(record.clientName || record.client || record.name || "");
+      const recordDob = normalizeIdentityDate(record.clientDob || record.dob || "");
+      return Boolean(name && dob) && name === recordName && dob === recordDob;
+    });
+
+    if (matches.length > 1) {
+      return res.status(409).json({ success: false, error: "Thông tin khớp với nhiều hồ sơ; cần rà soát thủ công trước khi tiếp tục." });
+    }
+
+    const data = matches.map((record: any) => ({
+      id: String(record.id || ""),
+      code: String(record.code || record.systemId || ""),
+      clientName: String(record.clientName || record.client || record.name || ""),
+      clientIdCard: String(record.clientIdCard || record.contractDetails?.customerIdCard || record.contractDetails?.obligorIdCard || ""),
+      clientDob: String(record.clientDob || record.dob || ""),
+    }));
+    res.json({ success: true, data });
+  } catch (error) {
+    console.error("GET erp-records/identity-candidates error:", error);
+    res.status(500).json({ success: false, error: "Không thể đối chiếu thông tin CCCD với hồ sơ hiện có." });
   }
 });
 

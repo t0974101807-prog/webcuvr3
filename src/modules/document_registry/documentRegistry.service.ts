@@ -295,12 +295,16 @@ export function createDocumentRegistryService(database: Database.Database) {
 
   const registerInsideTransaction = (id: string, actor: DocumentRegistryActor, registeredAt: Date) => {
     const document = database.prepare(`
-      SELECT id, type_id AS typeId, status, created_by_id AS createdById
+      SELECT id, type_id AS typeId, status, created_by_id AS createdById,
+             case_id AS caseId, title, content
       FROM document_registry WHERE id = ?
     `).get(id) as any;
     if (!document) throw new DocumentRegistryError("Không tìm thấy bản ghi văn bản.");
     if (document.status !== "DRAFT") throw new DocumentRegistryError("Chỉ bản nháp mới được cấp số.");
     if (Number(document.createdById) !== actor.id) throw new DocumentRegistryError("Chỉ người tạo bản nháp mới được đăng ký.");
+    if (document.caseId && (!String(document.title || "").trim() || !String(document.content || "").trim())) {
+      throw new DocumentRegistryError("Văn bản liên kết hồ sơ cần có trích yếu và nội dung trước khi cấp số.");
+    }
 
     const type = database.prepare(`
       SELECT code, is_active AS isActive
@@ -322,8 +326,7 @@ export function createDocumentRegistryService(database: Database.Database) {
     const counter = database.prepare("SELECT last_number FROM document_number_counters WHERE numbering_year = ?").get(year) as { last_number: number };
     const sequenceNumber = Number(counter.last_number);
     const registrationNumber = formatDocumentNumber(sequenceNumber, year, type.code);
-    const currentContent = database.prepare("SELECT content FROM document_registry WHERE id = ?").get(id) as { content: string };
-    const content = currentContent.content.replaceAll("{{registrationNumber}}", registrationNumber);
+    const content = String(document.content || "").replaceAll("{{registrationNumber}}", registrationNumber);
     const result = database.prepare(`
       UPDATE document_registry
       SET registration_number = ?, sequence_number = ?, numbering_year = ?,

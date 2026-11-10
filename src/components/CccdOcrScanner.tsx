@@ -1,8 +1,9 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useMemo, useState, useRef, useEffect } from "react";
 import { Camera, Upload, AlertCircle, CheckCircle2, RotateCcw, Save, FileText, Sparkles } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { fetchApi } from "../utils/api";
 import { formatLocalDateISO } from "../utils/dateFormat";
+import { findIdentityCandidate } from "../utils/identityReconciliation";
 
 interface CccdOcrScannerProps {
   language: "vi" | "en";
@@ -39,6 +40,54 @@ export default function CccdOcrScanner({
     issueDate: "",
     issuePlace: "",
   });
+  const [identityResolution, setIdentityResolution] = useState<"system" | "ocr" | null>(null);
+  const [identityRecords, setIdentityRecords] = useState<any[]>([]);
+  const [identityLookupPending, setIdentityLookupPending] = useState(false);
+  const [identityLookupError, setIdentityLookupError] = useState("");
+  const [identityLookupRetry, setIdentityLookupRetry] = useState(0);
+  useEffect(() => {
+    const idNumber = extractedData.idNumber.trim();
+    const name = extractedData.fullName.trim();
+    const dob = extractedData.dob.trim();
+    if (!idNumber && !(name && dob)) {
+      setIdentityRecords([]);
+      setIdentityLookupPending(false);
+      setIdentityLookupError("");
+      return;
+    }
+
+    const controller = new AbortController();
+    const query = new URLSearchParams({ idNumber, name, dob });
+    setIdentityLookupPending(true);
+    setIdentityLookupError("");
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const response = await fetchApi(`/api/erp-records/identity-candidates?${query}`, { signal: controller.signal });
+          const result = await response.json();
+          if (controller.signal.aborted) return;
+          if (!response.ok || !Array.isArray(result?.data)) {
+            throw new Error(result?.error || "Không thể đối chiếu dữ liệu CCCD.");
+          }
+          setIdentityRecords(result.data);
+          setIdentityLookupPending(false);
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          setIdentityRecords([]);
+          setIdentityLookupPending(false);
+          setIdentityLookupError(error instanceof Error ? error.message : "Không thể đối chiếu dữ liệu CCCD.");
+        }
+      })();
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [extractedData.idNumber, extractedData.fullName, extractedData.dob, identityLookupRetry]);
+  const identityCandidate = useMemo(
+    () => findIdentityCandidate(extractedData, identityRecords),
+    [extractedData.fullName, extractedData.idNumber, extractedData.dob, identityRecords],
+  );
 
   // Additional Dossier Form Fields
   const [dossierTitle, setDossierTitle] = useState("");
@@ -163,6 +212,7 @@ export default function CccdOcrScanner({
                   gender: parsed.gender || prev.gender || "Nam",
                   address: parsed.address || prev.address,
                 }));
+                setIdentityResolution(null);
               }
             }
           } catch (e) {
@@ -222,6 +272,18 @@ export default function CccdOcrScanner({
   };
 
   const handleSaveDossier = (isDraft: boolean) => {
+    if (identityLookupPending || identityLookupError) {
+      alert(language === "vi"
+        ? "Chưa thể xác minh thông tin với hồ sơ hiện có. Vui lòng chờ hoặc thử đối chiếu lại trước khi lưu."
+        : "Identity verification is incomplete. Wait or retry before saving.");
+      return;
+    }
+    if (identityCandidate && !identityResolution) {
+      alert(language === "vi"
+        ? "Thông tin CCCD khác với dữ liệu hồ sơ hiện có. Vui lòng chọn hợp nhất theo dữ liệu hệ thống hoặc xác nhận giữ nguyên thông tin OCR trước khi lưu."
+        : "The ID details differ from an existing case. Choose system data or explicitly keep the OCR values before saving.");
+      return;
+    }
     if (isDraft) {
       // Allow draft saving with custom warnings
       const incompleteFields: string[] = [];
@@ -384,6 +446,23 @@ export default function CccdOcrScanner({
                       </div>
                     </div>
                   )}
+                  {identityLookupPending && (
+                    <p role="status" className="mt-3 text-xs text-slate-600">
+                      {language === "vi" ? "Đang đối chiếu CCCD với hồ sơ bạn được phép xem…" : "Checking ID details against cases you can access…"}
+                    </p>
+                  )}
+                  {identityLookupError && (
+                    <div role="alert" className="mt-3 rounded-xl border border-rose-300 bg-rose-50 p-3 text-xs text-rose-900">
+                      <p>{identityLookupError}</p>
+                      <button
+                        type="button"
+                        onClick={() => setIdentityLookupRetry(value => value + 1)}
+                        className="mt-2 font-bold underline"
+                      >
+                        {language === "vi" ? "Thử đối chiếu lại" : "Retry identity check"}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-4 flex items-center justify-center">
@@ -544,6 +623,7 @@ export default function CccdOcrScanner({
                       issueDate: "",
                       issuePlace: "",
                     });
+                    setIdentityResolution(null);
                     setScanAttempts({ front: 0, back: 0 });
                     setScanError(null);
                   }}
@@ -566,7 +646,10 @@ export default function CccdOcrScanner({
                       type="text"
                       placeholder={language === "vi" ? "Tự động điền sau khi quét..." : "Populates after scan..."}
                       value={extractedData.idNumber}
-                      onChange={(e) => setExtractedData({ ...extractedData, idNumber: e.target.value })}
+                      onChange={(e) => {
+                        setIdentityResolution(null);
+                        setExtractedData({ ...extractedData, idNumber: e.target.value });
+                      }}
                       className="w-full pl-3 pr-8 py-2 bg-white border border-slate-200 rounded-xl text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 focus:outline-none text-slate-800 font-semibold font-mono"
                     />
                     {extractedData.idNumber && <CheckCircle2 size={16} className="absolute right-2.5 top-2.5 text-emerald-500" />}
@@ -581,7 +664,10 @@ export default function CccdOcrScanner({
                     type="text"
                     placeholder={language === "vi" ? "Tự động điền sau khi quét..." : "Populates after scan..."}
                     value={extractedData.fullName}
-                    onChange={(e) => setExtractedData({ ...extractedData, fullName: e.target.value })}
+                    onChange={(e) => {
+                      setIdentityResolution(null);
+                      setExtractedData({ ...extractedData, fullName: e.target.value });
+                    }}
                     className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 focus:outline-none text-slate-800 font-bold"
                   />
                 </div>
@@ -594,7 +680,10 @@ export default function CccdOcrScanner({
                     type="text"
                     placeholder="DD/MM/YYYY"
                     value={extractedData.dob}
-                    onChange={(e) => setExtractedData({ ...extractedData, dob: e.target.value })}
+                    onChange={(e) => {
+                      setIdentityResolution(null);
+                      setExtractedData({ ...extractedData, dob: e.target.value });
+                    }}
                     className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 focus:outline-none text-slate-800 font-semibold"
                   />
                 </div>
@@ -626,6 +715,57 @@ export default function CccdOcrScanner({
                   />
                 </div>
               </div>
+              {identityCandidate && (
+                <div role="alert" className="mt-3 rounded-xl border-2 border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+                  <strong className="block">
+                    {language === "vi" ? "Cảnh báo: thông tin tải lên khác hồ sơ hiện có" : "Warning: uploaded details differ from an existing case"}
+                  </strong>
+                  <p className="mt-1 text-xs">
+                    {language === "vi"
+                      ? `Đối chiếu với hồ sơ ${identityCandidate.record.code || identityCandidate.record.id}. Hệ thống chưa thay đổi dữ liệu.`
+                      : `Matched case ${identityCandidate.record.code || identityCandidate.record.id}. No system data has been changed.`}
+                  </p>
+                  <ul className="mt-2 space-y-1 text-xs">
+                    {identityCandidate.differences.map(difference => (
+                      <li key={difference.field}>
+                        <strong>{difference.label}:</strong> CCCD “{difference.uploaded}” · Hệ thống “{difference.system}”
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const record = identityCandidate.record;
+                        setExtractedData(current => ({
+                          ...current,
+                          fullName: String(record.clientName || record.client || record.name || current.fullName),
+                          idNumber: String(record.clientIdCard || record.client_id_card || record.idNumber || current.idNumber),
+                          dob: String(record.clientDob || record.dob || current.dob),
+                        }));
+                        setIdentityResolution("system");
+                      }}
+                      className="rounded-lg bg-amber-800 px-3 py-2 text-xs font-bold text-white hover:bg-amber-900"
+                    >
+                      {language === "vi" ? "Hợp nhất theo dữ liệu hệ thống" : "Use existing system data"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIdentityResolution("ocr")}
+                      className="rounded-lg border border-amber-500 bg-white px-3 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                    >
+                      {language === "vi" ? "Xác nhận giữ thông tin CCCD" : "Confirm OCR information"}
+                    </button>
+                  </div>
+                  {identityResolution && (
+                    <p className="mt-2 text-xs font-semibold">
+                      {identityResolution === "system"
+                        ? (language === "vi" ? "Đã chọn thông tin hiện có trên hệ thống." : "Existing system values selected.")
+                        : (language === "vi" ? "Đã xác nhận dùng thông tin OCR; vui lòng kiểm tra bản gốc CCCD." : "OCR values confirmed; verify against the original ID.")}
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>

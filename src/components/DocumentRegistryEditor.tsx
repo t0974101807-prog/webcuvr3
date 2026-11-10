@@ -5,6 +5,7 @@ import { fetchApi } from "../utils/api";
 import { sortDocumentTypesAlphabetically } from "../modules/document_registry/documentRegistryDomain";
 import { DOCUMENT_REGISTRY_TEMPLATES } from "../modules/document_registry/documentRegistryTemplates";
 import type { BrandIdentity } from "../utils/brandIdentity";
+import TextCorrectionReview from "./TextCorrectionReview";
 
 export type DocumentRegistryFormValue = {
   typeId: string;
@@ -214,6 +215,7 @@ export default function DocumentRegistryEditor({
             <span>Trích yếu nội dung (dữ liệu gốc của hồ sơ) <span className="text-rose-600">*</span></span>
             <input required spellCheck maxLength={500} value={value.title} onChange={event => update("title", event.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 font-normal" />
             <span className="block text-xs font-normal text-slate-500">Nhập trích yếu chính xác; dữ liệu này được dùng để tra cứu và phân tích hồ sơ.</span>
+            <TextCorrectionReview value={value.title} onApply={next => update("title", next)} />
           </label>
           {sortedTypes.length === 0 && (
             <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -305,9 +307,12 @@ export default function DocumentRegistryEditor({
               rows={8}
               value={value.content}
               onChange={event => update("content", event.target.value)}
+              required={Boolean(value.caseId.trim())}
               placeholder="Nhập toàn văn hoặc nội dung cần xuất hiện trong văn bản..."
               className="w-full resize-y rounded-md border border-slate-300 px-3 py-2 font-normal"
             />
+            <TextCorrectionReview value={value.content} onApply={next => update("content", next)} />
+            {value.caseId.trim() && <span className="block text-xs font-normal text-slate-600">Văn bản liên kết hồ sơ cần có toàn văn để làm dữ liệu gốc phục vụ tra cứu và phân tích AI.</span>}
             <span className="block text-right text-xs font-normal text-slate-500">{value.content.length.toLocaleString("vi-VN")} / 20.000 ký tự</span>
           </label>
           <fieldset className="grid gap-3 rounded-md border border-slate-200 p-3 sm:grid-cols-2 lg:grid-cols-4">

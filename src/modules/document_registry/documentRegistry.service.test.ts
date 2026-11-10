@@ -42,6 +42,28 @@ test("allows authorized staff to save and receive a sequence without authority a
   assert.equal((database.prepare("SELECT COUNT(*) AS count FROM document_number_counters").get() as { count: number }).count, 1);
 });
 
+test("requires source content before numbering a document linked to a case", () => {
+  const { database, service } = createTestService();
+  const draftId = service.createDraft(actor, {
+    typeId: "legal-service-contract",
+    documentDate: "2026-06-12",
+    title: "Tranh chấp hợp đồng",
+    caseId: "case-1",
+  }).id;
+
+  assert.throws(() => service.register(draftId, actor), /cần có trích yếu và nội dung/);
+  assert.equal((database.prepare("SELECT COUNT(*) AS count FROM document_number_counters").get() as { count: number }).count, 0);
+
+  const updated = service.updateDraft(draftId, actor, {
+    typeId: "legal-service-contract",
+    documentDate: "2026-06-12",
+    title: "Tranh chấp hợp đồng",
+    caseId: "case-1",
+    content: "Nội dung gốc của hồ sơ.",
+  });
+  assert.equal(service.register(updated.id, actor).status, "REGISTERED");
+});
+
 test("creates new document types active without code approval", () => {
   const { service } = createTestService();
   const type = service.createType(actor, {
