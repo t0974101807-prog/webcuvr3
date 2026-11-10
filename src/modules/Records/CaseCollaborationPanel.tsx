@@ -8,7 +8,11 @@ type FeedbackItem = {
   content: string;
   createdAt: string;
   isUsed: number | boolean;
+  usedAt?: string | null;
+  usedByName?: string | null;
   rewardAmount: number;
+  rewardedAt?: string | null;
+  rewardedByName?: string | null;
 };
 
 type CollaborationData = {
@@ -16,6 +20,7 @@ type CollaborationData = {
   isPrimary: boolean;
   isCompleted: boolean;
   canSubmit: boolean;
+  portal?: { openedByName?: string; openedAt?: string; updatedAt?: string };
   progress: { percent: number; completedCount: number; totalCount: number };
   feedback: FeedbackItem[];
   files: Array<{ id: string; filename: string }>;
@@ -185,6 +190,12 @@ export default function CaseCollaborationPanel({ record, language }: Props) {
             </span>
             {data.isCompleted && <span className="rounded-full bg-slate-100 px-3 py-1 font-semibold text-slate-600">{isVietnamese ? "Hồ sơ đã hoàn thành" : "Case completed"}</span>}
           </div>
+          {data.isOpen && data.portal?.openedAt && (
+            <p className="mt-2 text-xs text-slate-500">
+              {isVietnamese ? "Mở bởi" : "Opened by"} {data.portal.openedByName || (isVietnamese ? "Luật sư phụ trách" : "Primary lawyer")}
+              {" · "}{new Date(data.portal.openedAt).toLocaleString(isVietnamese ? "vi-VN" : undefined)}
+            </p>
+          )}
 
           {data.isOpen && (
             <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50 p-4">
@@ -247,11 +258,15 @@ export default function CaseCollaborationPanel({ record, language }: Props) {
                 <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{item.content}</p>
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.isUsed ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>
-                    {item.isUsed ? (isVietnamese ? "Đã sử dụng" : "Used") : (isVietnamese ? "Chưa ghi nhận sử dụng" : "Not marked as used")}
+                    {item.isUsed
+                      ? `${isVietnamese ? "Đã sử dụng" : "Used"}${item.usedByName ? ` · ${item.usedByName}` : ""}${item.usedAt ? ` · ${new Date(item.usedAt).toLocaleString(isVietnamese ? "vi-VN" : undefined)}` : ""}`
+                      : (isVietnamese ? "Chưa ghi nhận sử dụng" : "Not marked as used")}
                   </span>
                   {Number(item.rewardAmount) > 0 && (
                     <span className="text-xs font-semibold text-amber-800">
                       {isVietnamese ? "Thưởng thủ công:" : "Manual reward:"} {Number(item.rewardAmount).toLocaleString(isVietnamese ? "vi-VN" : undefined)} ₫
+                      {item.rewardedByName ? ` · ${item.rewardedByName}` : ""}
+                      {item.rewardedAt ? ` · ${new Date(item.rewardedAt).toLocaleString(isVietnamese ? "vi-VN" : undefined)}` : ""}
                     </span>
                   )}
                   {data.isPrimary && (

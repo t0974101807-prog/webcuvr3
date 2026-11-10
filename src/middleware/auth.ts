@@ -320,7 +320,11 @@ export function checkResourceAccess(
   if (!record) return false;
   const recordData: any = record && typeof record === 'object' && 'data' in record ? ((record as any).data || record) : record;
 
-  if (accountType === "INTERNAL" && isCaseFeedbackPortalOpen(resourceId)) return true;
+  if (
+    accountType === "INTERNAL"
+    && ["case", "record"].includes(resourceType)
+    && isCaseFeedbackPortalOpen(resourceId)
+  ) return true;
   if (dataScope === 'ALL') return true;
   if (accountType === 'CUSTOMER') {
     return matchesClientRecord(recordData, user, { allowNameFallback: hasUniqueCustomerName(user) });

@@ -66,14 +66,34 @@ router.get("/cases/:caseId/collaboration", auth, (req: any, res: any) => {
 
   try {
     const feedback = db.prepare(`
-      SELECT id, author_id AS authorId, author_name AS authorName,
-             content, created_at AS createdAt, is_used AS isUsed,
-             used_at AS usedAt, reward_amount AS rewardAmount,
-             rewarded_at AS rewardedAt
+      SELECT case_feedback.id, case_feedback.author_id AS authorId,
+             case_feedback.author_name AS authorName, case_feedback.content,
+             case_feedback.created_at AS createdAt,
+             case_feedback.is_used AS isUsed,
+             case_feedback.used_at AS usedAt,
+             case_feedback.used_by_id AS usedById,
+             used_user.name AS usedByName,
+             case_feedback.reward_amount AS rewardAmount,
+             case_feedback.rewarded_at AS rewardedAt,
+             case_feedback.rewarded_by_id AS rewardedById,
+             rewarded_user.name AS rewardedByName
       FROM case_feedback
-      WHERE case_id = ?
-      ORDER BY created_at DESC
+      LEFT JOIN users AS used_user ON used_user.id = case_feedback.used_by_id
+      LEFT JOIN users AS rewarded_user ON rewarded_user.id = case_feedback.rewarded_by_id
+      WHERE case_feedback.case_id = ?
+      ORDER BY case_feedback.created_at DESC
     `).all(caseId);
+    const portal = db.prepare(`
+      SELECT opened_by_id AS openedById, opened_by_name AS openedByName,
+             opened_at AS openedAt, updated_at AS updatedAt
+      FROM case_feedback_portals
+      WHERE case_id = ?
+    `).get(caseId) as {
+      openedById?: number;
+      openedByName?: string;
+      openedAt?: string;
+      updatedAt?: string;
+    } | undefined;
     const files = db.prepare(`
       SELECT id, filename
       FROM files
@@ -87,6 +107,7 @@ router.get("/cases/:caseId/collaboration", auth, (req: any, res: any) => {
       isOpen: portalOpen,
       isPrimary,
       isCompleted: completed,
+      portal,
       canSubmit: portalOpen && !completed,
       progress: getCaseProgressSummary(record.progressSteps),
       feedback,

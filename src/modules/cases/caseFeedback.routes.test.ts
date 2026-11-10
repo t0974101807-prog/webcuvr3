@@ -88,6 +88,11 @@ after(async () => {
 
 test("primary lawyer controls portal, staff submit feedback, external accounts stay denied, and manual reward is recorded", async () => {
   const path = `${baseUrl}/cases/feedback-case-1`;
+  const privateView = await fetch(`${path}/collaboration`, { headers: authHeader("staff") });
+  assert.equal(privateView.status, 403);
+  const privateFiles = await fetch(`${baseUrl}/files/feedback-case-1`, { headers: authHeader("staff") });
+  assert.equal(privateFiles.status, 403);
+
   const nonPrimaryOpen = await fetch(`${path}/collaboration`, {
     method: "PUT",
     headers: { ...authHeader("staff"), "Content-Type": "application/json" },
@@ -104,7 +109,9 @@ test("primary lawyer controls portal, staff submit feedback, external accounts s
 
   const staffView = await fetch(`${path}/collaboration`, { headers: authHeader("staff") });
   assert.equal(staffView.status, 200);
-  assert.equal((await staffView.json()).isOpen, true);
+  const collaboration = await staffView.json();
+  assert.equal(collaboration.isOpen, true);
+  assert.equal(collaboration.portal.openedByName, "Primary Lawyer");
   const staffFiles = await fetch(`${baseUrl}/files/feedback-case-1`, { headers: authHeader("staff") });
   assert.equal(staffFiles.status, 200);
   assert.equal((await staffFiles.json())[0].filename, "case-evidence.txt");
@@ -149,4 +156,21 @@ test("primary lawyer controls portal, staff submit feedback, external accounts s
   const result = await rewarded.json();
   assert.equal(result.feedback.isUsed, 1);
   assert.equal(result.feedback.rewardAmount, 50_000);
+  const auditedFeedback = await fetch(`${path}/collaboration`, { headers: authHeader("primary") });
+  const audited = (await auditedFeedback.json()).feedback[0];
+  assert.equal(audited.usedByName, "Primary Lawyer");
+  assert.equal(audited.rewardedByName, "Primary Lawyer");
+  assert.ok(audited.usedAt);
+  assert.ok(audited.rewardedAt);
+
+  const closed = await fetch(`${path}/collaboration`, {
+    method: "PUT",
+    headers: { ...authHeader("primary"), "Content-Type": "application/json" },
+    body: JSON.stringify({ isOpen: false }),
+  });
+  assert.equal(closed.status, 200);
+  const closedStaffView = await fetch(`${path}/collaboration`, { headers: authHeader("staff") });
+  assert.equal(closedStaffView.status, 403);
+  const closedStaffFiles = await fetch(`${baseUrl}/files/feedback-case-1`, { headers: authHeader("staff") });
+  assert.equal(closedStaffFiles.status, 403);
 });
