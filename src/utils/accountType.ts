@@ -36,3 +36,12 @@ export function isInternalManagementAccount(user: any): boolean {
   return ["admin", "director", "deputyDirector", "controller", "manager", "head_of_department"].includes(role)
     || String(user?.username || "").toLowerCase() === "admin";
 }
+
+export function canAccessClientPortal(user: any): boolean {
+  if (isInternalManagementAccount(user)) return true;
+  const accountType = String(user?.account_type || user?.accountType || "").toUpperCase();
+  const role = String(user?.role || "").toLowerCase().trim();
+  return accountType === "CUSTOMER"
+    || accountType === "PARTNER"
+    || ["client", "customer", "partner"].includes(role);
+}

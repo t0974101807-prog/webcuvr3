@@ -17,6 +17,7 @@ const [{ default: db }, { activateDueMeetingAppointments }] = await Promise.all(
   import("../../db/database"),
   import("./meetingAppointmentScheduler"),
 ]);
+(db as any).isSyncingFromFirestore = true;
 
 const creator = Number(db.prepare(`
   INSERT INTO users (username, password, name, role, account_type)

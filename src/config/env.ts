@@ -38,13 +38,20 @@ if (isProduction && configuredCorsOrigins.length === 0) {
 }
 
 const sessionSecret = configuredSessionSecret || randomBytes(32).toString("hex");
+const configuredPort = Number(process.env.PORT);
 
 export const config = {
-  PORT: Number(process.env.PORT) || 3000,
+  PORT: Number.isFinite(configuredPort) && configuredPort > 0 ? configuredPort : 3000,
   HOST: process.env.HOST || "0.0.0.0",
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || "",
   AI_SECRETS_ENCRYPTION_KEY: process.env.AI_SECRETS_ENCRYPTION_KEY || "",
   AI_ENABLED: process.env.AI_ENABLED !== "false",
+  HERMES_API_URL: (process.env.HERMES_API_URL || "").replace(/\/+$/, ""),
+  HERMES_API_KEY: process.env.HERMES_API_KEY || "",
+  HERMES_MODEL: process.env.HERMES_MODEL || "gpt-4o-mini",
+  HERMES_PROVIDER: process.env.HERMES_PROVIDER || "openai",
+  AGENT_RUNTIME_API_URL: (process.env.AGENT_RUNTIME_API_URL || "").replace(/\/+$/, ""),
+  AGENT_RUNTIME_API_KEY: process.env.AGENT_RUNTIME_API_KEY || "",
   OLLAMA_BASE_URL: (process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/$/, ""),
   MQTT_URL: process.env.MQTT_URL || "",
   MQTT_USERNAME: process.env.MQTT_USERNAME || "",
@@ -56,6 +63,12 @@ export const config = {
   MQTT_CLIENT_CERT_PATH: process.env.MQTT_CLIENT_CERT_PATH || "",
   MQTT_CLIENT_KEY_PATH: process.env.MQTT_CLIENT_KEY_PATH || "",
   SESSION_SECRET: sessionSecret,
+  SMTP_HOST: process.env.SMTP_HOST || "",
+  SMTP_PORT: Number(process.env.SMTP_PORT) || 587,
+  SMTP_SECURE: process.env.SMTP_SECURE === "true",
+  SMTP_USER: process.env.SMTP_USER || "",
+  SMTP_PASSWORD: process.env.SMTP_PASSWORD || "",
+  SMTP_FROM: process.env.SMTP_FROM || "",
   CORS_ORIGINS: Array.from(corsOrigins),
   BANK_WEBHOOK_SECRET: process.env.BANK_WEBHOOK_SECRET || "",
   BANK_ACCOUNT_NUMBER: process.env.BANK_ACCOUNT_NUMBER || "",

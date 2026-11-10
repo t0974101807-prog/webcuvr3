@@ -1,7 +1,6 @@
 import React from "react";
 import FinanceManagementView from "../FinanceManagementView";
 import SecurityView from "../SecurityView";
-import { FinanceModule } from "./ERPModuleRegistry";
 
 export type ERPFinanceModuleProps = {
   activeTab: string;
@@ -23,14 +22,7 @@ export function ERPFinanceModule({
   offices,
 }: ERPFinanceModuleProps) {
   if (activeTab === "finance") {
-    return (
-      <FinanceModule
-        title={language === "vi" ? "Quản lý tài chính" : "Finance management"}
-        subtitle={language === "vi" ? "Revenue · expenses · KPI" : "Revenue · expenses · KPI"}
-      >
-        <FinanceManagementView language={language} user={user} />
-      </FinanceModule>
-    );
+    return <FinanceManagementView language={language} user={user} />;
   }
 
   if (activeTab === "finance_kpi") {

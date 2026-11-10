@@ -7,6 +7,11 @@ test("recycle bin tab title is localized for Vietnamese and English", () => {
   assert.equal(getERPTabTitle("recycle_bin", "en"), "System recycle bin");
 });
 
+test("QR profile tab title matches its user-facing navigation label", () => {
+  assert.equal(getERPTabTitle("qr_profiles", "vi"), "Tra cứu Hồ sơ QR");
+  assert.equal(getERPTabTitle("qr_profiles", "en"), "QR Profile Search");
+});
+
 test("module titles do not expose internal tab identifiers", () => {
   const titles = [
     ["global_search", "Tìm kiếm toàn cục", "Global Search"],

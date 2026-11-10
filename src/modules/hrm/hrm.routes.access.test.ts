@@ -42,9 +42,9 @@ function createUser(username: string, role: string, accountType = "INTERNAL") {
 const hrAdmin = createUser("hr-access-test-admin", "hr_admin");
 const controller = createUser("hr-access-test-controller", "controller");
 createUser("hr-access-test-staff", "lawyer");
-createUser("hr-access-test-customer", "user", "CUSTOMER");
+const externalAdmin = createUser("hr-access-test-external-admin", "admin", "CUSTOMER");
 createUser("hr-access-test-partner", "lawyer", "PARTNER");
-createUser("hr-access-test-admin-role", "admin");
+const admin = createUser("hr-access-test-admin-role", "admin");
 
 const emittedEvents: string[] = [];
 const app = express();
@@ -138,10 +138,45 @@ test("HR-only account creation rejects privileged roles and limits finance field
   assert.ok(emittedEvents.includes("hrm_updated"));
 });
 
+test("HR attendance and leave operations cannot target external accounts", async () => {
+  const attendanceResponse = await fetch(`${baseUrl}/api/hr/attendance/check-in-out`, {
+    method: "POST",
+    headers: { "content-type": "application/json", Authorization: `Bearer ${admin.token}` },
+    body: JSON.stringify({
+      employee_id: externalAdmin.id,
+      date: "2026-11-03",
+      time: "09:00",
+      type: "check-in",
+    }),
+  });
+  assert.equal(attendanceResponse.status, 404);
+  assert.equal(
+    db.prepare("SELECT 1 FROM hr_attendance WHERE employee_id = ? AND date = ?").get(String(externalAdmin.id), "2026-11-03"),
+    undefined,
+  );
+
+  const leaveResponse = await fetch(`${baseUrl}/api/hr/leave`, {
+    method: "POST",
+    headers: { "content-type": "application/json", Authorization: `Bearer ${admin.token}` },
+    body: JSON.stringify({
+      employee_id: externalAdmin.id,
+      leave_type: "Annual leave",
+      start_date: "2026-11-10",
+      end_date: "2026-11-10",
+      reason: "Test external employee boundary",
+    }),
+  });
+  assert.equal(leaveResponse.status, 404);
+  assert.equal(
+    db.prepare("SELECT 1 FROM hr_leave_requests WHERE employee_id = ?").get(String(externalAdmin.id)),
+    undefined,
+  );
+});
+
 test("HR and personnel directories use the same internal staff population", () => {
   const staffIds = SharedDirectoryService.listStaff().map(person => String(person.id)).sort();
   const personnelIds = SharedDirectoryService.listPersonnel().map(person => String(person.id)).sort();
-  const customerId = (db.prepare("SELECT id FROM users WHERE username = ?").get("hr-access-test-customer") as { id: number }).id;
+  const customerId = externalAdmin.id;
   const partnerId = (db.prepare("SELECT id FROM users WHERE username = ?").get("hr-access-test-partner") as { id: number }).id;
   const adminId = (db.prepare("SELECT id FROM users WHERE username = ?").get("hr-access-test-admin-role") as { id: number }).id;
 
@@ -149,4 +184,28 @@ test("HR and personnel directories use the same internal staff population", () =
   assert.equal(staffIds.includes(String(customerId)), false);
   assert.equal(staffIds.includes(String(partnerId)), false);
   assert.equal(staffIds.includes(String(adminId)), false);
+});
+
+test("HR dashboard counts directory staff and reads stale device status without writing", async () => {
+  const staleDeviceId = "HR-DASHBOARD-STALE-DEVICE";
+  db.prepare(`
+    INSERT INTO iot_devices (id, name, device_type, api_key, status, last_seen)
+    VALUES (?, ?, ?, ?, 'online', ?)
+  `).run(staleDeviceId, "Stale HR Dashboard Device", "esp32_cam", "unused-test-key", "2000-01-01T00:00:00.000Z");
+
+  const response = await fetch(`${baseUrl}/api/hr/dashboard`, {
+    headers: { Authorization: `Bearer ${hrAdmin.token}` },
+  });
+  const result = await response.json() as {
+    data: {
+      totalEmployees: number;
+      timekeepers: Array<{ id: string; status: string }>;
+    };
+  };
+  const storedDevice = db.prepare("SELECT status FROM iot_devices WHERE id = ?").get(staleDeviceId) as { status: string };
+
+  assert.equal(response.status, 200);
+  assert.equal(result.data.totalEmployees, SharedDirectoryService.listStaff().length);
+  assert.equal(result.data.timekeepers.find(device => device.id === staleDeviceId)?.status, "Offline");
+  assert.equal(storedDevice.status, "online");
 });

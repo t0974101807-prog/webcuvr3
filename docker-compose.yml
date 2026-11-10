@@ -13,9 +13,17 @@ volumes:
     driver: local
   sqlite_data:
     driver: local
+  caddy_data:
+    driver: local
+  caddy_config:
+    driver: local
   prometheus_data:
     driver: local
   grafana_data:
+    driver: local
+  hermes_data:
+    driver: local
+  ollama_data:
     driver: local
 
 secrets:
@@ -23,25 +31,26 @@ secrets:
     file: ${PROMETHEUS_METRICS_TOKEN_FILE:?Set PROMETHEUS_METRICS_TOKEN_FILE to a protected token file}
 
 services:
-  nginx:
-    image: nginx:1.25-alpine
-    container_name: legal-os-nginx
+  caddy:
+    image: caddy:2.11.7-alpine
+    container_name: legal-os-caddy
     restart: unless-stopped
+    environment:
+      LEGALOS_DOMAIN: ${LEGALOS_DOMAIN:?Set LEGALOS_DOMAIN to the public HTTPS domain}
     ports:
       - "80:80"
+      - "443:443"
+      - "443:443/udp"
     volumes:
-      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     networks:
       - legal_os_frontend
       - legal_os_backend
-    healthcheck:
-      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1/healthz || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-
   backend:
     build:
       context: .
@@ -60,6 +69,11 @@ services:
       NAS_STORAGE_DIR: /app/uploads/nas_storage
       SESSION_SECRET: ${SESSION_SECRET:?Set a unique SESSION_SECRET before starting Compose}
       AI_SECRETS_ENCRYPTION_KEY: ${AI_SECRETS_ENCRYPTION_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      HERMES_API_URL: http://hermes:8642/v1
+      HERMES_API_KEY: ${HERMES_API_KEY:-}
+      HERMES_MODEL: ${HERMES_MODEL:-gpt-4o-mini}
+      HERMES_PROVIDER: ${HERMES_PROVIDER:-openai}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
@@ -116,6 +130,57 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+
+  hermes:
+    profiles:
+      - hermes
+    build:
+      context: https://github.com/NousResearch/hermes-agent.git#ed1afb082eb3e46cf2edae9d8f68fb67b09ee4df
+    image: legal-os-hermes-agent:ed1afb0
+    container_name: legal-os-hermes
+    restart: unless-stopped
+    environment:
+      API_SERVER_ENABLED: "true"
+      API_SERVER_HOST: 0.0.0.0
+      API_SERVER_PORT: 8642
+      API_SERVER_KEY: ${HERMES_API_KEY:-}
+      HERMES_UID: "10001"
+      HERMES_GID: "10001"
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GOOGLE_API_KEY: ${GEMINI_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    volumes:
+      - hermes_data:/opt/data
+      - ./deploy/hermes/config.yaml:/opt/data/config.yaml:ro
+    command: ["gateway", "run"]
+    networks:
+      - legal_os_backend
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
+
+  ollama:
+    profiles:
+      - local-ai
+    image: ollama/ollama:0.12.6
+    container_name: legal-os-ollama
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - legal_os_backend
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
 
   prometheus:
     image: prom/prometheus:v2.50.0

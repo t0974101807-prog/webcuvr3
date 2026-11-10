@@ -1,5 +1,6 @@
 import db from "../../db/database";
-import { checkResourceAccess } from "../../middleware/auth";
+import { checkResourceAccess, getAccountType } from "../../middleware/auth";
+import { mapRoleToDb } from "../../utils/role";
 
 export type LegacyCaseSearchResult = {
   id: string;
@@ -14,12 +15,19 @@ export type LegacyFileSearchResult = {
   filename: string;
 };
 
+export function canSearchPrivateLegalDocuments(
+  user: unknown,
+  permissions: { manageLegalDocs?: unknown } | null | undefined,
+): boolean {
+  if (getAccountType(user) !== "INTERNAL") return false;
+  return mapRoleToDb((user as { role?: string } | null)?.role) === "admin"
+    || Boolean(permissions?.manageLegalDocs);
+}
+
 export function filterGlobalSearchRecords<T extends { id?: unknown }>(
   records: T[],
   user: unknown,
-  isClient: boolean,
 ): T[] {
-  if (!isClient) return records;
   return records.filter(record =>
     checkResourceAccess(user, "record", String(record.id || "")),
   );

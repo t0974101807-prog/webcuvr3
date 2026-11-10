@@ -21,7 +21,8 @@ export default function FinanceManagementView({
   user,
 }: FinanceManagementViewProps) {
   // Navigation Tabs
-  const [activeSubTab, setActiveSubTab] = useState<"payment-center" | "transactions" | "assets-debts" | "tax" | "budget" | "salary-orders" | "commissions">("payment-center");
+  const [activeSubTab, setActiveSubTab] = useState<"payment-center" | "transactions" | "spending" | "assets-debts" | "tax" | "budget" | "salary-orders" | "commissions">("payment-center");
+  const [spendingMonth, setSpendingMonth] = useState(() => formatLocalDateISO().slice(0, 7));
 
   // Core Data Lists
   const [transactions, setTransactions] = useState<any[]>([]);
@@ -42,6 +43,7 @@ export default function FinanceManagementView({
 
   // Stats
   const [performance, setPerformance] = useState({ revenue: 0, expense: 0, profit: 0 });
+  const [paymentReceivables, setPaymentReceivables] = useState(0);
 
   // Form States
   const [txForm, setTxForm] = useState({ type: "thu", amount: "", category: "Phí dịch vụ", description: "", date: formatLocalDateISO() });
@@ -89,6 +91,13 @@ export default function FinanceManagementView({
       const perfRes = await fetchApi("/api/finance/performance");
       const perfData = await perfRes.json();
       if (perfData.success) setPerformance(perfData.data);
+
+      const paymentRes = await fetchApi("/api/payment/financial-dashboard");
+      const paymentData = await paymentRes.json();
+      const pendingReceivables = Number(paymentData.report?.totalPending);
+      if (paymentData.success && Number.isFinite(pendingReceivables)) {
+        setPaymentReceivables(Math.max(0, pendingReceivables));
+      }
 
       const commRes = await fetchApi("/api/finance/staff-commissions");
       const commData = await commRes.json();
@@ -352,8 +361,31 @@ export default function FinanceManagementView({
     return Object.values(groups).sort((a, b) => a.date.localeCompare(b.date)).slice(-10);
   }, [transactions]);
 
+  const spendingTransactions = useMemo(
+    () => transactions
+      .filter((tx) => tx.type === "chi" && String(tx.date || "").slice(0, 7) === spendingMonth)
+      .sort((left, right) => String(right.date || "").localeCompare(String(left.date || ""))),
+    [spendingMonth, transactions],
+  );
+  const completedSpending = spendingTransactions.filter((tx) => tx.status === "completed");
+  const totalSpending = completedSpending.reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+  const pendingSpending = spendingTransactions.filter((tx) => tx.status === "pending_approval");
+  const spendingByCategory = useMemo(() => {
+    const categories = new Map<string, number>();
+    completedSpending.forEach((tx) => {
+      const category = String(tx.category || "").trim() || (language === "vi" ? "Chưa phân loại" : "Uncategorized");
+      categories.set(category, (categories.get(category) || 0) + (Number(tx.amount) || 0));
+    });
+    return Array.from(categories, ([name, value]) => ({ name, value }))
+      .sort((left, right) => right.value - left.value);
+  }, [completedSpending, language]);
+  const [spendingYear, spendingMonthNumber] = spendingMonth.split("-").map(Number);
+  const spendingBudget = Number(budgetPlans.find((plan) =>
+    Number(plan.year) === spendingYear && String(plan.period).trim() === `Tháng ${spendingMonthNumber}`,
+  )?.expected_expense) || 0;
+  const canApproveExpenses = ["admin", "director"].includes(mapRoleToDb(user?.role));
+
   const totalAssetsValue = assets.reduce((sum, a) => sum + (a.value || 0), 0);
-  const totalDebtsReceivable = debts.filter((d) => d.type === "phai_thu" && d.status !== "da_thanh_toan").reduce((sum, d) => sum + (d.amount || 0), 0);
   const totalDebtsPayable = debts.filter((d) => d.type === "phai_tra" && d.status !== "da_thanh_toan").reduce((sum, d) => sum + (d.amount || 0), 0);
 
   return (
@@ -423,11 +455,14 @@ export default function FinanceManagementView({
           <div className="flex justify-between items-start">
             <div>
               <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                {language === "vi" ? "Tài Sản ròng & Công Nợ" : "Assets & Debt Health"}
+                {language === "vi" ? "Tài Sản & Công Nợ" : "Assets & Debts"}
               </p>
               <h3 className="text-sm font-bold text-slate-900 mt-2 font-mono">
                 {language === "vi" ? "TS: " : "Assets: "}{formatMoney(totalAssetsValue)}
               </h3>
+              <p className="text-xs text-slate-500 mt-1 font-mono">
+                {language === "vi" ? "Phải thu theo đợt: " : "Payment receivables: "}{formatMoney(paymentReceivables)}
+              </p>
               <p className="text-xs text-slate-500 mt-1 font-mono">
                 {language === "vi" ? "Nợ phải trả: " : "Payable: "}{formatMoney(totalDebtsPayable)}
               </p>
@@ -454,6 +489,12 @@ export default function FinanceManagementView({
             className={`px-4 py-2 rounded-xl text-xs font-semibold transition ${activeSubTab === "transactions" ? 'bg-indigo-600 text-white' : 'hover:bg-slate-100 text-slate-600'}`}
           >
             {language === "vi" ? "Quản lý Thu - Chi" : "Transactions (Thu/Chi)"}
+          </button>
+          <button
+            onClick={() => setActiveSubTab("spending")}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold transition ${activeSubTab === "spending" ? 'bg-indigo-600 text-white' : 'hover:bg-slate-100 text-slate-600'}`}
+          >
+            {language === "vi" ? "Quản lý chi tiêu" : "Expense management"}
           </button>
           <button
             onClick={() => setActiveSubTab("assets-debts")}
@@ -615,7 +656,7 @@ export default function FinanceManagementView({
                             )}
                           </td>
                           <td className="p-3 text-right">
-                            {tx.status === "pending_approval" && ["director", "admin", "accountant", "deputyDirector"].includes(mapRoleToDb(user?.role)) ? (
+                            {tx.status === "pending_approval" && canApproveExpenses ? (
                               <div className="flex items-center justify-end gap-1.5">
                                 <button
                                   onClick={() => handleApproveTx(tx.id, "approve")}
@@ -641,6 +682,157 @@ export default function FinanceManagementView({
                 </table>
               </div>
             </div>
+          )}
+
+          {activeSubTab === "spending" && (
+            <section className="space-y-6 animate-in fade-in" aria-labelledby="spending-title">
+              <header className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h4 id="spending-title" className="text-sm font-bold uppercase tracking-wide text-slate-800">
+                    {language === "vi" ? "Quản lý chi tiêu" : "Expense management"}
+                  </h4>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {language === "vi"
+                      ? "Theo dõi khoản chi đã duyệt, lệnh đang chờ và mức sử dụng dự toán theo tháng."
+                      : "Track approved expenses, pending orders, and monthly budget usage."}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-xs font-semibold text-slate-600">
+                    {language === "vi" ? "Kỳ theo dõi" : "Period"}
+                    <input
+                      type="month"
+                      aria-label={language === "vi" ? "Tháng theo dõi chi tiêu" : "Expense month"}
+                      value={spendingMonth}
+                      onChange={(event) => setSpendingMonth(event.target.value)}
+                      className="ml-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5"
+                    />
+                  </label>
+                  <button
+                    onClick={() => {
+                      setTxForm((current) => ({
+                        ...current,
+                        type: "chi",
+                        category: current.type === "chi" ? current.category : "Chi khác",
+                        date: formatLocalDateISO(),
+                      }));
+                      setShowAddTx(true);
+                    }}
+                    className="flex items-center gap-1 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-rose-500"
+                  >
+                    <Plus size={14} />
+                    {language === "vi" ? "Ghi nhận khoản chi" : "Record expense"}
+                  </button>
+                </div>
+              </header>
+
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <article className="rounded-2xl border border-slate-100 bg-white p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{language === "vi" ? "Đã chi trong tháng" : "Approved this month"}</p>
+                  <p className="mt-2 text-lg font-bold text-rose-700">{formatMoney(totalSpending)}</p>
+                  <p className="mt-1 text-xs text-slate-500">{completedSpending.length} {language === "vi" ? "giao dịch hoàn tất" : "completed transactions"}</p>
+                </article>
+                <article className="rounded-2xl border border-slate-100 bg-white p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{language === "vi" ? "Chờ duyệt" : "Awaiting approval"}</p>
+                  <p className="mt-2 text-lg font-bold text-amber-700">{formatMoney(pendingSpending.reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0))}</p>
+                  <p className="mt-1 text-xs text-slate-500">{pendingSpending.length} {language === "vi" ? "lệnh chi" : "orders"}</p>
+                </article>
+                <article className="rounded-2xl border border-slate-100 bg-white p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{language === "vi" ? "Dự toán chi tháng" : "Monthly expense budget"}</p>
+                  <p className="mt-2 text-lg font-bold text-slate-900">{spendingBudget > 0 ? formatMoney(spendingBudget) : "—"}</p>
+                  <p className="mt-1 text-xs text-slate-500">{spendingBudget > 0 ? (language === "vi" ? "Theo kế hoạch ngân sách" : "From budget plan") : (language === "vi" ? "Chưa có dự toán chi cho tháng này" : "No expense budget for this month")}</p>
+                </article>
+                <article className={`rounded-2xl border p-4 ${spendingBudget > 0 && totalSpending > spendingBudget ? "border-rose-200 bg-rose-50" : "border-slate-100 bg-white"}`}>
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{language === "vi" ? "Mức sử dụng dự toán" : "Budget used"}</p>
+                  <p className={`mt-2 text-lg font-bold ${spendingBudget > 0 && totalSpending > spendingBudget ? "text-rose-700" : "text-indigo-700"}`}>
+                    {spendingBudget > 0 ? `${Math.round((totalSpending / spendingBudget) * 100)}%` : "—"}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {spendingBudget > 0 && totalSpending > spendingBudget
+                      ? (language === "vi" ? "Đã vượt dự toán" : "Over budget")
+                      : spendingBudget > 0
+                        ? (language === "vi" ? `Còn ${formatMoney(Math.max(0, spendingBudget - totalSpending))}` : `${formatMoney(Math.max(0, spendingBudget - totalSpending))} remaining`)
+                        : (language === "vi" ? "Cần thiết lập dự toán ở tab Ngân sách" : "Set a budget in the Budgets tab")}
+                  </p>
+                </article>
+              </div>
+
+              <div className="grid gap-5 xl:grid-cols-5">
+                <section className="rounded-2xl border border-slate-100 p-4 xl:col-span-2" aria-label={language === "vi" ? "Cơ cấu chi tiêu theo hạng mục" : "Expenses by category"}>
+                  <h5 className="font-bold text-slate-800">{language === "vi" ? "Cơ cấu chi theo hạng mục" : "Expenses by category"}</h5>
+                  {spendingByCategory.length ? (
+                    <div className="mt-2 h-64">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie data={spendingByCategory} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={55} outerRadius={88} paddingAngle={2}>
+                            {spendingByCategory.map((entry, index) => (
+                              <Cell key={entry.name} fill={["#4f46e5", "#e11d48", "#0891b2", "#d97706", "#059669", "#7c3aed"][index % 6]} />
+                            ))}
+                          </Pie>
+                          <Tooltip formatter={(value) => formatMoney(Number(value) || 0)} />
+                          <Legend />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+                  ) : (
+                    <p className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
+                      {language === "vi" ? "Chưa có khoản chi hoàn tất trong tháng đã chọn." : "No completed expenses for the selected month."}
+                    </p>
+                  )}
+                </section>
+
+                <section className="overflow-hidden rounded-2xl border border-slate-100 xl:col-span-3">
+                  <div className="border-b border-slate-100 bg-slate-50 px-4 py-3">
+                    <h5 className="font-bold text-slate-800">{language === "vi" ? "Sổ chi tiêu tháng" : "Monthly expense register"}</h5>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[640px] text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-100 text-slate-500">
+                          <th className="p-3">{language === "vi" ? "Ngày" : "Date"}</th>
+                          <th className="p-3">{language === "vi" ? "Hạng mục" : "Category"}</th>
+                          <th className="p-3">{language === "vi" ? "Nội dung" : "Description"}</th>
+                          <th className="p-3">{language === "vi" ? "Trạng thái" : "Status"}</th>
+                          <th className="p-3 text-right">{language === "vi" ? "Số tiền" : "Amount"}</th>
+                          {canApproveExpenses && <th className="p-3 text-right">{language === "vi" ? "Duyệt" : "Review"}</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {spendingTransactions.length ? spendingTransactions.map((tx) => (
+                          <tr key={tx.id} className="border-b border-slate-50 last:border-0">
+                            <td className="whitespace-nowrap p-3 font-mono">{tx.date}</td>
+                            <td className="p-3 font-semibold text-slate-700">{tx.category || (language === "vi" ? "Chưa phân loại" : "Uncategorized")}</td>
+                            <td className="max-w-56 truncate p-3 text-slate-500" title={tx.description}>{tx.description}</td>
+                            <td className="p-3">
+                              <span className={`rounded-md px-2 py-1 font-semibold ${tx.status === "completed" ? "bg-emerald-50 text-emerald-700" : tx.status === "pending_approval" ? "bg-amber-50 text-amber-700" : "bg-rose-50 text-rose-700"}`}>
+                                {tx.status === "completed" ? (language === "vi" ? "Hoàn tất" : "Completed") : tx.status === "pending_approval" ? (language === "vi" ? "Chờ duyệt" : "Pending") : (language === "vi" ? "Từ chối" : "Rejected")}
+                              </span>
+                            </td>
+                            <td className="whitespace-nowrap p-3 text-right font-mono font-bold text-slate-800">{formatMoney(Number(tx.amount) || 0)}</td>
+                            {canApproveExpenses && (
+                              <td className="p-3 text-right">
+                                {tx.status === "pending_approval" ? (
+                                  <div className="flex justify-end gap-1">
+                                    <button onClick={() => handleApproveTx(tx.id, "approve")} className="rounded-md bg-emerald-600 px-2 py-1 font-bold text-white hover:bg-emerald-500">{language === "vi" ? "Duyệt" : "Approve"}</button>
+                                    <button onClick={() => handleApproveTx(tx.id, "reject")} className="rounded-md bg-rose-600 px-2 py-1 font-bold text-white hover:bg-rose-500">{language === "vi" ? "Từ chối" : "Reject"}</button>
+                                  </div>
+                                ) : <span className="text-slate-300">—</span>}
+                              </td>
+                            )}
+                          </tr>
+                        )) : (
+                          <tr>
+                            <td colSpan={canApproveExpenses ? 6 : 5} className="p-6 text-center text-slate-400">
+                              {language === "vi" ? "Không có khoản chi trong tháng đã chọn." : "No expenses for the selected month."}
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </div>
+            </section>
           )}
 
           {/* 2. Assets & Debts Tab */}

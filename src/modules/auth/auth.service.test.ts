@@ -38,6 +38,23 @@ test("returns no user for an empty login identifier", () => {
   assert.equal(AuthService.findUserByUsernameOrPhone("  "), null);
 });
 
+test("records failed logins from the latest database state instead of a stale user snapshot", () => {
+  const username = `concurrent-login-failures-${Date.now()}`;
+  const userId = Number(db.prepare(`
+    INSERT INTO users (username, password, name, role, login_failures)
+    VALUES (?, ?, ?, ?, 0)
+  `).run(username, "hashed-password", "Concurrent Login User", "staff").lastInsertRowid);
+  const staleUser = AuthService.findUserByUsernameOrPhone(username);
+
+  AuthService.recordFailedLogin(staleUser);
+  AuthService.recordFailedLogin(staleUser);
+
+  const state = db.prepare("SELECT login_failures, locked_until FROM users WHERE id = ?")
+    .get(userId) as { login_failures: number; locked_until: string | null };
+  assert.equal(state.login_failures, 2);
+  assert.equal(state.locked_until, null);
+});
+
 test("finds a user by email as well as username and phone", () => {
   const username = `email-login-${Date.now()}`;
   db.prepare(`INSERT INTO users (username, password, name, role, email, phone) VALUES (?, ?, ?, ?, ?, ?)`)
@@ -59,6 +76,22 @@ test("keeps existing device registrations while adding a new device", () => {
 
   assert.deepEqual(result.knownDevices, ["device-a", "device-b", "device-c"]);
   assert.equal(result.isNewDevice, true);
+});
+
+test("ignores blank device identifiers without rewriting known devices", () => {
+  const username = `blank-device-login-${Date.now()}`;
+  const initialDevices = ["device-a", "device-b"];
+  const userId = Number(db.prepare(`
+    INSERT INTO users (username, password, name, role, known_devices)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(username, "hashed-password", "Blank Device User", "staff", JSON.stringify(initialDevices)).lastInsertRowid);
+
+  const result = AuthService.handleDeviceVerification(userId, "   ", JSON.stringify(initialDevices));
+  const stored = db.prepare("SELECT known_devices FROM users WHERE id = ?").get(userId) as { known_devices: string };
+
+  assert.equal(result.isNewDevice, false);
+  assert.deepEqual(result.knownDevices, initialDevices);
+  assert.equal(stored.known_devices, JSON.stringify(initialDevices));
 });
 
 test("migrates legacy plaintext passwords to bcrypt during login", () => {
@@ -89,6 +122,21 @@ test("allows only one active login session per account until that session is rel
   assert.equal(AuthService.claimLoginSession(userId, "session-device-b", expiry), true);
   assert.equal(AuthService.isLoginSessionActive(userId, "session-device-a"), false);
   assert.equal(AuthService.isLoginSessionActive(userId, "session-device-b"), true);
+});
+
+test("detects an active session on another browser but permits its owner and ignores expired sessions", () => {
+  const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
+    .run(`active-session-check-${Date.now()}`, "hashed-password", "Active Session User", "staff").lastInsertRowid);
+  const activeExpiry = Date.now() + 60_000;
+
+  assert.equal(AuthService.claimLoginSession(userId, "session-browser-a", activeExpiry), true);
+  assert.equal(AuthService.hasOtherActiveLoginSession(userId), true);
+  assert.equal(AuthService.hasOtherActiveLoginSession(userId, "session-browser-b"), true);
+  assert.equal(AuthService.hasOtherActiveLoginSession(userId, "session-browser-a"), false);
+
+  AuthService.releaseLoginSession(userId, "session-browser-a");
+  assert.equal(AuthService.claimLoginSession(userId, "session-expired", Date.now() - 1), true);
+  assert.equal(AuthService.hasOtherActiveLoginSession(userId), false);
 });
 
 test("does not replace another device's active session", () => {

@@ -1,10 +1,11 @@
 export const ERP_TAB_TITLES: Record<string, { vi: string; en: string }> = {
   dashboard: { vi: "Tổng quan hệ thống", en: "System Overview" },
   sync_management: { vi: "Trung tâm Đối soát & Đồng bộ Dữ liệu", en: "Cloud Sync & Audit Center" },
-  qr_profiles: { vi: "Danh sách mã QR cá nhân", en: "QR Profile Manager" },
+  qr_profiles: { vi: "Tra cứu Hồ sơ QR", en: "QR Profile Search" },
   legal_docs: { vi: "Kho tài liệu Pháp lý", en: "Legal Documents Library" },
   document_registry: { vi: "Sổ đăng ký văn bản", en: "Document Registry" },
   legal_tools: { vi: "Công cụ nghiệp vụ", en: "Professional Legal Tools" },
+  data_analysis: { vi: "Phân tích dữ liệu", en: "Data Analysis" },
   calendar: { vi: "Lịch làm việc", en: "Operational Calendar" },
   events: { vi: "Sự kiện & Lịch trình", en: "Events & Schedules" },
   payroll: { vi: "Tổng quan Lương & Thưởng", en: "Payroll & Compensation Overview" },

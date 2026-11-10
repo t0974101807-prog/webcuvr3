@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getAccountType, isExternalAccount, isInternalAccount, isInternalManagementAccount } from "./accountType";
+import {
+  canAccessClientPortal,
+  getAccountType,
+  isExternalAccount,
+  isInternalAccount,
+  isInternalManagementAccount,
+} from "./accountType";
 
 test("explicit account type takes precedence over a privileged or legacy role", () => {
   assert.equal(getAccountType({ account_type: "CUSTOMER", role: "admin" }), "CUSTOMER");
@@ -24,4 +30,14 @@ test("external account types never qualify for internal management navigation", 
   }
   assert.equal(isInternalAccount({ account_type: "INTERNAL", role: "staff" }), true);
   assert.equal(isInternalManagementAccount({ account_type: "INTERNAL", role: "admin" }), true);
+});
+
+test("client portal is available to external accounts and internal administrators only", () => {
+  assert.equal(canAccessClientPortal({ account_type: "CUSTOMER", role: "client" }), true);
+  assert.equal(canAccessClientPortal({ account_type: "PARTNER", role: "partner" }), true);
+  assert.equal(canAccessClientPortal({ account_type: "INTERNAL", role: "admin" }), true);
+  assert.equal(canAccessClientPortal({ account_type: "INTERNAL", username: "admin", role: "staff" }), true);
+  assert.equal(canAccessClientPortal({ account_type: "INTERNAL", role: "staff" }), false);
+  assert.equal(canAccessClientPortal({ account_type: "CUSTOMER", role: "admin" }), true);
+  assert.equal(canAccessClientPortal({}), false);
 });

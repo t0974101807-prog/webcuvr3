@@ -141,7 +141,7 @@ export default function ERPRecordHeader({
   };
 
   return (
-    <div className="flex justify-between items-center flex-wrap gap-4">
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
       <div>
         <h2 className="text-2xl font-bold text-[var(--color-text-dark)] font-serif">
           {language === "vi" ? "Danh sách hồ sơ" : "Records List"}
@@ -176,7 +176,7 @@ export default function ERPRecordHeader({
         </p>
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex max-w-full flex-wrap items-center gap-2 sm:gap-3">
         <div className="flex bg-slate-50 border border-slate-200 rounded-lg overflow-hidden">
           <button
             onClick={() => setViewMode("grid")}

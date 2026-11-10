@@ -708,7 +708,7 @@ export default function NotificationsView({
         )}
 
         {/* Dynamic Interactive List Grid */}
-        <div className="p-6 md:p-8 space-y-4 max-h-[600px] overflow-y-auto bg-slate-50/20">
+        <div className="p-6 md:p-8 space-y-4 bg-slate-50/20">
           {filteredNotifications.length === 0 ? (
             <div className="text-center py-12 bg-white rounded-3xl border border-dashed border-slate-200">
               <div className="w-16 h-16 rounded-full bg-slate-50 flex items-center justify-center mx-auto mb-4 text-slate-300">

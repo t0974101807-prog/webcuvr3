@@ -2,7 +2,7 @@ import db from "../../db/database";
 import { mcpToolsRegistry as iotToolsRegistry, executeMcpTool as executeIotTool, checkMcpPermission, logMcpAudit } from "../iot/mcp.server";
 import { AgentMemoryService } from "../ai/memory.service";
 import { consumeMcpConfirmation, issueMcpConfirmation } from "./confirmation";
-import { checkResourceAccess } from "../../middleware/auth";
+import { checkResourceAccess, getAccountType } from "../../middleware/auth";
 import { mapRoleToDb } from "../../utils/role";
 
 export type McpRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
@@ -47,13 +47,14 @@ function canAccessMemoryEntity(context: { actor?: any }, entityType: string | nu
 }
 
 function canAccessFinance(actor: any): boolean {
+  if (getAccountType(actor) !== "INTERNAL") return false;
   const role = mapRoleToDb(actor?.role);
   if (!role) return false;
 
   try {
     const permission = db.prepare("SELECT manageFinance FROM role_permissions WHERE role = ?")
       .get(role) as { manageFinance?: number } | undefined;
-    return Boolean(permission?.manageFinance) || role === "admin" || role === "director";
+    return Boolean(permission?.manageFinance) || role === "admin";
   } catch (error) {
     console.error("[MCP Authorization] Failed to load finance permission:", error);
     return false;

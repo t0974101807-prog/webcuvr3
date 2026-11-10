@@ -1827,6 +1827,7 @@ export default function LegalDocumentsManager({
               <div className="flex items-center gap-3">
                 <button
                   onClick={() => setSelectedDocId(null)}
+                  aria-label="Đóng chi tiết văn bản"
                   className="p-2 -ml-2 rounded-full hover:bg-slate-200 text-slate-500 transition-colors"
                 >
                   <X size={24} />

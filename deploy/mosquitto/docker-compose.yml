@@ -1,0 +1,44 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.1.2-alpine
+    container_name: legal-os-mosquitto
+    restart: unless-stopped
+    ports:
+      - "${MQTT_LAN_BIND_ADDRESS:?Set MQTT_LAN_BIND_ADDRESS to the broker server LAN IP}:8883:8883"
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./acl.conf:/mosquitto/config/acl.conf:ro
+      - ./certs:/mosquitto/certs:ro
+      - mosquitto-data:/mosquitto/data
+    secrets:
+      - mqtt_password_file
+    healthcheck:
+      test:
+        - CMD
+        - mosquitto_sub
+        - -h
+        - 127.0.0.1
+        - -p
+        - "1884"
+        - -t
+        - "$$SYS/broker/uptime"
+        - -C
+        - "1"
+        - -W
+        - "12"
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+volumes:
+  mosquitto-data:
+
+secrets:
+  mqtt_password_file:
+    file: ./password_file

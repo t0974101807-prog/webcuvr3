@@ -36,8 +36,7 @@ function canEditCase(user: any, record: any): boolean {
   const permissions = db.prepare(
     "SELECT editAllRecords, editPersonalRecords FROM role_permissions WHERE role = ?",
   ).get(role) as { editAllRecords?: number; editPersonalRecords?: number } | undefined;
-  const canEditAll = Boolean(permissions?.editAllRecords)
-    || ["admin", "director", "deputyDirector", "controller"].includes(role);
+  const canEditAll = Boolean(permissions?.editAllRecords) || role === "admin";
   if (canEditAll) return true;
   if (!permissions?.editPersonalRecords) return false;
 
@@ -146,6 +145,9 @@ router.post("/reviews/prepare", auth, (req: any, res: any) => {
   ) {
     return sendApiError(res, 422, "VALIDATION_ERROR", "Cần lĩnh vực, ít nhất một hồ sơ, người phụ trách, nguồn lịch và thông tin mục tiêu hợp lệ.");
   }
+  if (caseIds.some(caseId => !checkResourceAccess(user, "record", String(caseId)))) {
+    return sendApiError(res, 403, "FORBIDDEN", "Bạn không có quyền truy cập một hoặc nhiều hồ sơ đã chọn.");
+  }
   const owner = db.prepare(`
     SELECT id FROM users WHERE id = ? AND COALESCE(account_type, 'INTERNAL') = 'INTERNAL'
   `).get(primaryUserId);
@@ -225,8 +227,13 @@ router.post("/reviews/prepare", auth, (req: any, res: any) => {
       supportReviewers: assignment.supportReviewers,
       lockedUntilLeaderChange: true,
     });
+  } catch (error) {
+    console.error("Unable to prepare adversarial review:", error);
+    return sendApiError(res, 500, "SERVER_ERROR", "Không thể tạo phiên phản biện.");
+  }
+});
 
-    router.get("/reviews/:reviewId", auth, (req: any, res: any) => {
+router.get("/reviews/:reviewId", auth, (req: any, res: any) => {
       const user = getInternalUser(req.user || req.session?.user);
       if (!user || user.accountType !== "INTERNAL") {
         return sendApiError(res, 403, "FORBIDDEN", "Chỉ nhân sự nội bộ mới xem được phiên phản biện.");
@@ -254,7 +261,7 @@ router.post("/reviews/prepare", auth, (req: any, res: any) => {
       });
     });
 
-    router.post("/reviews/:reviewId/submit", auth, (req: any, res: any) => {
+router.post("/reviews/:reviewId/submit", auth, (req: any, res: any) => {
       const user = getInternalUser(req.user || req.session?.user);
       if (!user || user.accountType !== "INTERNAL") return sendApiError(res, 403, "FORBIDDEN", "Chỉ nhân sự nội bộ mới gửi được phản biện.");
       const reviewId = String(req.params.reviewId || "");
@@ -270,7 +277,7 @@ router.post("/reviews/prepare", auth, (req: any, res: any) => {
       return res.json({ success: true, id: reviewId, status: "SUBMITTED" });
     });
 
-    router.post("/reviews/:reviewId/decision", auth, (req: any, res: any) => {
+router.post("/reviews/:reviewId/decision", auth, (req: any, res: any) => {
       const user = getInternalUser(req.user || req.session?.user);
       if (!user || !["admin", "director", "deputyDirector", "controller"].includes(mapRoleToDb(user.role))) {
         return sendApiError(res, 403, "FORBIDDEN", "Chỉ lãnh đạo được phê duyệt kết quả phản biện.");
@@ -288,11 +295,6 @@ router.post("/reviews/prepare", auth, (req: any, res: any) => {
       `).run(decision, approvedAt, user.id, decision, feedback, reviewId);
       return res.json({ success: true, id: reviewId, status: decision, approvedBy: user.id });
     });
-  } catch (error) {
-    console.error("Unable to prepare adversarial review:", error);
-    return sendApiError(res, 500, "SERVER_ERROR", "Không thể tạo phiên phản biện.");
-  }
-});
 
 async function issueParticipantToken(roomName: string, name: string, livekit: NonNullable<ReturnType<typeof getLiveKitConfig>>) {
   const accessToken = new AccessToken(livekit.apiKey, livekit.apiSecret, {

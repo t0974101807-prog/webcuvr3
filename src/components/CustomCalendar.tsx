@@ -51,6 +51,7 @@ import { mapRoleToDb } from "../utils/role";
 import { getCanonicalCaseCode } from "../utils/formatCaseCode";
 import { getStableCaseId } from "../utils/caseIdentity";
 import { resolveEventCaseLink } from "../utils/eventCaseLink";
+import EventWorkReport from "./erp/EventWorkReport";
 
 interface Event {
   id: number;
@@ -67,6 +68,13 @@ interface Event {
   reminder?: string;
   caseId?: string;
   caseCode?: string;
+  workReport?: string;
+  workReportSubmittedAt?: string;
+  workReportAvailableAt?: string | null;
+  reportDueAt?: string | null;
+  reportUnlockStatus?: string;
+  reportUnlockReason?: string;
+  canReport?: boolean;
 }
 
 interface CustomCalendarProps {
@@ -262,6 +270,13 @@ export default function CustomCalendar({
       color,
       caseId: e.caseId || e.case_id || "",
       caseCode: e.caseCode || e.case_code || "",
+      workReport: e.workReport || "",
+      workReportSubmittedAt: e.workReportSubmittedAt || "",
+      workReportAvailableAt: e.workReportAvailableAt || null,
+      reportDueAt: e.workReportDueAt || e.reportDueAt || null,
+      reportUnlockStatus: e.reportUnlockStatus || "",
+      reportUnlockReason: e.reportUnlockReason || "",
+      canReport: Boolean(e.canReport),
     };
   };
 
@@ -420,6 +435,12 @@ export default function CustomCalendar({
     caseCode: "",
   });
   const [caseLinkError, setCaseLinkError] = useState("");
+
+  useEffect(() => {
+    if (!selectedEvent || !parentEvents) return;
+    const updated = parentEvents.find((event) => String(event.id) === String(selectedEvent.id));
+    if (updated) setSelectedEvent(mapParentToCalendar(updated));
+  }, [parentEvents]);
 
   const caseOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -1330,7 +1351,7 @@ export default function CustomCalendar({
   };
 
   return (
-    <div className="h-[800px] relative">
+    <div className="relative h-[min(75vh,800px)] min-h-[420px] min-w-0 overflow-hidden rounded-xl">
       {view === "year" && renderYearView()}
       {view === "month" && renderMonthView()}
       {view === "day" && renderDayView()}
@@ -1821,6 +1842,21 @@ export default function CustomCalendar({
                   className="w-full px-4 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#0a2d37] outline-none text-slate-800 text-sm transition-all"
                 />
               </div>
+
+              {modalMode === "edit" && selectedEvent?.canReport && (
+                <EventWorkReport
+                  key={String(selectedEvent.id)}
+                  eventId={String(selectedEvent.id)}
+                  title={selectedEvent.title}
+                  reportDueAt={selectedEvent.reportDueAt || null}
+                  reportAvailableAt={selectedEvent.workReportAvailableAt || null}
+                  canReport={selectedEvent.canReport}
+                  workReport={selectedEvent.workReport}
+                  workReportSubmittedAt={selectedEvent.workReportSubmittedAt}
+                  reportUnlockStatus={selectedEvent.reportUnlockStatus}
+                  reportUnlockReason={selectedEvent.reportUnlockReason}
+                />
+              )}
 
             </div>
 

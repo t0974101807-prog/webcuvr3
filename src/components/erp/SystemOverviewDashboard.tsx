@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { Activity, AlertTriangle, BarChart3, Briefcase, CalendarDays, CheckCircle2, Clock3, Cloud, Cpu, Database, DollarSign, FileText, FileWarning, Layers, MessageSquare, ShieldCheck, Users } from "lucide-react";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis, Legend } from "recharts";
 import { fetchApi } from "../../utils/api";
 import { formatLocalDateISO, toLocalDateKey } from "../../utils/dateFormat";
 import { getRecordBusinessDomain } from "./recordHelpers";
-import { deduplicateDashboardStatsRecords, filterDashboardStatsRecords, type DashboardRecordSummary } from "../../modules/system/dashboardStats";
+import { deduplicateDashboardStatsRecords, filterDashboardStatsRecords, summarizeDashboardRecordStatuses, type DashboardFinanceSummary, type DashboardRecordSummary } from "../../modules/system/dashboardStats";
 import {
   getAiRuntimePresentation,
   getFirestoreSyncRuntimeStatus,
@@ -15,7 +15,7 @@ import {
 interface SystemOverviewDashboardProps {
   language: string;
   records: any[];
-  dashboardCounts: { records: number; clients: number; personnel: number; auditLogs: number; recordStats?: DashboardRecordSummary } | null;
+  dashboardCounts: { records: number; clients: number; personnel: number; auditLogs: number; recordStats?: DashboardRecordSummary; financialStats?: DashboardFinanceSummary } | null;
   users: any[];
   events: any[];
   notifications: any[];
@@ -27,8 +27,6 @@ const statusIs = (record: any, values: string[]) => {
   const status = String(record.status || "").trim().toLowerCase();
   return values.some(value => status === value.trim().toLowerCase());
 };
-
-const parseAmount = (value: unknown) => Number(String(value ?? "0").replace(/[^0-9.-]/g, "")) || 0;
 
 const parseDate = (value: unknown) => {
   if (!value) return null;
@@ -212,7 +210,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
     .slice(0, 5);
   const recentEvents = [...events].slice(-5).reverse();
   const completionRate = totalRecords ? Math.round((completedCases / totalRecords) * 100) : 0;
-  const totalRevenue = recordStats?.totalRevenue ?? activeRecords.reduce((sum, record) => sum + parseAmount(record.feeAmount ?? record.revenue ?? record.retainerPaid), 0);
+  const totalIncome = dashboardCounts?.financialStats?.totalIncome;
   const assignedRecords = recordStats?.assignedRecords ?? activeRecords.filter(record => String(record.mainAssignee || record.assignee || "").trim()).length;
   const unassignedRecords = recordStats?.unassignedRecords ?? activeRecords.length - assignedRecords;
   const todayKey = formatLocalDateISO();
@@ -238,7 +236,6 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
     return {
       label: monthDate.toLocaleDateString(language === "vi" ? "vi-VN" : "en-US", { month: "short" }),
       records: monthRecords.length,
-      revenue: monthRecords.reduce((sum, record) => sum + parseAmount(record.feeAmount ?? record.revenue ?? record.retainerPaid), 0) / 1_000_000
     };
   });
   const monthlyTrend = recordStats
@@ -247,6 +244,42 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
       label: new Date(item.year, item.month - 1, 1).toLocaleDateString(language === "vi" ? "vi-VN" : "en-US", { month: "short" }),
     }))
     : visibleMonthlyTrend;
+  const monthlyHasData = monthlyTrend.some(({ records }) => records > 0);
+  const dailyTrend = Array.from({ length: 14 }, (_, index) => {
+    const date = new Date();
+    date.setHours(0, 0, 0, 0);
+    date.setDate(date.getDate() - (13 - index));
+    const dateKey = formatLocalDateISO(date);
+    const records = activeRecords.filter((record) => {
+      const value = record.date || record.created_at || record.createdAt;
+      return typeof value === "string" && toLocalDateKey(value) === dateKey;
+    }).length;
+    return {
+      label: date.toLocaleDateString(language === "vi" ? "vi-VN" : "en-US", { day: "2-digit", month: "short" }),
+      records,
+    };
+  });
+  const dailyHasData = dailyTrend.some(({ records }) => records > 0);
+  const financialTrend = (dashboardCounts?.financialStats?.monthlyCashFlow ?? []).map((item) => ({
+    ...item,
+    label: new Date(item.year, item.month - 1, 1).toLocaleDateString(language === "vi" ? "vi-VN" : "en-US", { month: "short" }),
+    income: item.income / 1_000_000,
+    expenses: item.expenses / 1_000_000,
+  }));
+  const financeHasData = financialTrend.some(({ income, expenses }) => income > 0 || expenses > 0);
+  const statusLabels = {
+    active: language === "vi" ? "Đang xử lý" : "In progress",
+    completed: language === "vi" ? "Hoàn thành" : "Completed",
+    pending: language === "vi" ? "Chờ xử lý" : "Pending",
+    overdue: language === "vi" ? "Quá hạn" : "Overdue",
+    other: language === "vi" ? "Khác / chưa phân loại" : "Other / unclassified",
+  };
+  const statusColors = ["#38bdf8", "#34d399", "#fbbf24", "#fb7185", "#a78bfa"];
+  const statusChartData = summarizeDashboardRecordStatuses(activeRecords).map(({ key, count }) => ({
+    name: statusLabels[key],
+    count,
+  }));
+  const moduleChartData = legalDomains.map((domain) => ({ name: domain.label, count: domain.total }));
   const assigneeBreakdown = Array.from(activeRecords.reduce<Map<string, number>>((map, record) => {
     const name = String(record.mainAssignee || record.assignee || (language === "vi" ? "Chưa phân công" : "Unassigned")).trim();
     map.set(name, (map.get(name) || 0) + 1);
@@ -276,7 +309,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
   const aiProviderStatus = aiInventory?.status;
   const moduleAccessCards = [
     { label: "Hồ sơ nghiệp vụ", value: totalRecords.toLocaleString("vi-VN"), detail: `${activeCases} đang xử lý · ${completedCases} hoàn thành`, icon: Briefcase, tone: "bg-cyan-50 text-cyan-800", target: "records" },
-    { label: "Tài chính & dòng tiền", value: systemInventory.finance?.count ?? "--", detail: `${(totalRevenue / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}M doanh thu hồ sơ`, icon: DollarSign, tone: "bg-emerald-50 text-emerald-800", target: "finance" },
+    { label: "Tài chính & dòng tiền", value: systemInventory.finance?.count ?? "--", detail: totalIncome === undefined ? "Chưa có số liệu thu đã hạch toán" : `${(totalIncome / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}M đã thu`, icon: DollarSign, tone: "bg-emerald-50 text-emerald-800", target: "finance" },
     { label: "Nhân sự & bảng lương", value: staffCount.toLocaleString("vi-VN"), detail: `${systemInventory.payroll?.count ?? "--"} bản ghi lương kỳ hiện tại`, icon: Users, tone: "bg-amber-50 text-amber-800", target: "hr_profiles" },
     { label: "AI Law Copilot", value: aiProviderStatus === "configured" ? "SETUP" : aiProviderStatus === "degraded" ? "DEGRADED" : "--", detail: aiInventory?.detail || "Chưa xác minh trạng thái AI", icon: Cpu, tone: "bg-violet-50 text-violet-800", target: "ai" },
     { label: "Lịch & hạn tố tụng", value: todayEvents.toLocaleString("vi-VN"), detail: `${systemInventory.appointments?.count ?? "--"} lịch hẹn trong hệ thống`, icon: CalendarDays, tone: "bg-pink-50 text-pink-800", target: "calendar" },
@@ -305,7 +338,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
     { label: language === "vi" ? "Tổng số hồ sơ" : "Total records", value: totalRecords, detail: `${legalDomains.length} ${language === "vi" ? "phân hệ nghiệp vụ" : "business modules"}`, icon: Briefcase, tone: "blue" },
     { label: language === "vi" ? "Đã hoàn thành" : "Completed", value: completedCases, detail: `${completionRate}% ${language === "vi" ? "tổng hồ sơ" : "of total"}`, icon: CheckCircle2, tone: "emerald" },
     { label: language === "vi" ? "Nhân sự nội bộ" : "Internal staff", value: staffCount, detail: language === "vi" ? "Đang quản lý" : "Assigned capacity", icon: Users, tone: "amber" },
-    { label: language === "vi" ? "Doanh thu hồ sơ" : "Record revenue", value: totalRevenue, detail: `${todayRecords} ${language === "vi" ? "hồ sơ phát sinh hôm nay" : "records today"}`, icon: DollarSign, tone: "indigo" },
+    { label: language === "vi" ? "Tổng thu đã hạch toán" : "Recorded income", value: totalIncome ?? null, detail: language === "vi" ? `${todayRecords} hồ sơ phát sinh hôm nay` : `${todayRecords} records today`, icon: DollarSign, tone: "indigo" },
     { label: language === "vi" ? "Cảnh báo chưa đọc" : "Unread alerts", value: unreadNotifications, detail: unreadNotifications ? `${criticalAlerts} ${language === "vi" ? "ưu tiên cao" : "high priority"}` : language === "vi" ? "Hệ thống ổn định" : "System stable", icon: AlertTriangle, tone: unreadNotifications ? "rose" : "slate" }
   ];
 
@@ -358,7 +391,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
       </div>
       <div className="rounded-xl border border-blue-100 bg-blue-50 p-4">
         <p className="text-xs font-black uppercase tracking-wider text-blue-700">KPI & Billable Hours</p>
-        <div className="mt-3 grid grid-cols-2 gap-2"><div><strong className="block text-2xl text-blue-900">{(totalRevenue / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}M</strong><span className="text-[11px] text-blue-700">Doanh thu</span></div><div><strong className="block text-2xl text-blue-900">{completedCases}</strong><span className="text-[11px] text-blue-700">Hoàn thành</span></div></div>
+        <div className="mt-3 grid grid-cols-2 gap-2"><div><strong className="block text-2xl text-blue-900">{totalIncome === undefined ? "--" : `${(totalIncome / 1_000_000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}M`}</strong><span className="text-[11px] text-blue-700">Thu đã hạch toán</span></div><div><strong className="block text-2xl text-blue-900">{completedCases}</strong><span className="text-[11px] text-blue-700">Hoàn thành</span></div></div>
         <p className="mt-3 text-xs text-blue-800">{overdueCases} quá hạn · {pendingReview} chờ duyệt</p>
       </div>
       <div className="rounded-xl border border-rose-100 bg-rose-50 p-4">
@@ -390,7 +423,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
         ["Tỷ lệ hoàn thành", `${completionRate}%`, `${completedCases}/${totalRecords} hồ sơ`],
         ["Đang xử lý", activeCases, "hồ sơ"],
         ["Quá hạn", overdueCases, "hồ sơ"],
-        ["Doanh thu hồ sơ", `${(totalRevenue / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}M`, "VNĐ quy đổi triệu"],
+        ["Thu đã hạch toán", totalIncome === undefined ? "--" : `${(totalIncome / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}M`, "VNĐ quy đổi triệu"],
       ].map(([label, value, detail]) => <div key={String(label)} className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs font-bold text-slate-500">{label}</p><strong className="mt-2 block text-2xl text-slate-900">{value}</strong><p className="mt-1 text-xs text-slate-500">{detail}</p></div>)}
     </div>
   ) : commandView === "security" ? (
@@ -416,21 +449,9 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
   ) : null;
 
   const latestNotifications = [...notifications].slice(0, 4);
-  const pieColors = ["#3b82f6", "#8b5cf6", "#f59e0b", "#10b981", "#ec4899"];
-  const pieSegments = moduleBreakdown.slice(0, 5);
-  const pieTotal = pieSegments.reduce((sum, item) => sum + item.count, 0) || 1;
-  const pieBackground = pieSegments.length
-    ? pieSegments.reduce((acc, item, index) => {
-        const start = acc.current;
-        const end = acc.current + (item.count / pieTotal) * 100;
-        acc.parts.push(`${pieColors[index % pieColors.length]} ${start}% ${end}%`);
-        acc.current = end;
-        return acc;
-      }, { current: 0, parts: [] as string[] }).parts.join(", ")
-    : "#1f2937";
 
   return (
-    <div className="space-y-6 bg-[linear-gradient(180deg,#f6f3ee_0%,#f2eee7_100%)] p-3 md:p-5">
+    <div className="w-full min-w-0 space-y-5">
       <div className="rounded-[28px] border border-[#e7dfd3] bg-[linear-gradient(135deg,#fffdfb_0%,#f6f0e7_100%)] p-5 shadow-[0_18px_40px_-28px_rgba(15,47,61,0.18)]">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
           <div>
@@ -454,7 +475,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {cards.map((card) => {
           const Icon = card.icon;
-          const target = card.label.includes("hồ sơ") ? "records" : card.label.includes("Cảnh báo") ? "security" : card.label.includes("Nhân sự") ? "hr_profiles" : card.label.includes("Doanh thu") ? "finance" : "reports";
+          const target = card.tone === "indigo" ? "finance" : card.label.includes("hồ sơ") ? "records" : card.label.includes("Cảnh báo") ? "security" : card.label.includes("Nhân sự") ? "hr_profiles" : "reports";
           return (
             <button
               key={card.label}
@@ -466,7 +487,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
                 <span className="text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Chi tiết</span>
               </div>
               <strong className="mt-4 block text-3xl font-black tracking-tight text-slate-950">
-                {card.tone === "indigo" ? `${(Number(card.value) / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}M` : card.value.toLocaleString("vi-VN")}
+                {card.value === null ? "--" : card.tone === "indigo" ? `${(Number(card.value) / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}M` : Number(card.value).toLocaleString("vi-VN")}
               </strong>
               <div className="mt-1 flex items-end justify-between gap-2">
                 <span className="text-xs font-bold text-slate-700">{card.label}</span>
@@ -566,7 +587,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
             { label: "Tổng số hồ sơ", value: totalRecords.toLocaleString("vi-VN"), eta: `${legalDomains.length} phân hệ nghiệp vụ`, tone: "from-[#3e5ef6] to-[#2b59d9]" },
             { label: "Đang xử lý", value: activeCases.toLocaleString("vi-VN"), eta: `${Math.round((activeCases / Math.max(totalRecords, 1)) * 100)}% đang xử lý`, tone: "from-[#8b5cf6] to-[#7c3aed]" },
             { label: "Sự kiện hôm nay", value: Math.max(0, todayEvents).toLocaleString("vi-VN"), eta: `${Math.max(0, overdueCases)} hồ sơ cần chú ý`, tone: "from-[#f59e0b] to-[#ea580c]" },
-            { label: "Tổng doanh thu", value: `${(totalRevenue / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: 2 })}M`, eta: "Trước thuế", tone: "from-[#10b981] to-[#059669]" }
+            { label: "Tổng thu đã hạch toán", value: totalIncome === undefined ? "--" : `${(totalIncome / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: 2 })}M`, eta: "Giao dịch thu đã hoàn tất", tone: "from-[#10b981] to-[#059669]" }
           ].map((card) => (
             <div key={card.label} className={`rounded-2xl border border-white/10 bg-gradient-to-br ${card.tone} p-4 shadow-lg`}>
               <div className="flex items-start justify-between gap-3">
@@ -598,7 +619,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
           {[
             { label: "Tổng số hồ sơ", value: `${totalRecords}`, note: `${pendingReview} đang chờ xử lý` },
             { label: "Tỷ lệ hoàn thành", value: `${completionRate}%`, note: `${completedCases} hồ sơ đã xong` },
-            { label: "Doanh thu hồ sơ", value: `₫ ${(totalRevenue / 1000000).toFixed(2)}M`, note: "Tổng từ hồ sơ ERP hiện tại" },
+            { label: "Thu đã hạch toán", value: totalIncome === undefined ? "--" : `₫ ${(totalIncome / 1000000).toFixed(2)}M`, note: "Giao dịch thu đã hoàn tất" },
             { label: "Đội ngũ luật sư & KPI", value: `${staffCount}`, note: `${assignedRecords} hồ sơ đã có người phụ trách` },
           ].map((item) => (
             <div key={item.label} className="rounded-2xl border border-white/10 bg-[#0d2339] p-4">
@@ -612,65 +633,126 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
           ))}
         </div>
 
-        <div className="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-[1.5fr_0.9fr]">
-          <div className="rounded-2xl border border-white/10 bg-[#0b1f33] p-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h3 className="text-xl font-black text-white">Tiến độ Tiếp nhận &amp; Giải quyết Vụ việc (Theo Tháng)</h3>
-                <p className="mt-1 text-xs text-slate-400">Dữ liệu được tổng hợp từ hồ sơ ERP đang hoạt động.</p>
-              </div>
-              <div className="flex items-center gap-2 text-[11px] text-slate-300">
-                <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-cyan-400" /> Vụ việc</span>
-                <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-emerald-400" /> Doanh thu</span>
-              </div>
-            </div>
-            <div className="mt-5 h-72">
+        <div className="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-2">
+          <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1f33] p-4 xl:col-span-2">
+            <h3 className="text-lg font-black text-white">{language === "vi" ? "Xu hướng tiếp nhận hồ sơ hằng ngày" : "Daily record intake trend"}</h3>
+            <p className="mt-1 text-xs text-slate-400">{language === "vi" ? "14 ngày gần nhất · tính theo ngày tiếp nhận được ghi trên hồ sơ." : "Last 14 days · based on record intake dates."}</p>
+            <div className="mt-4 h-56">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={monthlyTrend} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#213a4f" />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={{ stroke: "#213a4f" }} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={{ stroke: "#213a4f" }} tickLine={false} />
+                <LineChart data={dailyTrend} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#213a4f" />
+                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: "#9aadbc" }} axisLine={{ stroke: "#213a4f" }} tickLine={false} minTickGap={18} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={false} tickLine={false} />
                   <Tooltip
                     contentStyle={{ backgroundColor: "#0b1f33", border: "1px solid #27415c", borderRadius: 12 }}
-                    formatter={(value, name) => [
-                      name === "revenue" ? `${Number(value ?? 0)}M VND` : `${Number(value ?? 0)}`,
-                      name === "revenue" ? "Doanh thu" : "Hồ sơ"
-                    ]}
+                    formatter={(value) => [Number(value ?? 0).toLocaleString(language === "vi" ? "vi-VN" : "en-US"), language === "vi" ? "Hồ sơ" : "Records"]}
                   />
-                  <Line type="monotone" dataKey="records" stroke="#38bdf8" strokeWidth={3} dot={{ r: 4, fill: "#38bdf8" }} />
-                  <Line type="monotone" dataKey="revenue" stroke="#34d399" strokeWidth={3} dot={{ r: 4, fill: "#34d399" }} />
+                  <Line type="monotone" dataKey="records" name={language === "vi" ? "Hồ sơ tiếp nhận" : "Records received"} stroke="#38bdf8" strokeWidth={3} dot={{ r: 3, fill: "#38bdf8" }} activeDot={{ r: 6 }} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
+            {!dailyHasData && <p className="text-center text-xs text-slate-400">{language === "vi" ? "Chưa có hồ sơ tiếp nhận trong 14 ngày gần nhất." : "No records received in the last 14 days."}</p>}
           </div>
 
-          <div className="rounded-2xl border border-white/10 bg-[#0b1f33] p-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h3 className="text-lg font-black text-white">Cơ cấu Vụ việc Theo Lĩnh vực</h3>
-                <p className="mt-1 text-xs text-slate-400">Phân bổ theo loại hồ sơ hiện có.</p>
-              </div>
+          <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1f33] p-4">
+            <h3 className="text-lg font-black text-white">{language === "vi" ? "Hồ sơ tiếp nhận theo tháng" : "Records opened by month"}</h3>
+            <p className="mt-1 text-xs text-slate-400">{language === "vi" ? "Số hồ sơ phát sinh trong 6 tháng gần nhất." : "New records over the last 6 months."}</p>
+            <div className="mt-4 h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={monthlyTrend} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#213a4f" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={{ stroke: "#213a4f" }} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={false} tickLine={false} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: "#0b1f33", border: "1px solid #27415c", borderRadius: 12 }}
+                    formatter={(value) => [Number(value ?? 0).toLocaleString(), language === "vi" ? "Hồ sơ" : "Records"]}
+                  />
+                  <Bar dataKey="records" name={language === "vi" ? "Hồ sơ" : "Records"} fill="#38bdf8" radius={[6, 6, 0, 0]} maxBarSize={40} />
+                </BarChart>
+              </ResponsiveContainer>
             </div>
-            <div className="mt-6 flex items-center justify-center">
-              <div
-                className="relative h-44 w-44 rounded-full border-[10px] border-[#0b1f33]"
-                style={{ background: `conic-gradient(${pieBackground})` }}
-              >
-                <div className="absolute inset-7 rounded-full bg-[#0b1f33] ring-1 ring-white/10" />
-                <div className="absolute inset-0 flex items-center justify-center text-2xl font-black text-white">{pieTotal}</div>
-              </div>
+            {!monthlyHasData && <p className="text-center text-xs text-slate-400">{language === "vi" ? "Chưa có hồ sơ phát sinh trong 6 tháng gần nhất." : "No new records in the last 6 months."}</p>}
+          </div>
+
+          <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1f33] p-4">
+            <h3 className="text-lg font-black text-white">{language === "vi" ? "Thu - chi theo tháng" : "Monthly income and expenses"}</h3>
+            <p className="mt-1 text-xs text-slate-400">{language === "vi" ? "Chỉ tính giao dịch đã hoàn tất; đơn vị triệu đồng." : "Completed transactions only; amounts in millions of VND."}</p>
+            <div className="mt-4 h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={financialTrend} margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#213a4f" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={{ stroke: "#213a4f" }} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={false} tickLine={false} tickFormatter={(value) => `${Number(value).toLocaleString()}M`} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: "#0b1f33", border: "1px solid #27415c", borderRadius: 12 }}
+                    formatter={(value) => [
+                      `${Number(value ?? 0).toLocaleString(language === "vi" ? "vi-VN" : "en-US", { maximumFractionDigits: 1 })}M ${language === "vi" ? "đồng" : "VND"}`,
+                      language === "vi" ? "Thu/Chi" : "Income/expenses",
+                    ]}
+                  />
+                  <Legend wrapperStyle={{ color: "#cbd5e1", fontSize: 11 }} />
+                  <Bar dataKey="income" name={language === "vi" ? "Thu" : "Income"} fill="#34d399" radius={[5, 5, 0, 0]} maxBarSize={28} />
+                  <Bar dataKey="expenses" name={language === "vi" ? "Chi" : "Expenses"} fill="#fb7185" radius={[5, 5, 0, 0]} maxBarSize={28} />
+                </BarChart>
+              </ResponsiveContainer>
             </div>
-            <div className="mt-6 space-y-2">
-              {pieSegments.map((item, index) => (
-                <div key={item.name} className="flex items-center justify-between gap-3 text-xs text-slate-200">
-                  <div className="flex items-center gap-2">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: pieColors[index % pieColors.length] }} />
-                    <span>{item.name}</span>
+            {!financeHasData && <p className="text-center text-xs text-slate-400">{language === "vi" ? "Không có giao dịch thu/chi đã hoàn tất trong 6 tháng gần nhất." : "No completed income or expense transactions in the last 6 months."}</p>}
+          </div>
+
+          <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1f33] p-4">
+            <h3 className="text-lg font-black text-white">{language === "vi" ? "Phân bổ hồ sơ theo trạng thái" : "Records by workflow status"}</h3>
+            <p className="mt-1 text-xs text-slate-400">{language === "vi" ? "Tỷ trọng trạng thái trên các hồ sơ hiện có." : "Workflow status share across available records."}</p>
+            <div className="relative mt-3 h-64">
+              {statusChartData.length ? (
+                <>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie data={statusChartData} dataKey="count" nameKey="name" innerRadius={62} outerRadius={92} paddingAngle={3} stroke="none">
+                        {statusChartData.map((item, index) => <Cell key={item.name} fill={statusColors[index % statusColors.length]} />)}
+                      </Pie>
+                      <Tooltip
+                        contentStyle={{ backgroundColor: "#0b1f33", border: "1px solid #27415c", borderRadius: 12 }}
+                        formatter={(value, name) => [Number(value ?? 0).toLocaleString(), name]}
+                      />
+                      <Legend verticalAlign="bottom" height={32} wrapperStyle={{ color: "#cbd5e1", fontSize: 11 }} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-8">
+                    <div className="text-center">
+                      <strong className="block text-2xl font-black text-white">{statusChartData.reduce((sum, item) => sum + item.count, 0).toLocaleString()}</strong>
+                      <span className="text-[11px] text-slate-400">{language === "vi" ? "hồ sơ" : "records"}</span>
+                    </div>
                   </div>
-                  <span className="font-bold">{item.count}</span>
+                </>
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center">
+                  <div className="flex h-40 w-40 items-center justify-center rounded-full border-[18px] border-slate-700/70">
+                    <div className="text-center"><strong className="block text-2xl font-black text-white">0</strong><span className="text-[11px] text-slate-400">{language === "vi" ? "hồ sơ" : "records"}</span></div>
+                  </div>
+                  <p className="mt-3 text-xs text-slate-400">{language === "vi" ? "Chưa có hồ sơ để phân tích trạng thái." : "No records available for status analysis."}</p>
                 </div>
-              ))}
+              )}
             </div>
+          </div>
+
+          <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1f33] p-4">
+            <h3 className="text-lg font-black text-white">{language === "vi" ? "Khối lượng hồ sơ theo lĩnh vực" : "Records by practice area"}</h3>
+            <p className="mt-1 text-xs text-slate-400">{language === "vi" ? "Các lĩnh vực có số hồ sơ nhiều nhất." : "Practice areas with the most records."}</p>
+            <div className="mt-4 h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={moduleChartData} layout="vertical" margin={{ top: 4, right: 12, left: 8, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#213a4f" />
+                  <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={{ stroke: "#213a4f" }} tickLine={false} />
+                  <YAxis type="category" dataKey="name" width={104} interval={0} tick={{ fontSize: 10, fill: "#cbd5e1" }} axisLine={false} tickLine={false} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: "#0b1f33", border: "1px solid #27415c", borderRadius: 12 }}
+                    formatter={(value) => [Number(value ?? 0).toLocaleString(), language === "vi" ? "Hồ sơ" : "Records"]}
+                  />
+                  <Bar dataKey="count" name={language === "vi" ? "Hồ sơ" : "Records"} fill="#818cf8" radius={[0, 6, 6, 0]} maxBarSize={24} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+            {totalRecords === 0 && <p className="text-center text-xs text-slate-400">{language === "vi" ? "Hiện chưa có hồ sơ trong các phân hệ." : "There are no records in the practice areas yet."}</p>}
           </div>
         </div>
       </section>

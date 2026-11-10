@@ -17,7 +17,7 @@ export interface CallAggregate {
   };
 }
 
-const MANAGEMENT_ROLES = new Set([
+export const CALL_MANAGEMENT_ROLES = new Set([
   "admin",
   "director",
   "deputyDirector",
@@ -44,7 +44,7 @@ export function buildCallAccessScope(
   const role = user.role || "";
   const userName = String(user.name || user.username || "").trim();
 
-  if (!MANAGEMENT_ROLES.has(role)) {
+  if (!CALL_MANAGEMENT_ROLES.has(role)) {
     if (userName) {
       conditions.push("(staffName = ? OR employee_id = ?)");
       params.push(userName, userName);

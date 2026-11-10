@@ -15,6 +15,14 @@ export function canMonitorSystem(user: {
   return SYSTEM_MONITOR_ROLES.has(mapRoleToDb(user.role));
 }
 
+export function canViewSystemFinance(
+  user: { role?: unknown; account_type?: unknown } | null | undefined,
+  permissions: { manageFinance?: unknown } | null | undefined,
+): boolean {
+  if (!isInternalAccount(user) || typeof user?.role !== "string") return false;
+  return mapRoleToDb(user.role) === "admin" || Boolean(permissions?.manageFinance);
+}
+
 export function requireSystemMonitorAccess(req: any, res: any, next: NextFunction) {
   return requireInternalAccountAccess(req, res, () => {
     if (!canMonitorSystem(req.currentInternalUser)) {

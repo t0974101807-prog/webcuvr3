@@ -683,7 +683,7 @@ export default function SecurityView({
 
   const attacksList = [
     { name: "APT (Advanced Persistent Threat)", desc: isVi ? "Tấn công có chủ đích kéo dài" : "Prolonged targeted attack" },
-    { name: "Brute Force", desc: isVi ? "Tấn công dò rỉ mật khẩu liên tục" : "Continuous password guessing" },
+    { name: "Brute Force", desc: isVi ? "Tấn công dò mật khẩu liên tục" : "Continuous password guessing" },
     { name: "DDoS", desc: isVi ? "Tấn công từ chối dịch vụ phân tán" : "Service disruption attack" },
     { name: "Insider Threat", desc: isVi ? "Mối đe dọa từ người dùng nội bộ" : "Internal user security leak" },
     { name: "Malware & Ransomware", desc: isVi ? "Phần mềm mã hóa tống tiền" : "Ransomware encryption" },
@@ -698,7 +698,7 @@ export default function SecurityView({
   const subText = isDarkMode ? "text-slate-400" : "text-slate-500";
 
   return (
-    <div className={`theme-independent ${isDarkMode ? "theme-dark dark" : "theme-light"} space-y-6 p-2 sm:p-4 rounded-2xl transition-colors duration-300 ${themeBg}`}>
+    <div className={`theme-independent ${isDarkMode ? "theme-dark dark" : "theme-light"} space-y-6 ${defaultTab === "monitor" || defaultTab === "hr_dashboard" ? "" : "p-2 sm:p-4 rounded-2xl"} transition-colors duration-300 ${themeBg}`}>
       
       {/* Top Banner & Control Bar */}
       <div className={`p-5 rounded-2xl border ${cardBg} flex flex-col gap-4 backdrop-blur-md relative overflow-hidden`}>
@@ -1956,7 +1956,7 @@ export default function SecurityView({
                       title: l.user + ": " + l.action,
                       reason: `Dữ liệu thật từ CSDL: ${l.target || 'Hệ thống ERP'}`,
                       time: l.time,
-                      level: l.status === 'Đã chặn' ? 'warning' : 'safe'
+                      level: l.status === 'Đã chặn' || l.status === 'Thất bại' ? 'warning' : 'safe'
                     }))
                   : []
                 ).map((item: { title: string; reason: string; time: string; level: string }, idx: number) => (
@@ -2056,12 +2056,14 @@ export default function SecurityView({
                     </label>
                     <div className="flex gap-1.5 items-center">
                       <DateInput
+                        aria-label={isVi ? "Ngày bắt đầu đối soát" : "Reconciliation start date"}
                         value={syncFilterDateStart}
                         onChange={(e) => setSyncFilterDateStart(e.target.value)}
                         className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-blue-500 font-mono"
                       />
                       <span className="text-slate-400 text-xs">→</span>
                       <DateInput
+                        aria-label={isVi ? "Ngày kết thúc đối soát" : "Reconciliation end date"}
                         value={syncFilterDateEnd}
                         onChange={(e) => setSyncFilterDateEnd(e.target.value)}
                         className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-xs text-slate-700 dark:text-slate-300 focus:outline-none focus:border-blue-500 font-mono"
@@ -2071,10 +2073,11 @@ export default function SecurityView({
 
                   {/* User Role Group */}
                   <div className="space-y-1">
-                    <label className="block text-[10px] uppercase font-black tracking-wider text-slate-400">
+                    <label htmlFor="sync-filter-user-role" className="block text-[10px] uppercase font-black tracking-wider text-slate-400">
                       {isVi ? "Vai trò người phụ trách" : "Assigned User Role"}
                     </label>
                     <select
+                      id="sync-filter-user-role"
                       value={syncFilterUserRole}
                       onChange={(e) => setSyncFilterUserRole(e.target.value)}
                       className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-xs font-semibold text-slate-700 dark:text-slate-300 focus:outline-none focus:border-blue-500 cursor-pointer"
@@ -2090,10 +2093,11 @@ export default function SecurityView({
 
                   {/* Event Type Group */}
                   <div className="space-y-1">
-                    <label className="block text-[10px] uppercase font-black tracking-wider text-slate-400">
+                    <label htmlFor="sync-filter-event-type" className="block text-[10px] uppercase font-black tracking-wider text-slate-400">
                       {isVi ? "Trạng thái / Sự kiện đối soát" : "Reconciliation Status"}
                     </label>
                     <select
+                      id="sync-filter-event-type"
                       value={syncFilterEventType}
                       onChange={(e) => setSyncFilterEventType(e.target.value)}
                       className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-xs font-semibold text-slate-700 dark:text-slate-300 focus:outline-none focus:border-blue-500 cursor-pointer"
@@ -2306,6 +2310,7 @@ export default function SecurityView({
                   <Search size={14} className="text-slate-400" />
                   <input
                     type="text"
+                    aria-label={isVi ? "Tìm kiếm nhật ký kiểm toán" : "Search audit logs"}
                     placeholder="Tìm nhật ký..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
@@ -2317,6 +2322,7 @@ export default function SecurityView({
                   <button
                     key={f}
                     onClick={() => setSelectedAuditFilter(f)}
+                    aria-pressed={selectedAuditFilter === f}
                     className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
                       selectedAuditFilter === f
                         ? 'bg-indigo-600 text-white shadow-md'
@@ -2344,7 +2350,8 @@ export default function SecurityView({
                 <tbody className="divide-y divide-slate-800/60">
                   {(systemStatus?.auditLogs || [])
                     .filter((item: any) => selectedAuditFilter === "Tất cả" || (item.action || "").includes(selectedAuditFilter))
-                    .filter((item: any) => !searchQuery || (item.user || "").toLowerCase().includes(searchQuery.toLowerCase()) || (item.action || "").toLowerCase().includes(searchQuery.toLowerCase()))
+                    .filter((item: any) => !searchQuery || [item.time, item.user, item.role, item.action, item.target, item.status]
+                      .some(value => String(value || "").toLowerCase().includes(searchQuery.toLowerCase())))
                     .map((row: any, idx: number) => (
                       <tr key={idx} className="hover:bg-slate-800/40 transition-colors">
                         <td className="py-3 px-3 font-mono text-slate-400">{row.time}</td>
@@ -2358,11 +2365,13 @@ export default function SecurityView({
                         <td className="py-3 px-3 text-slate-400">{row.target || "Hệ thống ERP"}</td>
                         <td className="py-3 px-3 text-right">
                           <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
-                            row.status === 'Đã chặn'
+                            row.status === 'Đã chặn' || row.status === 'Thất bại'
                               ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                              : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                              : row.status === 'Thành công'
+                                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                : 'bg-slate-500/20 text-slate-400 border border-slate-500/30'
                           }`}>
-                            {row.status || 'Thành công'}
+                            {row.status || 'Chưa xác định'}
                           </span>
                         </td>
                       </tr>
@@ -3277,7 +3286,7 @@ export default function SecurityView({
           <div className={`p-6 rounded-2xl border ${cardBg} lg:col-span-2`}>
             <h3 className={`text-lg font-bold mb-4 flex items-center gap-2 ${headerText}`}>
               <AlertTriangle size={20} className="text-rose-400" />
-              <span>Top 6 Loaị Tấn công Rủi ro cao đã có phương án Mitigate</span>
+              <span>Top 6 Loại Tấn công Rủi ro cao đã có phương án Mitigate</span>
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
               {attacksList.map((attack, idx) => (
@@ -3314,6 +3323,7 @@ export default function SecurityView({
               </h3>
               <button
                 onClick={() => setDetailModalContent(null)}
+                aria-label="Đóng cửa sổ chi tiết"
                 className="text-slate-400 hover:text-slate-200 p-1.5 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <X size={20} />
@@ -3790,14 +3800,14 @@ export default function SecurityView({
               {(!['cases_detail','sla_detail','revenue_detail','lawyers_detail','approvals_detail','finance_detail','alerts_24h','backup_data','ssl_tls','login_today','database','active_sessions'].includes(detailModalContent)) && (
                 <>
                   <p className="p-3 bg-indigo-500/10 border border-indigo-500/20 rounded-xl text-indigo-400 font-medium">
-                    Dữ liệu được thu thập trực tiếp từ container Cloud Run, bộ nhớ WAF và cơ sở dữ liệu LawFirm mã hóa.
+                    Giá trị chưa được telemetry hoặc cấu hình hệ thống xác minh sẽ được ghi rõ bên dưới.
                   </p>
                   <div className="space-y-3">
                     {[
-                      { key: "Tốc độ phản hồi trung bình (Latency)", val: "14ms (Siêu tốc)" },
-                      { key: "Trạng thái mã hóa cơ sở dữ liệu", val: "Mã hóa AES-256 bit + PBKDF2" },
-                      { key: "Phiên người dùng đang online", val: "1 Admin active session, 0 rủi ro" },
-                      { key: "Lần sao lưu (Backup) gần nhất", val: "03:00 AM (Hàng ngày auto sync)" }
+                      { key: "Tốc độ phản hồi trung bình (Latency)", val: "Chưa có telemetry" },
+                      { key: "Trạng thái mã hóa cơ sở dữ liệu", val: "Chưa xác minh" },
+                      { key: "Phiên người dùng đang online", val: `${systemStatus?.activeConnections ?? "--"} người · ${systemStatus?.adminSessions ?? "--"} phiên Admin; phiên đáng ngờ chưa theo dõi` },
+                      { key: "Lần sao lưu (Backup) gần nhất", val: "Chưa cấu hình" }
                     ].map((item, idx) => (
                       <div key={idx} className="flex justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                         <span className="text-slate-500 font-bold">{item.key}</span>

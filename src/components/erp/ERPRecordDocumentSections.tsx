@@ -11,6 +11,78 @@ import { Combobox, DOMAIN_OPTIONS } from "./ERPFormControls";
 import { mapRoleToDb } from "../../utils/role";
 import { fetchApi } from "../../utils/api";
 import { formatDateDDMMYYYY } from "../../utils/dateFormat";
+import EventWorkReport from "./EventWorkReport";
+
+function CaseEventWorkReports({ caseId }: { caseId: string }) {
+  const [events, setEvents] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    const loadEvents = async (showLoading = false) => {
+      if (showLoading) setLoading(true);
+      setError("");
+      try {
+        const response = await fetchApi("/api/events");
+        const result = await response.json();
+        if (!response.ok || !Array.isArray(result)) {
+          throw new Error(result?.error || "Không thể tải lịch làm việc của hồ sơ.");
+        }
+        if (active) {
+          setEvents(result.filter((event: any) =>
+            String(event.case_id || event.caseId || "") === caseId && event.canReport
+          ));
+        }
+      } catch (loadError) {
+        if (active) setError(loadError instanceof Error ? loadError.message : "Không thể tải lịch làm việc của hồ sơ.");
+      } finally {
+        if (active && showLoading) setLoading(false);
+      }
+    };
+    void loadEvents(true);
+    const timer = window.setInterval(() => { void loadEvents(); }, 15_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [caseId]);
+
+  if (loading || error || events.length === 0) {
+    return (
+      <section className="mt-8 space-y-3" aria-labelledby="case-work-reports-title">
+        <h3 id="case-work-reports-title" className="border-b border-slate-300 pb-2 font-serif text-lg font-bold uppercase text-[var(--color-primary)]">
+          Báo cáo lịch làm việc
+        </h3>
+        {loading && <p className="text-sm text-slate-500">Đang tải lịch làm việc…</p>}
+        {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+        {!loading && !error && <p className="text-sm text-slate-500">Chưa có lịch làm việc được giao cho bạn liên kết với hồ sơ này.</p>}
+      </section>
+    );
+  }
+
+  return (
+    <section className="mt-8 space-y-3" aria-labelledby="case-work-reports-title">
+      <h3 id="case-work-reports-title" className="border-b border-slate-300 pb-2 font-serif text-lg font-bold uppercase text-[var(--color-primary)]">
+        Báo cáo lịch làm việc
+      </h3>
+      {events.map((event) => (
+        <EventWorkReport
+          key={String(event.id)}
+          eventId={String(event.id)}
+          title={event.title}
+          reportDueAt={event.workReportDueAt || null}
+          reportAvailableAt={event.workReportAvailableAt || null}
+          canReport={Boolean(event.canReport)}
+          workReport={event.workReport}
+          workReportSubmittedAt={event.workReportSubmittedAt}
+          reportUnlockStatus={event.reportUnlockStatus}
+          reportUnlockReason={event.reportUnlockReason}
+        />
+      ))}
+    </section>
+  );
+}
 
 function CaseRegisteredDocuments({ caseId }: { caseId: string }) {
   const [documents, setDocuments] = useState<any[]>([]);
@@ -95,6 +167,8 @@ const ERPRecordDocumentSections = ({
 }) => {
   return (
     <>
+      {viewingRecord?.id && <CaseEventWorkReports caseId={String(viewingRecord.id)} />}
+
       <div className="space-y-4 mt-8">
         <div className="flex items-center justify-between border-b border-slate-300 pb-2">
           <h3 className="text-lg font-serif font-bold text-[var(--color-primary)] uppercase">

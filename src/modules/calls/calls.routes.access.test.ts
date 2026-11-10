@@ -38,10 +38,24 @@ function createStaff(username: string, name: string, role = "lawyer") {
   };
 }
 
+function createCustomer(username: string, name: string) {
+  const result = db.prepare(`
+    INSERT INTO users (username, password, name, role, account_type)
+    VALUES (?, 'unused-test-hash', ?, 'client', 'CUSTOMER')
+  `).run(username, name);
+  const id = Number(result.lastInsertRowid);
+  const sessionId = randomUUID();
+  if (!AuthService.claimLoginSession(id, sessionId, Date.now() + 60_000)) {
+    throw new Error(`Could not establish test session for ${username}`);
+  }
+  return AuthService.generateJwtToken({ id, username, name, role: "client", account_type: "CUSTOMER" }, sessionId);
+}
+
 const lawyerA = createStaff("staging-lawyer-a", "Staging Lawyer A");
 const lawyerB = createStaff("staging-lawyer-b", "Staging Lawyer B");
 const shortNameLawyer = createStaff("staging-short-name-lawyer", "Lawyer");
 const manager = createStaff("staging-call-manager", "Staging Call Manager", "admin");
+const customerToken = createCustomer("staging-call-customer", "Staging Call Customer");
 db.prepare("INSERT INTO voip_calls (id, name, staffName, consultationNote) VALUES (?, ?, ?, ?)")
   .run("staging-call-a", "Synthetic Client", lawyerA.name, "Original note A");
 db.prepare("INSERT INTO voip_calls (id, name, staffName, consultationNote) VALUES (?, ?, ?, ?)")
@@ -66,6 +80,23 @@ after(async () => {
   await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   db.close();
   rmSync(isolatedRoot, { recursive: true, force: true });
+});
+
+test("customer accounts cannot access internal call operations", async () => {
+  for (const request of [
+    { path: "/api/calls" },
+    { path: "/api/calls", method: "POST", body: { id: "customer-call-spoof" } },
+  ]) {
+    const response = await fetch(`${baseUrl}${request.path}`, {
+      method: request.method || "GET",
+      headers: {
+        authorization: `Bearer ${customerToken}`,
+        ...(request.body ? { "content-type": "application/json" } : {}),
+      },
+      ...(request.body ? { body: JSON.stringify(request.body) } : {}),
+    });
+    assert.equal(response.status, 403);
+  }
 });
 
 test("staff may update notes on their own call", async () => {

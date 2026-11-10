@@ -1,6 +1,6 @@
 import { Router } from "express";
 import db from "../../db/database";
-import { auth } from "../../middleware/auth";
+import { requireInternalAccountAccess } from "../cases/auditLogAccess";
 import {
   canReviewQaEvaluations,
   findUniqueQaStaff,
@@ -82,7 +82,7 @@ function normalizeViolation(value: unknown): 0 | 1 | null {
   return null;
 }
 
-router.post("/qa-evaluation", auth, (req, res) => {
+router.post("/qa-evaluation", requireInternalAccountAccess, (req, res) => {
   try {
     const actor = getAuthenticatedQaUser(req);
     if (!actor || !canReviewQaEvaluations(actor.role)) {
@@ -183,7 +183,7 @@ router.post("/qa-evaluation", auth, (req, res) => {
   }
 });
 
-router.get("/qa-evaluations", auth, (req, res) => {
+router.get("/qa-evaluations", requireInternalAccountAccess, (req, res) => {
   try {
     const actor = getAuthenticatedQaUser(req);
     const scope = getQaEvaluationReadScope(actor?.role, actor?.id);

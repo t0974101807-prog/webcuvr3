@@ -1,10 +1,9 @@
 import express from "express";
 import db from "../../db/database";
 import { upload } from "../../middleware/upload";
-import { GoogleGenAI, Type } from "@google/genai";
 import { extractDocxText } from "../../utils/docxText";
 import { auth, requirePermission } from "../../middleware/auth";
-import { getConfiguredGeminiProvider } from "../ai/ai.routes";
+import { generateConfiguredAiContent, parseConfiguredAiJson } from "../ai/ai.routes";
 import { encodeCursor, decodeCursor } from "../../utils/cursor";
 
 const router = express.Router();
@@ -43,7 +42,7 @@ router.post("/parse-file", requirePermission("manageLegalDocs"), upload.single("
         const pdfData = await parsePdf(file.buffer);
         textContent = pdfData.text;
       } catch (err) {
-        console.warn("pdf-parse failed, relying on Gemini vision:", err);
+        console.warn("PDF text extraction failed; relying on the configured AI provider:", err);
       }
     } else if ([".png", ".jpg", ".jpeg", ".gif", ".webp"].includes(fileExt)) {
       isMultimodal = true;
@@ -55,129 +54,23 @@ router.post("/parse-file", requirePermission("manageLegalDocs"), upload.single("
       return res.status(400).json({ error: "Định dạng tệp không hỗ trợ. Vui lòng tải lên tệp .txt, .docx, .pdf hoặc tệp ảnh." });
     }
 
-    // 2. Setup Gemini AI if key is available
-    const aiProvider = getConfiguredGeminiProvider();
-    let apiKey = aiProvider?.api_key || process.env.GEMINI_API_KEY;
-    if (apiKey === 'MY_GEMINI_API_KEY' || apiKey === 'dummy' || apiKey === 'your_api_key_here') {
-      apiKey = undefined; 
-    }
+    const prompt = `Hãy đọc nội dung văn bản pháp luật sau và trích xuất thông tin thành một JSON object có đủ các trường:
+title (tên chính thức), refNumber (số hiệu), type (loại văn bản), dateStr (ngày ban hành YYYY-MM-DD), effectiveDateStr (ngày hiệu lực YYYY-MM-DD hoặc chuỗi rỗng), agency (cơ quan ban hành), signer (người ký), category (lĩnh vực), status (trạng thái hiệu lực), summary (tóm tắt 3-4 câu), content (toàn bộ nội dung đã làm sạch/OCR). Trường chưa xác định phải là chuỗi rỗng.
 
-    if (apiKey) {
-      const ai = new GoogleGenAI({
-        apiKey: apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          }
-        }
-      });
-
-      try {
-        let contents: any[] = [];
-        
-        if (isMultimodal) {
-          // Send raw binary to Gemini for best OCR/understanding
-          contents.push({
-            inlineData: {
-              mimeType: mimeType,
-              data: file.buffer.toString("base64")
-            }
-          });
-          contents.push({
-            text: "Hãy đọc văn bản pháp luật này và trích xuất thông tin chi tiết."
-          });
-        } else {
-          contents.push({
-            text: `Hãy đọc nội dung văn bản pháp luật sau và trích xuất thông tin:\n\n${textContent}`
-          });
-        }
-
-        const responseSchema = {
-          type: Type.OBJECT,
-          properties: {
-            title: {
-              type: Type.STRING,
-              description: "Tên hoặc tiêu đề chính thức của văn bản pháp luật."
-            },
-            refNumber: {
-              type: Type.STRING,
-              description: "Số hiệu văn bản (ví dụ: '15/2020/NĐ-CP', '100/2015/QH13')"
-            },
-            type: {
-              type: Type.STRING,
-              description: "Loại văn bản. Chỉ chọn từ danh sách sau: 'Hiến pháp', 'Bộ luật', 'Luật', 'Pháp lệnh', 'Nghị định', 'Thông tư', 'Thông tư liên tịch', 'Quyết định', 'Lệnh', 'Nghị quyết', 'Chỉ thị', 'Công văn', 'Quy định', 'Thông báo', 'Văn bản khác'"
-            },
-            dateStr: {
-              type: Type.STRING,
-              description: "Ngày ban hành văn bản định dạng YYYY-MM-DD"
-            },
-            effectiveDateStr: {
-              type: Type.STRING,
-              description: "Ngày có hiệu lực định dạng YYYY-MM-DD. Nếu không rõ, hãy dự đoán hoặc để trống."
-            },
-            agency: {
-              type: Type.STRING,
-              description: "Cơ quan ban hành. Chỉ chọn từ danh sách sau: 'Quốc hội', 'Ủy ban Thường vụ Quốc hội', 'Chính phủ', 'Chủ tịch nước', 'Bộ Tư pháp', 'Bộ Công an', 'Bộ Quốc phòng', 'Bộ Công Thương', 'Bộ Giáo dục và Đào tạo', 'Bộ Y tế', 'Bộ Tài chính', 'Bộ Nội vụ', 'Bộ Ngoại giao', 'Bộ Xây dựng', 'Bộ Lao động - Thương binh và Xã hội', 'Thủ tướng Chính phủ', 'Ủy ban nhân dân Tỉnh', 'Tòa án nhân dân tối cao', 'Viện kiểm sát nhân dân tối cao'"
-            },
-            signer: {
-              type: Type.STRING,
-              description: "Người ký duyệt ban hành văn bản."
-            },
-            category: {
-              type: Type.STRING,
-              description: "Lĩnh vực pháp luật, chọn một trong các từ: 'Đất đai', 'Hình sự', 'Dân sự', 'Doanh nghiệp', 'Lao động', 'Hôn nhân gia đình', hoặc lĩnh vực liên quan khác."
-            },
-            status: {
-              type: Type.STRING,
-              description: "Trạng thái hiệu lực. Chỉ chọn từ danh sách sau: 'Còn hiệu lực', 'Chưa có hiệu lực', 'Hết hiệu lực toàn bộ', 'Hết hiệu lực một phần', 'Ngưng hiệu lực', 'Ngưng hiệu lực một phần', 'Không còn phù hợp'"
-            },
-            summary: {
-              type: Type.STRING,
-              description: "Tóm tắt ngắn gọn 3-4 câu trích yếu nội dung cốt lõi của văn bản."
-            },
-            content: {
-              type: Type.STRING,
-              description: "Nội dung văn bản gốc đầy đủ và sạch sẽ đã được trích xuất (OCR)."
-            }
-          },
-          required: ["title", "refNumber", "type", "dateStr", "agency", "signer", "summary", "content"]
-        };
-
-        const response = await ai.models.generateContent({
-          model: "gemini-2.5-flash",
-          contents: contents,
-          config: {
-            systemInstruction: "Bạn là một AI chuyên phân tích, OCR và số hóa văn bản pháp luật Việt Nam. Hãy đọc kỹ tài liệu được cung cấp và điền thông tin vào lược đồ JSON được yêu cầu một cách chính xác nhất.",
-            responseMimeType: "application/json",
-            responseSchema: responseSchema
-          }
-        });
-
-        const parsedResult = JSON.parse(response.text?.trim() || "{}");
-        return res.json({ success: true, data: parsedResult });
-
-      } catch (geminiErr: any) {
-        console.error("Gemini parse failed, falling back to basic extraction:", geminiErr);
-        // Fallback below
-      }
-    }
-
-    // 3. Fallback extraction if no Gemini key or Gemini failed
-    const extractedData = {
-      title: filename.substring(0, filename.lastIndexOf(".")),
-      refNumber: "",
-      type: "",
-      dateStr: "",
-      effectiveDateStr: "",
-      agency: "",
-      signer: "",
-      category: "",
-      status: "",
-      summary: `Tệp văn bản ${filename} được tải lên hệ thống.`,
-      content: textContent || `[Nội dung từ tệp: ${filename}]`
-    };
-
-    return res.json({ success: true, data: extractedData });
+Nội dung văn bản:
+${textContent || (isMultimodal ? "Tài liệu hình ảnh hoặc PDF được đính kèm." : "")}`;
+    const response = await generateConfiguredAiContent(prompt, {
+      systemInstruction: "Bạn chuyên phân tích, OCR và số hóa văn bản pháp luật Việt Nam. Trích xuất chính xác, không tự suy đoán dữ kiện không có trong tài liệu.",
+      jsonMode: true,
+      ...(isMultimodal && (mimeType.startsWith("image/") || !textContent.trim()) ? {
+        images: [{
+          mimeType,
+          data: file.buffer.toString("base64"),
+        }],
+      } : {}),
+    });
+    const parsedResult = parseConfiguredAiJson<Record<string, string>>(response.text);
+    return res.json({ success: true, data: parsedResult });
 
   } catch (error: any) {
     console.error("File parse route error:", error);
@@ -235,7 +128,7 @@ router.get("/", auth, (req, res) => {
   }
 });
 
-router.get("/history", auth, (req: any, res: any) => {
+router.get("/history", requirePermission("manageLegalDocs"), (req: any, res: any) => {
   try {
     const logs = db.prepare("SELECT * FROM legal_documents_history ORDER BY id DESC LIMIT 100").all();
     res.json(logs);

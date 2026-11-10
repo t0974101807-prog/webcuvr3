@@ -8,8 +8,15 @@ export function canJoinChatIdentity(user: any, requestedUserId?: unknown): boole
   return Number(requestedUserId) === userId;
 }
 
-export function canAccessChatChannel(user: any, channel: any, isMember: boolean): boolean {
+export function canAccessChatChannel(
+  user: any,
+  channel: any,
+  isMember: boolean,
+  canAccessCase?: (user: any, caseId: string) => boolean,
+): boolean {
   if (!user || !channel || Number(channel.is_deleted || 0) !== 0) return false;
+  const caseId = String(channel.case_id || "").trim();
+  if (caseId && (!canAccessCase || !canAccessCase(user, caseId))) return false;
   if (Number(channel.is_private || 0) !== 1) return true;
 
   const role = mapRoleToDb(user.role);
@@ -18,10 +25,16 @@ export function canAccessChatChannel(user: any, channel: any, isMember: boolean)
   return isMember || Number(channel.created_by) === Number(user.id) || isSystemAdmin;
 }
 
-export function canAccessChatMessage(user: any, message: any, channel: any, isMember: boolean): boolean {
+export function canAccessChatMessage(
+  user: any,
+  message: any,
+  channel: any,
+  isMember: boolean,
+  canAccessCase?: (user: any, caseId: string) => boolean,
+): boolean {
   if (!user || !message) return false;
   if (message.channel_id !== null && message.channel_id !== undefined) {
-    return canAccessChatChannel(user, channel, isMember);
+    return canAccessChatChannel(user, channel, isMember, canAccessCase);
   }
   return Number(message.sender_id) === Number(user.id) || Number(message.receiver_id) === Number(user.id);
 }

@@ -1018,9 +1018,11 @@ function SupervisionDashboardForUserScope({
 
   const [pendingCms, setPendingCms] = useState<any[]>([]);
   const [unlockRequests, setUnlockRequests] = useState<any[]>([]);
+  const [eventReportUnlockRequests, setEventReportUnlockRequests] = useState<any[]>([]);
   const [attendance, setAttendance] = useState<any[]>([]);
   const [isCmsLoading, setIsCmsLoading] = useState(false);
   const [isUnlocksLoading, setIsUnlocksLoading] = useState(false);
+  const [isEventReportUnlocksLoading, setIsEventReportUnlocksLoading] = useState(false);
   const [isAttendanceLoading, setIsAttendanceLoading] = useState(false);
 
   const api = {
@@ -1059,6 +1061,23 @@ function SupervisionDashboardForUserScope({
     }
   };
 
+  const fetchEventReportUnlockRequests = async () => {
+    const reviewerRoles = ["admin", "director", "deputyDirector", "controller", "prosecutor"];
+    if (!reviewerRoles.includes(mapRoleToDb(user?.role))) {
+      setEventReportUnlockRequests([]);
+      return;
+    }
+    setIsEventReportUnlocksLoading(true);
+    try {
+      const data = await api.req("/api/event-report-unlock-requests");
+      if (Array.isArray(data)) setEventReportUnlockRequests(data);
+    } catch (e) {
+      console.warn("Failed to fetch scheduled report unlock requests", e);
+    } finally {
+      setIsEventReportUnlocksLoading(false);
+    }
+  };
+
   const fetchAttendance = async () => {
     setIsAttendanceLoading(true);
     try {
@@ -1074,10 +1093,12 @@ function SupervisionDashboardForUserScope({
   React.useEffect(() => {
     fetchPendingCms();
     fetchUnlockRequests();
+    fetchEventReportUnlockRequests();
     fetchAttendance();
     const interval = setInterval(() => {
       fetchPendingCms();
       fetchUnlockRequests();
+      fetchEventReportUnlockRequests();
       fetchAttendance();
     }, 15000);
     return () => clearInterval(interval);
@@ -1116,6 +1137,19 @@ function SupervisionDashboardForUserScope({
     } catch (e) {
       console.error(e);
       alert("Có lỗi xảy ra khi duyệt mở khóa!");
+    }
+  };
+
+  const handleReviewEventReportUnlock = async (id: number, decision: "approved" | "rejected") => {
+    try {
+      const result = await api.req(`/api/event-report-unlock-requests/${id}/decision`, "POST", { decision });
+      if (result?.success) {
+        alert(decision === "approved" ? "Đã duyệt giải trình; nhân viên được phép cập nhật một báo cáo." : "Đã từ chối giải trình.");
+        fetchEventReportUnlockRequests();
+      }
+    } catch (error) {
+      console.error("Failed to review scheduled work report unlock request", error);
+      alert("Không thể cập nhật quyết định giải trình.");
     }
   };
 
@@ -2727,13 +2761,15 @@ function SupervisionDashboardForUserScope({
   };
 
   return (
-    <div className="space-y-8 pb-12 animate-fade-in" id="supervision-dashboard-container">
+    <div className="min-w-0 w-full @container space-y-8 pb-12 animate-fade-in" id="supervision-dashboard-container">
       {/* Header section */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-100 pb-5">
-        <div>
-          <h2 className="text-2xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2.5 font-serif">
-            <Activity className="text-amber-500 w-7 h-7" />
-            {language === "vi" ? "Hệ thống Thẩm định & Giám sát Tiến độ" : "SLA Supervision & Audit System"}
+      <div className="flex flex-col @3xl:flex-row justify-between items-start @3xl:items-center gap-4 border-b border-slate-100 pb-5">
+        <div className="min-w-0 flex-1">
+          <h2 className="min-w-0 text-2xl font-extrabold text-slate-900 tracking-tight flex items-start gap-2.5 font-serif">
+            <Activity className="text-amber-500 w-7 h-7 shrink-0" />
+            <span className="min-w-0 break-words">
+              {language === "vi" ? "Hệ thống Thẩm định & Giám sát Tiến độ" : "SLA Supervision & Audit System"}
+            </span>
           </h2>
           <p className="text-sm text-slate-500 mt-1 font-medium">
             {language === "vi"
@@ -2743,9 +2779,9 @@ function SupervisionDashboardForUserScope({
         </div>
         
         {/* Urgent recommendations / AI badge */}
-        <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white border border-slate-700 p-3 rounded-2xl flex items-center gap-3 shadow-lg shrink-0">
+        <div className="max-w-full bg-gradient-to-r from-slate-900 to-slate-800 text-white border border-slate-700 p-3 rounded-2xl flex items-center gap-3 shadow-lg shrink-0">
           <Sparkles className="text-amber-400 w-5 h-5 animate-pulse shrink-0" />
-          <div className="text-xs">
+          <div className="min-w-0 text-xs">
             <div className="font-bold text-amber-300">
               {language === "vi" ? "Kiến nghị điều phối" : "AI Balancing Advisory"}
             </div>
@@ -2758,7 +2794,7 @@ function SupervisionDashboardForUserScope({
       </div>
 
       {/* 1. Global Metrics Panel */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid min-w-0 grid-cols-1 @sm:grid-cols-2 gap-4">
         <div className="bg-slate-50 border border-slate-100 p-4 rounded-2xl shadow-sm hover:shadow transition-all duration-300">
           <div className="text-xs font-bold text-slate-400 uppercase tracking-widest">
             {language === "vi" ? "Tổng Giai Đoạn" : "Total Stages"}
@@ -2974,6 +3010,17 @@ function SupervisionDashboardForUserScope({
                 >
                   <FileSearch size={14} />
                   {language === "vi" ? "Rà Soát Từ Khóa Rủi Ro" : "QC Keyword Scan"}
+                </button>
+                <button
+                  onClick={() => setControllerTab("unlocks")}
+                  className={`flex-1 lg:flex-none flex items-center justify-center gap-2 text-xs font-black px-4 py-2.5 rounded-xl transition-all whitespace-nowrap ${
+                    controllerTab === "unlocks"
+                      ? "bg-amber-600 text-white shadow-md"
+                      : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/50"
+                  }`}
+                >
+                  <Unlock size={14} />
+                  {language === "vi" ? "Giải Trình Báo Cáo" : "Report Exceptions"}
                 </button>
                 <button
                   onClick={() => setControllerTab("audit")}
@@ -3941,14 +3988,51 @@ function SupervisionDashboardForUserScope({
               </p>
             </div>
 
-            {isUnlocksLoading ? (
+            {isUnlocksLoading || isEventReportUnlocksLoading ? (
               <div className="text-center py-8 text-xs text-slate-500 font-medium">Đang tải dữ liệu...</div>
-            ) : unlockRequests.filter(r => r.status === "pending").length === 0 ? (
+            ) : unlockRequests.filter(r => r.status === "pending").length === 0 && eventReportUnlockRequests.length === 0 ? (
               <div className="bg-slate-50 border border-dashed rounded-xl p-8 text-center text-slate-500 text-sm">
                 🎉 Không có yêu cầu mở khóa báo cáo nào đang chờ xử lý.
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-4">
+                {eventReportUnlockRequests.map((item) => (
+                  <div key={`event-report-${item.id}`} className="bg-white border border-amber-200 rounded-xl p-5 shadow-sm space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-slate-800">
+                          Nhân viên: <span className="text-slate-600">{item.staffName}</span>
+                        </p>
+                        <p className="text-[10px] text-slate-400 font-mono">Lịch ID: {item.eventId}{item.caseId ? ` · Hồ sơ: ${item.caseId}` : ""}</p>
+                      </div>
+                      <span className="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-100 px-2 py-0.5 rounded-full">
+                        Hạn: {item.dueAt ? new Date(item.dueAt).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : "Không xác định"}
+                      </span>
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wide">Lịch làm việc</p>
+                      <p className="mt-1 text-xs font-bold text-slate-700">{item.eventTitle}</p>
+                      <p className="text-xs text-slate-500">{item.startDate} · {item.startTime}</p>
+                    </div>
+                    <div className="bg-slate-50 p-3 rounded-lg text-xs border border-slate-200 text-slate-700">
+                      <strong>Giải trình:</strong> {item.reason}
+                    </div>
+                    <div className="flex justify-end gap-2 border-t pt-3">
+                      <button
+                        onClick={() => handleReviewEventReportUnlock(item.id, "rejected")}
+                        className="px-3 py-1.5 bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 rounded-lg text-xs font-bold"
+                      >
+                        Từ chối
+                      </button>
+                      <button
+                        onClick={() => handleReviewEventReportUnlock(item.id, "approved")}
+                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm"
+                      >
+                        Duyệt, cho phép báo cáo
+                      </button>
+                    </div>
+                  </div>
+                ))}
                 {unlockRequests.filter(r => r.status === "pending").map((item) => (
                   <div key={item.id} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4 hover:border-slate-300 transition-all">
                     <div className="flex items-center justify-between">

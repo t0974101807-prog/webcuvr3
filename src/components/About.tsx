@@ -26,7 +26,7 @@ export default function About() {
   }, []);
 
   return (
-    <section id="about" className="relative py-16 md:py-24 bg-[radial-gradient(circle_at_top_left,rgba(194,162,120,0.12),transparent_30%),linear-gradient(180deg,#fdfbf9_0%,#f5f0e7_100%)]">
+    <section id="about" className="relative overflow-x-clip py-16 md:py-24 bg-[radial-gradient(circle_at_top_left,rgba(194,162,120,0.12),transparent_30%),linear-gradient(180deg,#fdfbf9_0%,#f5f0e7_100%)]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-16 items-start">
           {/* Image Section - Editorial Style */}

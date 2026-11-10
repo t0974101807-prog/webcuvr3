@@ -1,7 +1,7 @@
 # Platform Role and Account-Type Matrix
 
-**Status:** Source inventory for Task 1; not a policy approval or a runtime database snapshot.
-**Scope:** Role aliases, account types, permission persistence, middleware overrides, and record data scopes. No policy or source code was changed.
+**Status:** The requester approved the current source implementation as the authorization-policy baseline for this review. This is not a production permission snapshot or an independently authored policy document.
+**Scope:** Role aliases, account types, permission persistence, middleware overrides, and record data scopes. Role grants were not changed. The requester-selected read scopes for employee data, audit/activity logs, and notifications were broadened to all authenticated accounts; anonymous access remains denied.
 
 ## Sources reviewed
 
@@ -86,31 +86,35 @@ Unlisted columns in the seed rows default to `0`. Initialization inserts most ro
 | Mechanism | Source behavior |
 |---|---|
 | `auth` | Validates an active signed-in session and enforces required password reset before continuing; it does not itself authorize a role. |
-| `requireRoles(...roles)` | Authenticates, normalizes the actor and allowed roles, permits an exact match or `admin`, and otherwise returns 403. `director` has no implicit bypass here unless named in the allowed roles. |
+| `requireRoles(...roles)` | Authenticates, requires an `INTERNAL` account, normalizes the actor and allowed roles, permits an exact match or `admin`, and otherwise returns 403. `director` has no implicit bypass here unless named in the allowed roles. |
 | `requireAdmin` | Despite its name, permits `admin`, `director`, and `deputyDirector`. |
-| `requirePermission(key)` | Permits `admin` and `director` without consulting the table; others require a truthy stored field. Lookup errors are logged and result in denial. |
+| `requirePermission(key)` | Requires an `INTERNAL` account. `admin` bypasses the table; all other roles, including `director`, require a truthy stored field. Lookup errors are logged and result in denial. |
 | `requireRole(role)` | In `middleware/role.ts`, permits the requested role plus implicit `admin` and `director`. No call site was found in the source search; route coverage must be established from route registrations instead. |
+| `requireAuditLogAccess` | Requires authentication but does not restrict reads by role/account type, per the requester's explicit choice. Audit writes and system-monitoring routes use separate guards. |
 
 ## Data-scope behavior
 
 `getDataScope` applies these rules in order:
 
 1. Missing user → `OWN`.
-2. Normalized role `admin`, `director`, or `deputyDirector` → `ALL`, before checking account type.
-3. Account type `CUSTOMER` → `OWN`.
-4. Account type `PARTNER` → `ASSIGNED`.
-5. Role `manager` or `head_of_department` → `BRANCH`.
-6. Otherwise, a truthy `viewAllRecords` row → `ALL`; lookup failure is logged and falls through.
-7. Remaining roles → `ASSIGNED`.
+2. Account type `CUSTOMER` → `OWN`, regardless of role.
+3. Account type `PARTNER` → `ASSIGNED`, regardless of role.
+4. Internal role `admin` → `ALL`.
+5. Otherwise, a truthy `viewAllRecords` permission row → `ALL`.
+6. Otherwise, a truthy `viewPersonalRecords` permission row → `ASSIGNED`.
+7. Missing permission or lookup failure → `OWN`.
 
-Consequently a manager/head-of-department's computed scope is `BRANCH` even though the new-database seed grants `viewAllRecords`; `CUSTOMER` and `PARTNER` account types take precedence over that permission for ordinary roles; and the three executive roles take `ALL` before account type is considered. The consequences of inconsistent role/account-type combinations require route-level review; no semantics are changed here.
+There is no `BRANCH` result in `getDataScope`. Thus a manager/head-of-department with the seeded `viewAllRecords` grant gets `ALL`, while customer/partner account types take precedence over any role grant (including an external account carrying an internal role label). Resource-level access then applies additional customer ownership, partner assignment, or staff-assignment checks in `checkResourceAccess`; a computed `ALL` scope allows the record once it exists.
 
-`checkResourceAccess` only accepts `case`, `record`, or `chat`; it uses record lookup plus customer matching, partner/assignee-name matching, branch equality, or assigned-staff matching as appropriate. Customer name fallback is enabled only when the normalized customer name is unique. `requireResourceAccess` wraps this check for a route parameter/body/query id. Whether sensitive routes consistently invoke the required ownership check is Task 2.
+`checkResourceAccess` only accepts `case`, `record`, or `chat`; it loads the record and then applies customer ownership, partner-linked case/assignment checks, or assigned-staff matching as appropriate. Customer name fallback is enabled only when the normalized customer name is unique. There is no branch-scope handling in `getDataScope` or this resource check. `requireResourceAccess` wraps this check for a route parameter/body/query id. Whether sensitive routes consistently invoke the required ownership check remains route-specific.
 
-## Existing test evidence and gaps
+## Existing test evidence and coverage boundaries
 
-- [`role.test.ts`](../../src/utils/role.test.ts) checks four HR aliases, not the complete alias table.
-- [`auth.service.test.ts`](../../src/modules/auth/auth.service.test.ts) covers authentication/session behavior; no cases for role permissions or data-scope functions were found by symbol search.
-- [`client-data-isolation.test.ts`](../../src/modules/contact/client-data-isolation.test.ts), [`documents.routes.test.ts`](../../src/modules/documents/documents.routes.test.ts), and [`cms.routes.approval.test.ts`](../../src/modules/cms/cms.routes.approval.test.ts) exist for adjacent resource flows; their route-specific coverage is to be assessed in Task 2.
+- [`routeAuthorizationMatrix.test.ts`](../../src/modules/authorization/routeAuthorizationMatrix.test.ts) inventories module route declarations, requires each to have recognized authorization middleware or an explicit public/capability policy, and evaluates discovered literal `requirePermission` and `requireRoles` policies plus shared authorization helpers across source-seeded roles and INTERNAL/CUSTOMER/PARTNER account types.
+- [`role.test.ts`](../../src/utils/role.test.ts) checks selected HR aliases, not the complete alias table.
+- [`auth.service.test.ts`](../../src/modules/auth/auth.service.test.ts) covers authentication/session behavior; it does not exhaustively test account-type inference or data-scope functions.
+- [`client-data-isolation.test.ts`](../../src/modules/contact/client-data-isolation.test.ts), [`documents.routes.test.ts`](../../src/modules/documents/documents.routes.test.ts), and [`cms.routes.approval.test.ts`](../../src/modules/cms/cms.routes.approval.test.ts) cover selected resource and publication boundaries.
 
-This is a coverage inventory, not a claim that the listed behaviors are correct or defective. The complete alias map, account-type inference differences, effective DB permissions, and role/data-scope precedence should be reviewed at the inventory checkpoint before source changes.
+The route matrix test checks recognized middleware presence and exercises shared middleware, not the implementation of every custom route middleware or handler-level branch. It does not execute every route under every resource state and mounted alias. Its role rows come from an isolated test database initialized with source defaults, not a production database. Production grants and route-specific resource ownership therefore remain distinct verification topics. The requester approved this source baseline as the policy standard for the current review; no production conformance is claimed.
+
+Production verification is available through `npm run verify:production-authorization`. It is read-only and requires explicit production acknowledgement, the confirmed Firebase project/database IDs, and local Application Default Credentials with Firestore read access. It reads only `role_permissions` grant fields and aggregate user counts by account type; it does not fetch user documents, write data, or print credentials. The first attempt in this environment was denied by Firestore IAM (`PERMISSION_DENIED`), so production grants remain unverified until the command is rerun in an authorized environment.

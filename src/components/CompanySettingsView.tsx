@@ -414,7 +414,7 @@ export default function CompanySettingsView({ language, isFullscreen = false }: 
   };
 
   return (
-    <div id="gmail-creator-pro" className="p-6 max-w-7xl mx-auto space-y-6">
+    <div id="gmail-creator-pro" className="w-full min-w-0 space-y-5">
       
       {/* HEADER BAR */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-6 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl shadow-sm">

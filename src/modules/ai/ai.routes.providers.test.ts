@@ -12,6 +12,7 @@ process.chdir(isolatedRoot);
 process.env.NODE_ENV = "test";
 process.env.AI_ENABLED = "true";
 process.env.GEMINI_API_KEY = "";
+process.env.OLLAMA_BASE_URL = "http://ollama.synthetic.test:11434";
 process.env.AI_SECRETS_ENCRYPTION_KEY = "b".repeat(64);
 process.env.ADMIN_INITIAL_PASSWORD = randomBytes(32).toString("hex");
 process.env.SQLITE_DATA_DIR = isolatedRoot;
@@ -31,9 +32,11 @@ insertProvider.run("Legacy Gemini model", "gemini", "https://generativelanguage.
 insertProvider.run("Supported OpenRouter model", "openrouter", "https://openrouter.ai/api/v1", "google/gemini-3.8-flash", new Date().toISOString());
 insertProvider.run("Legacy OpenRouter model", "openrouter", "https://openrouter.ai/api/v1", "google/gemini-3.0-flash", new Date().toISOString());
 
-const [{ default: aiRouter, normalizeModelName }, { AuthService }] = await Promise.all([
+const [{ default: aiRouter, normalizeModelName, generateConfiguredAiContent }, { AuthService }, { encryptSecret }, { getEnvironmentAiProviders }] = await Promise.all([
   import("./ai.routes"),
   import("../auth/auth.service"),
+  import("../../services/secretEncryption"),
+  import("./aiEnvironmentProviders"),
 ]);
 
 db.prepare(`
@@ -67,6 +70,11 @@ const token = AuthService.generateJwtToken({
 }, sessionId);
 const authHeaders = { Authorization: `Bearer ${token}` };
 
+test("AI runtime status requires authentication", async () => {
+  const response = await fetch(`${baseUrl}/api/ai/status`);
+  assert.equal(response.status, 401);
+});
+
 test("AI startup preserves supported Gemini 3 models while migrating only known invalid legacy IDs", () => {
   const models = db.prepare(`
     SELECT name, default_model
@@ -92,6 +100,107 @@ test("AI request model normalization preserves catalog model IDs", () => {
   assert.equal(normalizeModelName("gemini-3.5-custom", "gemini"), "gemini-3.5-custom");
   assert.equal(normalizeModelName("google/gemini-3.8-flash", "openrouter"), "google/gemini-3.8-flash");
   assert.equal(normalizeModelName("gemini-3.6-flash", "gemini"), "gemini-2.5-flash");
+});
+
+test("configured AI completion uses the active provider and its configured model", async () => {
+  db.prepare(`
+    INSERT INTO ai_providers
+      (name, provider_type, api_key, api_url, default_model, task_assignment, temperature, max_tokens, is_active, created_at)
+    VALUES (?, ?, ?, ?, ?, 'all', 0.2, 128, 1, ?)
+  `).run(
+    "Configured Custom Provider",
+    "custom",
+    encryptSecret("configured-provider-test-key"),
+    "https://configured.test/v1",
+    "custom-model-1",
+    new Date().toISOString(),
+  );
+
+  const originalFetch = globalThis.fetch;
+  let requestUrl = "";
+  let requestHeaders: HeadersInit | undefined;
+  let requestBody: any;
+  globalThis.fetch = async (input, init) => {
+    if (String(input).startsWith(baseUrl)) return originalFetch(input, init);
+    requestUrl = String(input);
+    requestHeaders = init?.headers;
+    requestBody = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: '{"answer":"configured provider response"}' } }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const response = await generateConfiguredAiContent("Extract the requested data", {
+      systemInstruction: "Use the supplied document only.",
+      jsonMode: true,
+    });
+
+    assert.deepEqual(response, {
+      text: '{"answer":"configured provider response"}',
+      providerUsed: "Configured Custom Provider",
+    });
+    assert.equal(requestUrl, "https://configured.test/v1/chat/completions");
+    assert.equal(new Headers(requestHeaders).get("authorization"), "Bearer configured-provider-test-key");
+    assert.equal(requestBody.model, "custom-model-1");
+    assert.equal(requestBody.response_format.type, "json_object");
+    assert.deepEqual(requestBody.messages, [
+      { role: "system", content: "Use the supplied document only." },
+      { role: "user", content: "Extract the requested data\nChỉ trả về JSON hợp lệ, không thêm markdown hoặc giải thích bên ngoài JSON." },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("data formulator uses the currently configured provider and returns structured chart data", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestUrl = "";
+  let requestBody: any;
+  globalThis.fetch = async (input, init) => {
+    if (String(input).startsWith(baseUrl)) return originalFetch(input, init);
+    requestUrl = String(input);
+    requestBody = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({
+      choices: [{
+        message: {
+          content: JSON.stringify({
+            reasoning: "Gom nhóm theo trạng thái.",
+            chartType: "bar",
+            title: "Hồ sơ theo trạng thái",
+            xAxisKey: "status",
+            yAxisKeys: ["count"],
+            data: [{ status: "Đang xử lý", count: 2 }],
+            insight: "Phần lớn hồ sơ đang được xử lý.",
+          }),
+        },
+      }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const response = await fetch(`${baseUrl}/api/ai/data-formulator/formulate`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        dataset: [{ status: "Đang xử lý" }, { status: "Đang xử lý" }],
+        instruction: "Đếm hồ sơ theo trạng thái",
+      }),
+    });
+    const result = await response.json();
+
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.success, true);
+    assert.equal(result.chartType, "bar");
+    assert.deepEqual(result.data, [{ status: "Đang xử lý", count: 2 }]);
+    assert.equal(requestUrl, "https://configured.test/v1/chat/completions");
+    assert.equal(requestBody.model, "custom-model-1");
+    assert.equal(requestBody.response_format.type, "json_object");
+    assert.match(requestBody.messages[0].content, /Chuyên gia Phân tích Dữ liệu AI/);
+    assert.match(requestBody.messages[1].content, /Đếm hồ sơ theo trạng thái/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 after(async () => {
@@ -345,10 +454,16 @@ test("allows provider smoke checks up to thirty seconds before timing out", asyn
 
 test("sends the approved NVIDIA DeepSeek smoke payload without exposing its credential", async () => {
   const originalFetch = globalThis.fetch;
+  const originalTimeout = AbortSignal.timeout;
   const syntheticKey = "synthetic-nvidia-provider-key";
   let requestedUrl = "";
   let requestedAuthorization: string | null = null;
   let requestedBody: Record<string, unknown> | undefined;
+  let configuredTimeout: number | undefined;
+  AbortSignal.timeout = (milliseconds: number) => {
+    configuredTimeout = milliseconds;
+    return new AbortController().signal;
+  };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     requestedUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     requestedAuthorization = new Headers(init?.headers).get("Authorization");
@@ -388,6 +503,7 @@ test("sends the approved NVIDIA DeepSeek smoke payload without exposing its cred
       max_tokens: 64,
       stream: false,
     });
+    assert.equal(configuredTimeout, 90_000);
     assert.equal(result.finish_reason, "stop");
     assert.ok(result.latency_ms >= 50, `Expected latency to include delayed response body, got ${result.latency_ms}ms.`);
     const runtimeResponse = await originalFetch(`${baseUrl}/api/ai/status`, { headers: authHeaders });
@@ -397,6 +513,7 @@ test("sends the approved NVIDIA DeepSeek smoke payload without exposing its cred
     assert.doesNotMatch(JSON.stringify(result), new RegExp(syntheticKey));
   } finally {
     globalThis.fetch = originalFetch;
+    AbortSignal.timeout = originalTimeout;
   }
 });
 
@@ -586,6 +703,141 @@ test("records an OpenRouter response without model text as a provider failure", 
     assert.equal(latestLog?.status, "error");
     assert.equal(latestLog?.error_message, "provider_empty_content");
     assert.doesNotMatch(latestLog?.error_message || "", /synthetic-openrouter-test-secret/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("automatic AI selection fails over from an unavailable configured provider", async () => {
+  db.prepare("UPDATE ai_providers SET is_active = 0").run();
+  db.prepare("DELETE FROM settings WHERE key = 'ai_api_key'").run();
+  db.prepare("DELETE FROM contact_settings WHERE key = 'ai_api_key' OR key = 'ai_provider'").run();
+  const insertProvider = db.prepare(`
+    INSERT INTO ai_providers
+      (name, provider_type, api_key, api_url, default_model, task_assignment, temperature, max_tokens, is_active, created_at)
+    VALUES (?, 'custom', ?, ?, 'test-model', 'all', 0.2, 128, 1, ?)
+  `);
+  insertProvider.run("Offline Test Provider", encryptSecret("offline-provider-test-key"), "https://offline.synthetic.test/v1", new Date().toISOString());
+  insertProvider.run("Ready Test Provider", encryptSecret("ready-provider-test-key"), "https://ready.synthetic.test/v1", new Date().toISOString());
+
+  const originalFetch = globalThis.fetch;
+  const attemptedUrls: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith(baseUrl)) return originalFetch(input, init);
+    attemptedUrls.push(url);
+    if (url.startsWith("https://offline.synthetic.test/")) {
+      return new Response("synthetic provider unavailable", { status: 503 });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "ready provider response" } }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const response = await originalFetch(`${baseUrl}/api/ai/ask`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "synthetic readiness check" }),
+    });
+    const result = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(result.text, "ready provider response");
+    assert.equal(result.providerUsed, "Ready Test Provider");
+    assert.deepEqual(attemptedUrls, [
+      "https://offline.synthetic.test/v1/chat/completions",
+      "https://ready.synthetic.test/v1/chat/completions",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("local Ollama failure falls back to server-configured cloud credentials", async () => {
+  db.prepare("UPDATE ai_providers SET is_active = 0").run();
+  db.prepare("DELETE FROM settings WHERE key = 'ai_api_key'").run();
+  db.prepare("DELETE FROM contact_settings WHERE key = 'ai_api_key' OR key = 'ai_provider'").run();
+
+  const previousOpenAiKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "synthetic-openai-fallback-key";
+  db.prepare(`
+    INSERT INTO ai_providers
+      (name, provider_type, api_key, api_url, default_model, task_assignment, temperature, max_tokens, is_active, created_at)
+    VALUES ('Local Ollama', 'ollama', 'LOCAL_GATEWAY', 'http://localhost:11434/v1', 'qwen2.5-coder:7b', 'all', 0.2, 128, 1, ?)
+  `).run(new Date().toISOString());
+
+  const originalFetch = globalThis.fetch;
+  const attemptedUrls: string[] = [];
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    attemptedUrls.push(url);
+    if (url.startsWith("http://ollama.synthetic.test:11434/")) {
+      return new Response("synthetic Ollama unavailable", { status: 503 });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "cloud fallback response" } }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const result = await generateConfiguredAiContent("synthetic local-to-cloud failover");
+    assert.equal(result.text, "cloud fallback response");
+    assert.equal(result.providerUsed, "OpenAI (Environment)");
+    assert.deepEqual(attemptedUrls, [
+      "http://ollama.synthetic.test:11434/v1/chat/completions",
+      "https://api.openai.com/v1/chat/completions",
+    ]);
+
+    const environmentProviders = getEnvironmentAiProviders({
+      OPENAI_API_KEY: "synthetic-openai-key",
+      ANTHROPIC_API_KEY: "your_api_key_here",
+    } as NodeJS.ProcessEnv);
+    assert.deepEqual(environmentProviders.map(provider => provider.provider_type), ["openai"]);
+    assert.equal(environmentProviders[0].api_key, "synthetic-openai-key");
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (previousOpenAiKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousOpenAiKey;
+  }
+});
+
+test("manual AI provider selection calls only the selected configured provider", async () => {
+  db.prepare("UPDATE ai_providers SET is_active = 0").run();
+  db.prepare("DELETE FROM settings WHERE key = 'ai_api_key'").run();
+  db.prepare("DELETE FROM contact_settings WHERE key = 'ai_api_key' OR key = 'ai_provider'").run();
+  const insertProvider = db.prepare(`
+    INSERT INTO ai_providers
+      (name, provider_type, api_key, api_url, default_model, task_assignment, temperature, max_tokens, is_active, created_at)
+    VALUES (?, 'custom', ?, ?, 'test-model', 'all', 0.2, 128, 1, ?)
+  `);
+  const timestamp = new Date().toISOString();
+  insertProvider.run("Unselected Test Provider", encryptSecret("unselected-provider-test-key"), "https://unselected.synthetic.test/v1", timestamp);
+  const selectedProvider = insertProvider.run("Selected Test Provider", encryptSecret("selected-provider-test-key"), "https://selected.synthetic.test/v1", timestamp);
+
+  const originalFetch = globalThis.fetch;
+  const attemptedUrls: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith(baseUrl)) return originalFetch(input, init);
+    attemptedUrls.push(url);
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "selected provider response" } }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const response = await originalFetch(`${baseUrl}/api/ai/ask`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "synthetic manual selection", providerId: Number(selectedProvider.lastInsertRowid) }),
+    });
+    const result = await response.json();
+
+    assert.equal(response.status, 200);
+    assert.equal(result.text, "selected provider response");
+    assert.equal(result.providerUsed, "Selected Test Provider");
+    assert.deepEqual(attemptedUrls, ["https://selected.synthetic.test/v1/chat/completions"]);
   } finally {
     globalThis.fetch = originalFetch;
   }

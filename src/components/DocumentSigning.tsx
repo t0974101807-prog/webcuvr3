@@ -76,6 +76,9 @@ const DOCUMENT_TEMPLATES: DocumentTemplate[] = [
   }
 ];
 
+// Keep signing disabled until a real provider and server-side verification are integrated.
+const hasVerifiedSignatureProvider = () => false;
+
 interface SignedDocRecord {
   id: string;
   clientId: string;
@@ -227,6 +230,14 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
   };
 
   const handleSignAndSubmit = async () => {
+    if (!hasVerifiedSignatureProvider()) {
+      setAlertMsg({
+        type: 'error',
+        text: 'Chưa tích hợp nhà cung cấp chữ ký điện tử có xác thực. Bản xem trước không thể được ký hoặc lưu như tài liệu đã ký.'
+      });
+      return;
+    }
+
     if (signingMethod === 'draw' && isCanvasEmpty()) {
       setAlertMsg({ type: 'error', text: 'Vui lòng vẽ chữ ký của bạn lên khung ký trước khi gửi.' });
       return;
@@ -280,7 +291,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
       docCtx.textAlign = 'left';
       docCtx.fillText(`Số: ${selectedTemplate.code}`, 50, 135);
       docCtx.textAlign = 'right';
-      docCtx.fillText(`Ngày ký: ${new Date().toLocaleDateString('vi-VN')}`, 750, 135);
+      docCtx.fillText(`Bản xem trước: ${new Date().toLocaleDateString('vi-VN')}`, 750, 135);
 
       // Main Document Title
       docCtx.fillStyle = '#0f172a';
@@ -321,18 +332,18 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
       // Metadata section
       docCtx.fillStyle = '#0f172a';
       docCtx.font = 'bold 14px "Times New Roman", serif';
-      docCtx.fillText('BÊN A: KHÁCH HÀNG KÝ SỐ', 50, 250);
+      docCtx.fillText('BÊN A: KHÁCH HÀNG (BẢN NHÁP)', 50, 250);
       docCtx.font = '14px "Times New Roman", serif';
-      docCtx.fillText(`Họ và tên: ${user?.name || 'Nguyễn Văn A'}`, 70, 275);
-      docCtx.fillText(`Số điện thoại: ${user?.phone || '0903******'}`, 70, 295);
+      docCtx.fillText(`Họ và tên: ${user?.name || 'Chưa có thông tin'}`, 70, 275);
+      docCtx.fillText(`Số điện thoại: ${user?.phone || 'Chưa có thông tin'}`, 70, 295);
       docCtx.fillText(`ID định danh hệ thống: ${clientId}`, 70, 315);
 
       docCtx.font = 'bold 14px "Times New Roman", serif';
       docCtx.fillText('BÊN B: CÔNG TY LUẬT ÁNH DƯƠNG', 420, 250);
       docCtx.font = '14px "Times New Roman", serif';
-      docCtx.fillText('Người đại diện: Luật sư Nguyễn Văn Hải', 440, 275);
-      docCtx.fillText('Chức vụ: Giám đốc Điều hành', 440, 295);
-      docCtx.fillText('Địa chỉ: Quận Hoàn Kiếm, Hà Nội', 440, 315);
+      docCtx.fillText('Người đại diện: Chưa được xác nhận', 440, 275);
+      docCtx.fillText('Chức vụ: Chưa được xác nhận', 440, 295);
+      docCtx.fillText('Thông tin đơn vị: Cần được xác nhận', 440, 315);
 
       // Divider line
       docCtx.strokeStyle = '#e2e8f0';
@@ -373,16 +384,16 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
       docCtx.fillText('ĐẠI DIỆN BÊN B (LAW FIRM)', 130, signBaseY);
       docCtx.font = '12px "Times New Roman", serif';
       docCtx.fillStyle = '#64748b';
-      docCtx.fillText('(Đã ký số điện tử bảo mật)', 130, signBaseY + 20);
+      docCtx.fillText('(Bản nháp - chưa được xác nhận)', 130, signBaseY + 20);
 
-      // Drawing Attorney Stamp/Signature mock
-      docCtx.strokeStyle = '#dc2626'; // Red stamp color
+      // Draft marker; this is not a law-firm seal.
+      docCtx.strokeStyle = '#d97706';
       docCtx.lineWidth = 1.5;
       docCtx.strokeRect(100, signBaseY + 35, 110, 50);
       docCtx.font = 'bold 11px "Times New Roman", serif';
-      docCtx.fillStyle = '#dc2626';
-      docCtx.fillText('CÔNG TY LUẬT', 155, signBaseY + 52);
-      docCtx.fillText('ÁNH DƯƠNG', 155, signBaseY + 68);
+      docCtx.fillStyle = '#b45309';
+      docCtx.fillText('BẢN NHÁP', 155, signBaseY + 52);
+      docCtx.fillText('CHƯA XÁC NHẬN', 155, signBaseY + 68);
 
       // Client Signature Header
       docCtx.fillStyle = '#0f172a';
@@ -390,7 +401,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
       docCtx.fillText('KHÁCH HÀNG KÝ TÊN (CLIENT)', 500, signBaseY);
       docCtx.font = '12px "Times New Roman", serif';
       docCtx.fillStyle = '#64748b';
-      docCtx.fillText('(Ký tên bằng mã bảo mật OTP/Lý lịch số)', 500, signBaseY + 20);
+      docCtx.fillText('(Bản xem trước, không xác thực)', 500, signBaseY + 20);
 
       // Paste Signature on Client Spot
       if (signingMethod === 'draw' && canvasRef.current) {
@@ -424,11 +435,10 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
       docCtx.font = 'bold 13px "Times New Roman", serif';
       docCtx.fillText(user?.name || typedName, 500, signBaseY + 110);
 
-      // Security hash stamp bottom center
-      const secHash = `SEC-ID-${clientId.toUpperCase()}-${Math.floor(Date.now() / 1000)}`;
-      docCtx.fillStyle = '#94a3b8';
+      // Mark the generated preview as unverified, not as a security record.
+      docCtx.fillStyle = '#b45309';
       docCtx.font = '10px "Courier New", monospace';
-      docCtx.fillText(`Mã bảo mật điện tử: ${secHash}`, 400, 1025);
+      docCtx.fillText('BAN NHAP - CHUA KY - CHUA XAC THUC', 400, 1025);
 
       // 2. Convert composite document to Blob
       const docBlob = await new Promise<Blob | null>((resolve) => {
@@ -502,8 +512,11 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
         <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
           <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
             <FileText className="text-[var(--color-accent)]" size={20} />
-            1. Chọn Tài Liệu Ký Số
+            1. Chọn mẫu tài liệu xem trước
           </h3>
+          <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs leading-relaxed text-amber-950">
+            Đây là nội dung minh họa, chưa được luật sư xác nhận và không phải hợp đồng hoặc văn bản pháp lý để ký. Tính năng ký điện tử đang tạm khóa vì hệ thống chưa tích hợp nhà cung cấp xác thực chữ ký.
+          </div>
           
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {DOCUMENT_TEMPLATES.map((tmpl) => {
@@ -529,7 +542,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
           </div>
         </div>
 
-        {/* Live A4 Interactive Preview */}
+        {/* Illustrative draft preview */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-md p-6 sm:p-10 relative overflow-hidden aspect-[1/1.41] flex flex-col justify-between max-w-[650px] mx-auto ring-1 ring-slate-100">
           {/* Subtle gold formal grid paper design */}
           <div className="absolute inset-4 border border-[#c2a278]/25 pointer-events-none rounded"></div>
@@ -541,7 +554,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
               <p className="text-[10px] text-[#c2a278] uppercase tracking-widest font-medium mt-1">Đồng hành pháp lý vững chắc cùng doanh nghiệp và cá nhân</p>
               <div className="flex justify-between text-[10px] text-slate-400 font-mono mt-4">
                 <span>Số: {selectedTemplate.code}</span>
-                <span>Ngày ký: {new Date().toLocaleDateString('vi-VN')}</span>
+                <span>Bản xem trước: {new Date().toLocaleDateString('vi-VN')}</span>
               </div>
             </div>
 
@@ -555,15 +568,15 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
             <div className="grid grid-cols-2 gap-4 text-[11px] sm:text-xs text-slate-700 bg-slate-50/50 p-4 rounded-lg border border-slate-200">
               <div className="space-y-1.5 border-r border-slate-200/60 pr-4">
                 <p className="font-bold text-slate-900 text-[10px] tracking-wider uppercase">BÊN A (KHÁCH HÀNG)</p>
-                <p className="font-medium">Họ & tên: <span className="font-bold text-slate-800">{user?.name || 'Nguyễn Văn A'}</span></p>
-                <p>Số điện thoại: {user?.phone || '0903******'}</p>
+                <p className="font-medium">Họ & tên: <span className="font-bold text-slate-800">{user?.name || 'Chưa có thông tin'}</span></p>
+                <p>Số điện thoại: {user?.phone || 'Chưa có thông tin'}</p>
                 <p className="text-slate-400 font-mono text-[10px]">ID: {clientId}</p>
               </div>
               <div className="space-y-1.5 pl-4">
                 <p className="font-bold text-slate-900 text-[10px] tracking-wider uppercase">BÊN B (VĂN PHÒNG LUẬT)</p>
-                <p className="font-medium">Người ĐD: <span className="font-semibold text-slate-800">LS. Nguyễn Văn Hải</span></p>
-                <p>Chức vụ: Giám đốc Điều hành</p>
-                <p>Hotline: {contactSettings?.hotline_consult || '1900 3330'}</p>
+                <p className="font-medium">Người đại diện: <span className="font-semibold text-slate-800">Chưa được xác nhận</span></p>
+                <p>Chức vụ: Chưa được xác nhận</p>
+                <p>Hotline: {contactSettings?.hotline_consult || 'Chưa cấu hình'}</p>
               </div>
             </div>
 
@@ -588,24 +601,24 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
             </div>
           </div>
 
-          {/* Bottom Stamp & Signature Box Mock */}
+          {/* Explicitly unverified signature placeholders */}
           <div className="border-t border-dashed border-slate-200 pt-6 mt-6 z-10">
             <div className="grid grid-cols-2 gap-4 text-center">
               {/* Partner Stamp */}
               <div className="flex flex-col items-center">
                 <p className="text-[11px] font-bold text-slate-900 uppercase">Đại diện Bên B</p>
-                <p className="text-[9px] text-slate-400 italic">(Đã chứng thực số)</p>
-                <div className="w-24 h-12 border border-red-500/80 rounded-md flex items-center justify-center text-red-500/80 text-[8px] font-bold uppercase rotate-[-4deg] my-2 bg-red-50/20 scale-90">
-                  CÔNG TY LUẬT ÁNH DƯƠNG
+                <p className="text-[9px] text-slate-400 italic">(Chưa xác nhận)</p>
+                <div className="w-32 h-12 border border-dashed border-amber-500 rounded-md flex items-center justify-center text-amber-700 text-[8px] text-center font-bold uppercase my-2 bg-amber-50">
+                  BẢN NHÁP<br />CHƯA XÁC NHẬN
                 </div>
-                <p className="text-[11px] font-semibold text-slate-800 mt-1">LS. Nguyễn Văn Hải</p>
+                <p className="text-[11px] font-semibold text-slate-800 mt-1">Chưa có người đại diện</p>
               </div>
 
               {/* Client Signature Preview */}
               <div className="flex flex-col items-center justify-between min-h-[110px]">
                 <div>
-                  <p className="text-[11px] font-bold text-slate-900 uppercase">Khách hàng ký tên</p>
-                  <p className="text-[9px] text-slate-400 italic">(Chữ ký số xác thực)</p>
+                  <p className="text-[11px] font-bold text-slate-900 uppercase">Khách hàng (bản xem trước)</p>
+                  <p className="text-[9px] text-slate-400 italic">(Chỉ là bản xem trước)</p>
                 </div>
 
                 {/* Simulated rendering of signature */}
@@ -628,7 +641,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
 
             {/* Secure Timestamp Tag */}
             <div className="text-center text-[8px] text-slate-400 font-mono mt-6 tracking-wider">
-              XÁC THỰC BẢO MẬT ĐIỆN TỬ • SECURE OTP SIGNED RECORD ID: {clientId.toUpperCase()}-SHA256
+              BẢN NHÁP • CHƯA KÝ • CHƯA ĐƯỢC XÁC THỰC
             </div>
           </div>
         </div>
@@ -640,7 +653,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
           <div>
             <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
               <PenTool className="text-[var(--color-accent)]" size={20} />
-              2. Khung Thực Hiện Ký Số
+              2. Bản xem trước chữ ký
             </h3>
 
             {/* Toggle Method tabs */}
@@ -650,14 +663,14 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
                 className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-2 transition-all cursor-pointer ${signingMethod === 'draw' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
               >
                 <PenTool size={14} />
-                Vẽ chữ ký tay
+                Xem trước chữ ký vẽ
               </button>
               <button
                 onClick={() => setSigningMethod('type')}
                 className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-2 transition-all cursor-pointer ${signingMethod === 'type' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
               >
                 <Type size={14} />
-                Nhập ký tự điện tử
+                Xem trước kiểu chữ
               </button>
             </div>
 
@@ -665,7 +678,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
             <div className="flex items-center justify-between mb-4">
               <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
                 <Palette size={14} />
-                Màu mực ký:
+                Màu bản xem trước:
               </span>
               <div className="flex gap-2">
                 <button
@@ -686,7 +699,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
             {/* Draw Interface */}
             {signingMethod === 'draw' ? (
               <div className="space-y-2">
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">Khung ký chữ viết tay</label>
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">Khung xem trước nét vẽ</label>
                 <div className="border-2 border-dashed border-slate-300 rounded-xl overflow-hidden bg-slate-50/50 relative group">
                   <canvas
                     ref={canvasRef}
@@ -702,7 +715,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
                   <button
                     onClick={clearCanvas}
                     className="absolute top-3 right-3 p-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg hover:text-red-500 transition-colors shadow-sm cursor-pointer border border-slate-200"
-                    title="Xóa chữ ký vẽ lại"
+                    title="Xóa nét vẽ xem trước"
                   >
                     <Trash2 size={14} />
                   </button>
@@ -719,7 +732,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
                     type="text"
                     value={typedName}
                     onChange={(e) => setTypedName(e.target.value)}
-                    placeholder="Ví dụ: Nguyễn Văn Hải"
+                    placeholder="Nhập nội dung để xem trước"
                     className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:ring-2 focus:ring-amber-500/20 focus:border-[var(--color-accent)] transition-all text-sm font-semibold"
                   />
                 </div>
@@ -751,23 +764,15 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
           <div className="mt-8 pt-4 border-t border-slate-100">
             <button
               onClick={handleSignAndSubmit}
-              disabled={isSubmitting}
-              className="w-full py-4 px-6 bg-[var(--color-accent)] active:scale-[0.98] text-white font-bold rounded-xl hover:bg-amber-600 transition-all flex items-center justify-center gap-2 shadow-[0_4px_12px_rgba(212,175,55,0.2)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer tracking-wider text-sm uppercase"
+              disabled
+              aria-describedby="digital-signature-unavailable"
+              className="w-full py-4 px-6 bg-slate-400 text-white font-bold rounded-xl flex items-center justify-center gap-2 cursor-not-allowed tracking-wider text-sm uppercase"
             >
-              {isSubmitting ? (
-                <>
-                  <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                  <span>Đang mã hóa chữ ký số...</span>
-                </>
-              ) : (
-                <>
-                  <ShieldCheck size={18} />
-                  <span>Ký Số & Xác Thực Tài Liệu</span>
-                </>
-              )}
+              <ShieldCheck size={18} />
+              <span>Ký điện tử chưa khả dụng</span>
             </button>
-            <p className="text-[10px] text-center text-slate-400 font-light mt-3 leading-relaxed px-4">
-              Chữ ký số điện tử của bạn được bảo mật tuyệt đối, mã hóa khóa công khai SHA256 và lưu giữ bảo mật trên hệ thống Ánh Dương Law.
+            <p id="digital-signature-unavailable" className="text-[10px] text-center text-slate-500 font-light mt-3 leading-relaxed px-4">
+              Hệ thống chưa có xác thực OTP, chứng thư số, dấu thời gian tin cậy hoặc nhà cung cấp chữ ký điện tử được cấu hình. Bản xem trước không được lưu dưới dạng tài liệu đã ký.
             </p>
           </div>
         </div>
@@ -776,12 +781,12 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
         <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
           <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4 flex items-center gap-2 border-b border-slate-100 pb-3">
             <CheckCircle className="text-green-500" size={18} />
-            Lịch Sử Ký Số ({signedHistory.length})
+            Tài liệu đã lưu ({signedHistory.length}) — chưa xác minh chữ ký điện tử
           </h3>
 
           {signedHistory.length === 0 ? (
             <div className="text-center py-8 text-slate-400 text-xs">
-              Chưa có tài liệu nào được ký số trên cổng này.
+              Chưa có tài liệu nào được lưu trên cổng này.
             </div>
           ) : (
             <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
@@ -801,7 +806,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
                     target="_blank"
                     rel="noreferrer"
                     className="p-2 bg-white hover:bg-amber-50 hover:text-[var(--color-accent)] text-slate-500 border border-slate-200 hover:border-[var(--color-accent)]/40 rounded-lg transition-all"
-                    title="Xem chi tiết tài liệu đã ký"
+                    title="Mở tài liệu đã lưu; chữ ký điện tử chưa được xác minh"
                   >
                     <ExternalLink size={14} />
                   </a>

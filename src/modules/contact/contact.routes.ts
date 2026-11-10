@@ -267,13 +267,13 @@ router.get("/contact/settings", getContactSettingsHandler);
 router.put("/contact/settings", canEditWeb, updateContactSettingsHandler);
 router.post("/contact/messages", createMessageHandler);
 router.get("/contact/messages", requireRoles("admin", "director", "manager", "controller"), getMessagesHandler);
-router.get("/contact/stats", requireRoles("admin", "director", "manager", "controller"), getStatsHandler);
+router.get("/contact/stats", requirePermission("viewReports"), getStatsHandler);
 
 router.get("/settings", getContactSettingsHandler);
 router.put("/settings", canEditWeb, updateContactSettingsHandler);
 router.post("/messages", createMessageHandler);
 router.get("/messages", requireRoles("admin", "director", "manager", "controller"), getMessagesHandler);
-router.get("/stats", requireRoles("admin", "director", "manager", "controller"), getStatsHandler);
+router.get("/stats", requirePermission("viewReports"), getStatsHandler);
 
 router.get("/appointments", auth, (req: any, res: any) => {
   try {
@@ -366,9 +366,72 @@ router.delete("/appointments/:id", requireRoles("admin", "director", "manager"),
   }
 });
 
+function getLiveChatResponseActivities() {
+  const messages = db.prepare(`
+    SELECT lm.id, lm.visitor_id as visitorId, lm.sender_type as senderType,
+           lm.created_at as timestamp,
+           COALESCE((
+             SELECT u.name
+             FROM users u
+             WHERE u.username = lm.visitor_id
+               AND UPPER(COALESCE(u.account_type, '')) IN ('CUSTOMER', 'PARTNER')
+             LIMIT 1
+           ), 'Khách hàng') as clientName
+    FROM live_messages lm
+    WHERE lm.sender_type IN ('visitor', 'admin')
+    ORDER BY lm.created_at DESC, lm.id DESC
+    LIMIT 500
+  `).all() as Array<{
+    id: number;
+    visitorId: string;
+    senderType: "visitor" | "admin";
+    timestamp: string;
+    clientName: string;
+  }>;
+  const pendingMessages = new Map<string, { timestamp: string; clientName: string }>();
+  const responseActivities: Array<{
+    id: string;
+    type: "message_response";
+    clientId: string;
+    clientName: string;
+    responseTimeMinutes: number;
+    timestamp: string;
+  }> = [];
+
+  for (const message of messages.reverse()) {
+    if (message.senderType === "visitor") {
+      if (!pendingMessages.has(message.visitorId)) {
+        pendingMessages.set(message.visitorId, {
+          timestamp: message.timestamp,
+          clientName: message.clientName,
+        });
+      }
+      continue;
+    }
+
+    const pending = pendingMessages.get(message.visitorId);
+    if (!pending) continue;
+
+    const elapsedMs = new Date(message.timestamp).getTime() - new Date(pending.timestamp).getTime();
+    if (Number.isFinite(elapsedMs) && elapsedMs >= 0) {
+      responseActivities.push({
+        id: `live-chat-response-${message.id}`,
+        type: "message_response",
+        clientId: message.visitorId,
+        clientName: pending.clientName,
+        responseTimeMinutes: Math.round((elapsedMs / 60_000) * 10) / 10,
+        timestamp: message.timestamp,
+      });
+    }
+    pendingMessages.delete(message.visitorId);
+  }
+
+  return responseActivities;
+}
+
 router.get("/portal-activities", requireRoles("admin", "director", "manager"), (req: any, res: any) => {
   try {
-    const rows = db.prepare(`
+    const portalActivities = db.prepare(`
       SELECT id, type, client_id as clientId, client_name as clientName,
              document_title as documentTitle, response_time_minutes as responseTimeMinutes,
              timestamp
@@ -376,6 +439,10 @@ router.get("/portal-activities", requireRoles("admin", "director", "manager"), (
       ORDER BY timestamp DESC
       LIMIT 100
     `).all();
+    const rows = [...portalActivities, ...getLiveChatResponseActivities()]
+      .sort((left: any, right: any) => String(right.timestamp).localeCompare(String(left.timestamp)))
+      .slice(0, 100);
+    res.set("Cache-Control", "no-store");
     res.json(rows);
   } catch (err: any) {
     res.status(500).json({ error: err.message || "Failed to load portal activities" });
@@ -620,7 +687,7 @@ router.put("/messages/:id", requireRoles("admin", "director", "manager"), (req: 
   }
 });
 
-router.get("/stats", auth, (req: any, res: any) => {
+router.get("/stats", requirePermission("viewReports"), (req: any, res: any) => {
   try {
     let stats = db.prepare('SELECT * FROM visitor_stats ORDER BY date ASC').all() as any[];
     
@@ -772,21 +839,10 @@ router.post("/stats/seed", auth, (_req: any, res: any) => {
 });
 
 // Get all contact settings (Public)
-router.get("/settings", (req: any, res: any) => {
-  try {
-    const settings = db.prepare("SELECT key, value FROM contact_settings").all() as any[];
-    const response: Record<string, string> = {};
-    for (const item of settings) {
-      response[item.key] = item.value;
-    }
-    res.json(response);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get("/settings", getContactSettingsHandler);
 
 // Update contact settings (Admin/auth only)
-router.put("/settings", auth, (req: any, res: any) => {
+router.put("/settings", canEditWeb, (req: any, res: any) => {
   try {
     const submittedAiKey = String(req.body?.ai_api_key || "").trim();
     const writesAiSettings = Object.keys(req.body || {}).some((key) => key.startsWith("ai_"));
@@ -852,21 +908,36 @@ function canManageChannel(currentUser: any, channel: any): boolean {
   return member?.role === "admin";
 }
 
+function canUserAccessCase(userId: unknown, caseId: string): boolean {
+  const id = Number(userId);
+  if (!Number.isSafeInteger(id) || id <= 0) return false;
+  const user = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
+  return Boolean(user && checkResourceAccess(user, "record", caseId));
+}
+
+function canSetCaseChannelMembers(currentUser: any, caseId: string, userIds: unknown[]): boolean {
+  return Boolean(caseId)
+    && checkResourceAccess(currentUser, "record", caseId)
+    && userIds.every(userId => canUserAccessCase(userId, caseId));
+}
+
 function canAccessChannel(currentUser: any, channel: any): boolean {
   if (!currentUser || !channel) return false;
   const isMember = Boolean(db.prepare("SELECT 1 FROM chat_channel_members WHERE channel_id = ? AND user_id = ?")
     .get(channel.id, currentUser.id));
-  return canAccessChatChannel(currentUser, channel, isMember);
+  return canAccessChatChannel(currentUser, channel, isMember, (user, caseId) =>
+    checkResourceAccess(user, "record", caseId));
 }
 
 function canAccessMessage(currentUser: any, message: any): boolean {
   if (!message) return false;
   const channel = message.channel_id === null || message.channel_id === undefined
     ? null
-    : db.prepare("SELECT id, is_private, created_by, is_deleted FROM chat_channels WHERE id = ?").get(message.channel_id);
+    : db.prepare("SELECT id, is_private, created_by, is_deleted, case_id FROM chat_channels WHERE id = ?").get(message.channel_id);
   const isMember = Boolean(message.channel_id !== null && message.channel_id !== undefined &&
     db.prepare("SELECT 1 FROM chat_channel_members WHERE channel_id = ? AND user_id = ?").get(message.channel_id, currentUser?.id));
-  return canAccessChatMessage(currentUser, message, channel, isMember);
+  return canAccessChatMessage(currentUser, message, channel, isMember, (user, caseId) =>
+    checkResourceAccess(user, "record", caseId));
 }
 
 // Get visible channels
@@ -877,14 +948,15 @@ router.get("/chat/channels", auth, (req: any, res: any) => {
 
     const isSystemAdmin = isInternalAccount(currentUser) &&
       (["admin", "director"].includes(mapRoleToDb(currentUser.role)) || currentUser.role === "superadmin");
-    const channels = db.prepare(`
+    const channels = (db.prepare(`
       SELECT cc.*, ccm.role as my_role
       FROM chat_channels cc
       LEFT JOIN chat_channel_members ccm ON cc.id = ccm.channel_id AND ccm.user_id = ?
       WHERE (cc.is_deleted = 0 OR cc.is_deleted IS NULL)
         AND (cc.is_private = 0 OR cc.is_private IS NULL OR ccm.user_id IS NOT NULL OR cc.created_by = ? OR ? = 1)
       ORDER BY cc.is_private ASC, cc.name ASC
-    `).all(currentUser.id, currentUser.id, isSystemAdmin ? 1 : 0) as any[];
+    `).all(currentUser.id, currentUser.id, isSystemAdmin ? 1 : 0) as any[])
+      .filter(channel => canAccessChannel(currentUser, channel));
     
     for (const c of channels) {
       const countRes = db.prepare('SELECT COUNT(*) as count FROM chat_channel_members WHERE channel_id = ?').get(c.id) as { count: number };
@@ -924,6 +996,16 @@ router.post("/chat/channels", auth, (req: any, res: any) => {
     const cleanName = name.trim().toLowerCase().replace(/\s+/g, '-');
     const created_at = new Date().toISOString();
     const chanCategory = category || (case_id ? "case" : department ? "department" : branch ? "branch" : "general");
+    const linkedCaseId = case_id === undefined || case_id === null || String(case_id).trim() === ""
+      ? null
+      : String(case_id).trim();
+    if (linkedCaseId && !canSetCaseChannelMembers(
+      currentUser,
+      linkedCaseId,
+      [currentUser.id, ...(Array.isArray(member_ids) ? member_ids : [])],
+    )) {
+      return res.status(403).json({ error: "Chỉ người có quyền với hồ sơ mới được tạo kênh và mời thành viên vào kênh hồ sơ." });
+    }
 
     const info = db.prepare(`
       INSERT INTO chat_channels (name, description, is_private, created_by, created_at, category, department, branch, case_id, case_code, case_title, is_deleted)
@@ -937,7 +1019,7 @@ router.post("/chat/channels", auth, (req: any, res: any) => {
       chanCategory,
       department || null,
       branch || null,
-      case_id ? String(case_id) : null,
+      linkedCaseId,
       case_code || null,
       case_title || null
     );
@@ -968,7 +1050,7 @@ router.post("/chat/channels", auth, (req: any, res: any) => {
       category: chanCategory,
       department: department || null,
       branch: branch || null,
-      case_id: case_id ? String(case_id) : null,
+      case_id: linkedCaseId,
       case_code: case_code || null,
       case_title: case_title || null,
       is_deleted: 0,
@@ -994,7 +1076,7 @@ router.post("/chat/channels", auth, (req: any, res: any) => {
 
     const io = req.app.get("io");
     if (io) {
-      if (newChannel.is_private) {
+      if (newChannel.is_private || newChannel.case_id) {
         const recipientIds = new Set([Number(currentUser.id), ...(Array.isArray(member_ids) ? member_ids.map(Number) : [])]);
         for (const userId of recipientIds) io.to(`chat_user_${userId}`).emit("chat_channel_created", newChannel);
       } else {
@@ -1024,6 +1106,20 @@ router.put("/chat/channels/:channelId", auth, (req: any, res: any) => {
 
     const { name, description, is_private, category, department, branch, case_id, case_code, case_title } = req.body;
     const cleanName = name ? name.trim().toLowerCase().replace(/\s+/g, '-') : channel.name;
+    const nextCaseId = case_id === undefined
+      ? String(channel.case_id || "").trim()
+      : String(case_id || "").trim();
+    if (nextCaseId) {
+      const currentMembers = db.prepare("SELECT user_id FROM chat_channel_members WHERE channel_id = ?")
+        .all(channelId) as Array<{ user_id: number }>;
+      if (!canSetCaseChannelMembers(
+        currentUser,
+        nextCaseId,
+        [channel.created_by, ...currentMembers.map(member => member.user_id)],
+      )) {
+        return res.status(403).json({ error: "Không thể liên kết kênh với hồ sơ mà thành viên hiện tại không được phép truy cập." });
+      }
+    }
 
     db.prepare(`
       UPDATE chat_channels
@@ -1036,7 +1132,7 @@ router.put("/chat/channels/:channelId", auth, (req: any, res: any) => {
       category !== undefined ? category : channel.category,
       department !== undefined ? department : channel.department,
       branch !== undefined ? branch : channel.branch,
-      case_id !== undefined ? String(case_id) : channel.case_id,
+      nextCaseId || null,
       case_code !== undefined ? case_code : channel.case_code,
       case_title !== undefined ? case_title : channel.case_title,
       channelId
@@ -1059,7 +1155,7 @@ router.put("/chat/channels/:channelId", auth, (req: any, res: any) => {
 
     const io = req.app.get("io");
     if (io) {
-      if (Number(updated.is_private) === 1) {
+      if (Number(updated.is_private) === 1 || channel.case_id || updated.case_id) {
         const roomName = `chat_channel_${channelId}`;
         io.in(roomName).socketsLeave(roomName);
         const memberIds = db.prepare("SELECT user_id FROM chat_channel_members WHERE channel_id = ?").all(channelId) as Array<{ user_id: number }>;
@@ -1145,6 +1241,10 @@ router.post("/chat/channels/:channelId/members", auth, (req: any, res: any) => {
     const targetIds: number[] = Array.isArray(user_ids) ? user_ids : user_id ? [user_id] : [];
     if (targetIds.length === 0) {
       return res.status(400).json({ error: "Vui lòng chọn ít nhất một thành viên" });
+    }
+    const linkedCaseId = String(channel.case_id || "").trim();
+    if (linkedCaseId && !targetIds.every(userId => canUserAccessCase(userId, linkedCaseId))) {
+      return res.status(403).json({ error: "Thành viên được thêm phải có quyền truy cập hồ sơ liên kết." });
     }
 
     const joinedAt = new Date().toISOString();
@@ -1476,8 +1576,8 @@ router.get("/chat/search", auth, (req: any, res: any) => {
 
     const likeQuery = `%${q}%`;
     const role = mapRoleToDb(currentUser.role);
-    const canViewAllPrivateChannels =
-      ["admin", "director"].includes(role) || String(currentUser.role || "").toLowerCase() === "superadmin";
+    const canViewAllPrivateChannels = isInternalAccount(currentUser)
+      && (["admin", "director"].includes(role) || String(currentUser.role || "").toLowerCase() === "superadmin");
     const privateChannelScope = canViewAllPrivateChannels
       ? ""
       : `AND (
@@ -1491,18 +1591,20 @@ router.get("/chat/search", auth, (req: any, res: any) => {
     const privateChannelParams = canViewAllPrivateChannels ? [] : [currentUser.id, currentUser.id];
 
     // Search channels
-    const channels = db.prepare(`
+    const channels = (db.prepare(`
       SELECT cc.* FROM chat_channels cc
       WHERE (cc.is_deleted = 0 OR cc.is_deleted IS NULL)
         AND (LOWER(cc.name) LIKE ? OR LOWER(cc.description) LIKE ? OR LOWER(cc.case_title) LIKE ? OR LOWER(cc.case_code) LIKE ?)
         ${privateChannelScope}
       ORDER BY cc.name ASC
       LIMIT 20
-    `).all(likeQuery, likeQuery, likeQuery, likeQuery, ...privateChannelParams);
+    `).all(likeQuery, likeQuery, likeQuery, likeQuery, ...privateChannelParams) as any[])
+      .filter(channel => canAccessChannel(currentUser, channel));
 
     // Search messages in visible channels
-    const messages = db.prepare(`
-      SELECT cm.*, cc.name as channel_name, u.name as sender_name, u.avatar as sender_avatar
+    const messages = (db.prepare(`
+      SELECT cm.*, cc.name as channel_name, cc.case_id, cc.is_private, cc.created_by,
+        cc.is_deleted, u.name as sender_name, u.avatar as sender_avatar
       FROM chat_messages cm
       JOIN chat_channels cc ON cm.channel_id = cc.id
       JOIN users u ON cm.sender_id = u.id
@@ -1511,7 +1613,14 @@ router.get("/chat/search", auth, (req: any, res: any) => {
         ${privateChannelScope}
       ORDER BY cm.created_at DESC
       LIMIT 30
-    `).all(likeQuery, likeQuery, likeQuery, ...privateChannelParams);
+    `).all(likeQuery, likeQuery, likeQuery, ...privateChannelParams) as any[])
+      .filter(message => canAccessChannel(currentUser, {
+        id: message.channel_id,
+        case_id: message.case_id,
+        is_private: message.is_private,
+        created_by: message.created_by,
+        is_deleted: message.is_deleted,
+      }));
 
     res.json({ channels, messages });
   } catch (err: any) {
@@ -1568,7 +1677,7 @@ router.get("/chat/case-channel/:caseId", auth, (req: any, res: any) => {
 
       const io = req.app.get("io");
       if (io) {
-        io.emit("chat_channel_created", channel);
+        io.to(`chat_user_${Number(currentUser.id)}`).emit("chat_channel_created", channel);
       }
     }
 

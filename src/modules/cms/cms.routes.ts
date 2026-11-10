@@ -4,21 +4,28 @@ import db from "../../db/database";
 import { syncRowToFirestore, deleteFromFirestore } from "../../db/firestore-sync";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
 import { mapRoleToDb } from "../../utils/role";
-import { GoogleGenAI, Type } from "@google/genai";
 import fs from "fs";
 import path from "path";
 import { upload } from "../../middleware/upload";
 import { extractTextFromFile } from "../../utils/file";
-import { getConfiguredGeminiProvider } from "../ai/ai.routes";
+import { generateConfiguredAiContent, parseConfiguredAiJson } from "../ai/ai.routes";
 import { encodeCursor, decodeCursor } from "../../utils/cursor";
 import { AuthService } from "../auth/auth.service";
 
 const router = Router();
 const canEditWeb = requirePermission("manageWeb");
+async function extractConfiguredJson(prompt: string) {
+  const response = await generateConfiguredAiContent(prompt, {
+    systemInstruction: "Bạn là trợ lý phân tích tài liệu pháp lý Việt Nam. Trích xuất chính xác dữ liệu và không tự suy đoán.",
+    jsonMode: true,
+  });
+  return parseConfiguredAiJson<any>(response.text);
+}
 const APPROVABLE_CMS_TABLES = ["legal_forms", "judgments", "precedents", "testimonials", "news", "services"] as const;
 const canManageUsers = (user: any) => {
   const role = mapRoleToDb(user?.role);
-  if (role === "admin" || role === "director") return true;
+  if (getAccountType(user) !== "INTERNAL") return false;
+  if (role === "admin") return true;
   const permissions = db.prepare("SELECT manageUsers FROM role_permissions WHERE role = ?").get(role) as any;
   return !!permissions?.manageUsers;
 };
@@ -1078,21 +1085,6 @@ router.post("/scan-land-prices", canEditWeb, upload.any(), async (req: any, res:
       return res.status(400).json({ error: "Không tìm thấy nội dung văn bản để phân tích." });
     }
 
-    const aiProvider = getConfiguredGeminiProvider() || { api_key: "" };
-    let apiKey = aiProvider.api_key || process.env.GEMINI_API_KEY;
-    if (apiKey === 'MY_GEMINI_API_KEY' || apiKey === 'dummy' || apiKey === 'your_api_key_here') {
-      apiKey = undefined;
-    }
-
-    const ai = new GoogleGenAI({
-      apiKey: apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        }
-      }
-    });
-
     const prompt = `Bạn là một chuyên gia phân tích văn bản pháp lý Việt Nam. Nhiệm vụ của bạn là đọc kỹ văn bản quy định về bảng giá đất dưới đây thuộc tỉnh/thành phố: "${province_name}".
 Hãy quét văn bản, xác định đơn giá đất của từng địa phương như xã/phường/đường phố... trong văn bản này và trích xuất thành danh sách JSON có cấu trúc chính xác.
 
@@ -1111,37 +1103,8 @@ Nội dung văn bản quy định về giá đất:
 ${fileText}
 """`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              district_name: { type: Type.STRING },
-              ward_name: { type: Type.STRING },
-              street_name: { type: Type.STRING },
-              price: { type: Type.INTEGER },
-              residential_price: { type: Type.STRING },
-              commercial_price: { type: Type.STRING },
-              non_agricultural_price: { type: Type.STRING },
-              agricultural_price: { type: Type.STRING },
-            },
-            required: ["district_name", "ward_name", "street_name", "residential_price"]
-          }
-        }
-      }
-    });
-
-    const responseText = response.text;
-    if (!responseText) {
-      throw new Error("Không nhận được phản hồi từ AI");
-    }
-
-    const parsedRows = JSON.parse(responseText);
+    const parsedRows = await extractConfiguredJson(prompt);
+    if (!Array.isArray(parsedRows)) throw new Error("AI phải trả về danh sách JSON hợp lệ.");
     const isApproved = getIsApprovedDefault(req);
     const code = getProvinceCode(province_name);
 
@@ -1212,21 +1175,6 @@ router.post("/scan-subdivision-limits", canEditWeb, upload.any(), async (req: an
       return res.status(400).json({ error: "Không tìm thấy nội dung văn bản để phân tích." });
     }
 
-    const aiProvider = getConfiguredGeminiProvider() || { api_key: "" };
-    let apiKey = aiProvider.api_key || process.env.GEMINI_API_KEY;
-    if (apiKey === 'MY_GEMINI_API_KEY' || apiKey === 'dummy' || apiKey === 'your_api_key_here') {
-      apiKey = undefined;
-    }
-
-    const ai = new GoogleGenAI({
-      apiKey: apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        }
-      }
-    });
-
     const prompt = `Bạn là một chuyên gia phân tích văn bản pháp lý Việt Nam. Nhiệm vụ của bạn là đọc kỹ văn bản quy định dưới đây về diện tích tối thiểu được tách thửa và diện tích đất ở (hạn mức giao đất ở hoặc công nhận đất ở) thuộc tỉnh/thành phố: "${province_name}".
 Hãy quét văn bản, xác định quy định cụ thể của từng địa phương (quận, huyện, xã, phường, thị trấn...) và trích xuất thành danh sách JSON có cấu trúc chính xác.
 
@@ -1241,33 +1189,8 @@ Nội dung văn bản quy định:
 ${fileText}
 """`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              district_name: { type: Type.STRING },
-              ward_name: { type: Type.STRING },
-              subdivision_area: { type: Type.STRING },
-              residential_limit: { type: Type.STRING }
-            },
-            required: ["district_name", "ward_name", "subdivision_area", "residential_limit"]
-          }
-        }
-      }
-    });
-
-    const responseText = response.text;
-    if (!responseText) {
-      throw new Error("Không nhận được phản hồi từ AI");
-    }
-
-    const parsedRows = JSON.parse(responseText);
+    const parsedRows = await extractConfiguredJson(prompt);
+    if (!Array.isArray(parsedRows)) throw new Error("AI phải trả về danh sách JSON hợp lệ.");
     const isApproved = getIsApprovedDefault(req);
 
     const insertStmt = db.prepare(`
@@ -1381,21 +1304,6 @@ router.post("/save-land-document", canEditWeb, upload.any(), async (req: any, re
 
     // ALSO AUTOMATICALLY trigger AI extraction into land_prices / subdivision_limits as well so they are in sync!
     try {
-      const aiProvider = getConfiguredGeminiProvider() || { api_key: "" };
-      let apiKey = aiProvider.api_key || process.env.GEMINI_API_KEY;
-      if (apiKey === 'MY_GEMINI_API_KEY' || apiKey === 'dummy' || apiKey === 'your_api_key_here') {
-        apiKey = undefined;
-      }
-
-      const ai = new GoogleGenAI({
-        apiKey: apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          }
-        }
-      });
-
       if (doc_type === "price") {
         const prompt = `Bạn là một chuyên gia phân tích văn bản pháp lý Việt Nam. Nhiệm vụ của bạn là đọc kỹ văn bản quy định về bảng giá đất dưới đây thuộc tỉnh/thành phố: "${province_name}".
 Hãy quét văn bản, xác định đơn giá đất của từng địa phương như xã/phường/đường phố... trong văn bản này và trích xuất thành danh sách JSON có cấu trúc chính xác.
@@ -1415,35 +1323,8 @@ Nội dung văn bản quy định về giá đất:
 ${fileText}
 """`;
 
-// Auto land price extraction
-        const response = await ai.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents: prompt,
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  district_name: { type: Type.STRING },
-                  ward_name: { type: Type.STRING },
-                  street_name: { type: Type.STRING },
-                  price: { type: Type.INTEGER },
-                  residential_price: { type: Type.STRING },
-                  commercial_price: { type: Type.STRING },
-                  non_agricultural_price: { type: Type.STRING },
-                  agricultural_price: { type: Type.STRING },
-                },
-                required: ["district_name", "ward_name", "street_name", "residential_price"]
-              }
-            }
-          }
-        });
-
-        const responseText = response.text;
-        if (responseText) {
-          const parsedRows = JSON.parse(responseText);
+        const parsedRows = await extractConfiguredJson(prompt);
+        if (Array.isArray(parsedRows)) {
           const isApproved = getIsApprovedDefault(req);
           const insertStmt = db.prepare(`
             INSERT INTO land_prices (
@@ -1485,30 +1366,8 @@ Nội dung văn bản quy định:
 ${fileText}
 """`;
 
-        const response = await ai.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents: prompt,
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  district_name: { type: Type.STRING },
-                  ward_name: { type: Type.STRING },
-                  subdivision_area: { type: Type.STRING },
-                  residential_limit: { type: Type.STRING }
-                },
-                required: ["district_name", "ward_name", "subdivision_area", "residential_limit"]
-              }
-            }
-          }
-        });
-
-        const responseText = response.text;
-        if (responseText) {
-          const parsedRows = JSON.parse(responseText);
+        const parsedRows = await extractConfiguredJson(prompt);
+        if (Array.isArray(parsedRows)) {
           const isApproved = getIsApprovedDefault(req);
           const insertStmt = db.prepare(`
             INSERT INTO subdivision_limits (province_name, district_name, ward_name, subdivision_area, residential_limit, is_approved) 
@@ -1549,7 +1408,7 @@ router.delete("/land-documents/:id", canEditWeb, async (req: any, res: any) => {
 });
 
 // POST /api/cms/query-land-document
-router.post("/query-land-document", async (req: any, res: any) => {
+router.post("/query-land-document", auth, async (req: any, res: any) => {
   try {
     const provinceName = String(req.body?.province_name || "").trim();
     const query = String(req.body?.query || "").trim();
@@ -1572,21 +1431,6 @@ router.post("/query-land-document", async (req: any, res: any) => {
       combinedContent += `--- TÀI LIỆU ${idx + 1}: ${doc.file_name} ---\n${doc.content}\n\n`;
     });
 
-    const aiProvider = getConfiguredGeminiProvider() || { api_key: "" };
-    let apiKey = aiProvider.api_key || process.env.GEMINI_API_KEY;
-    if (apiKey === 'MY_GEMINI_API_KEY' || apiKey === 'dummy' || apiKey === 'your_api_key_here') {
-      apiKey = undefined;
-    }
-
-    const ai = new GoogleGenAI({
-      apiKey: apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        }
-      }
-    });
-
     const prompt = `Bạn là trợ lý AI chuyên nghiệp phân tích đất đai Việt Nam. Dưới đây là các tài liệu cơ sở dữ liệu đất đai được tải lên cho địa phương "${provinceName}":
 """
 ${combinedContent.substring(0, 15000)} // Safe limit
@@ -1597,10 +1441,7 @@ Dựa vào các tài liệu đất đai trên, hãy trả lời câu hỏi sau �
 
 Nếu trong tài liệu không có thông tin để trả lời, hãy báo cho người dùng biết một cách khách quan dựa trên những gì tài liệu cung cấp.`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: prompt,
-    });
+    const response = await generateConfiguredAiContent(prompt);
 
     res.json({ success: true, answer: response.text });
   } catch (err: any) {
@@ -1698,9 +1539,10 @@ router.post("/reject-content", requireRoles("admin", "director", "controller", "
 router.get("/attendance", auth, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
+    if (getAccountType(user) !== "INTERNAL") {
+      return res.status(403).json({ error: "internal account required" });
+    }
     const role = mapRoleToDb(user?.role);
-    const permissions = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = ?").get(role) as { viewAllRecords?: number } | undefined;
-    const canViewAll = Boolean(permissions?.viewAllRecords) || ["admin", "director"].includes(role);
     const { userId, date } = req.query;
     if (!user?.id) return res.status(403).json({ error: "Không xác định được nhân viên đang đăng nhập." });
     const canViewAllAttendance = canManageUsers(user);
@@ -1710,25 +1552,16 @@ router.get("/attendance", auth, (req: any, res: any) => {
     const queryUserId = userId === undefined && canViewAllAttendance ? null : String(userId ?? user.id);
     let query = "SELECT * FROM attendance";
     const params: any[] = [];
-
-    if (!canViewAll) {
-      query += " WHERE user_id = ?";
-      params.push(user.id);
-      if (date) {
-        query += " AND date = ?";
-        params.push(date);
-      }
-    } else if (userId && date) {
-      query += " WHERE user_id = ? AND date = ?";
-      params.push(userId, date);
-    } else if (userId) {
-      query += " WHERE user_id = ?";
+    const conditions: string[] = [];
+    if (queryUserId !== null) {
+      conditions.push("user_id = ?");
       params.push(queryUserId);
     }
     if (date) {
-      query += queryUserId === null ? " WHERE date = ?" : " AND date = ?";
+      conditions.push("date = ?");
       params.push(date);
     }
+    if (conditions.length) query += ` WHERE ${conditions.join(" AND ")}`;
     query += " ORDER BY date DESC, id DESC";
     const rows = db.prepare(query).all(...params);
     res.json(rows);
@@ -1809,11 +1642,8 @@ router.post("/attendance/approve-late", requireRoles("admin", "director", "deput
 router.get("/unlock-requests", auth, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
-    const role = String(user?.role || "").toLowerCase();
-    const adminLike = ["admin", "director", "deputy_director", "deputydirector"].includes(role);
-    const canViewReports = !!(user && (adminLike || role === "manager" || role === "head_of_department" || role === "prosecutor" || role === "lawyer" || role === "legal_associate"));
-
-    if (!canViewReports && !adminLike) {
+    const role = mapRoleToDb(user?.role);
+    if (getAccountType(user) !== "INTERNAL" || !["admin", "director", "deputyDirector", "controller", "prosecutor"].includes(role)) {
       return res.status(403).json({ success: false, error: "Bạn không có quyền xem yêu cầu mở báo cáo." });
     }
 
@@ -1829,6 +1659,9 @@ router.post("/unlock-requests/create", auth, (req: any, res: any) => {
   const { dossierId, clientName, staffName, eventTitle, eventDate, reason } = req.body;
   const createdAt = new Date().toISOString();
   try {
+    if (getAccountType(req.user || req.session?.user) !== "INTERNAL") {
+      return res.status(403).json({ success: false, error: "Chỉ nhân sự nội bộ được gửi yêu cầu mở báo cáo." });
+    }
     db.prepare(`INSERT INTO report_unlock_requests (dossier_id, client_name, staff_name, event_title, event_date, reason, status, created_at) VALUES (?,?,?,?,?,?,'pending',?)`)
       .run(val(dossierId), val(clientName), val(staffName), val(eventTitle), val(eventDate), val(reason), createdAt);
     
@@ -1848,9 +1681,8 @@ router.post("/unlock-requests/approve", auth, (req: any, res: any) => {
   const { id, approve } = req.body;
   try {
     const user = req.user || req.session?.user;
-    const role = String(user?.role || "").toLowerCase();
-    const adminLike = ["admin", "director", "deputy_director", "deputydirector"].includes(role);
-    if (!adminLike && role !== "manager" && role !== "head_of_department") {
+    const role = mapRoleToDb(user?.role);
+    if (getAccountType(user) !== "INTERNAL" || !["admin", "director", "deputyDirector", "controller", "prosecutor"].includes(role)) {
       return res.status(403).json({ success: false, error: "Bạn không có quyền phê duyệt yêu cầu mở báo cáo." });
     }
 

@@ -20,13 +20,14 @@ const [
   { default: db },
   { config },
   { requirePermission, requireRoles, requireAdmin },
-  { canAccountAccessLiveChat },
+  { canAccountAccessLiveChat, canViewLiveChatOverview },
 ] = await Promise.all([
   import("../../db/database"),
   import("../../config/env"),
   import("../../middleware/auth"),
   import("./liveChatCapability"),
 ]);
+(db as any).isSyncingFromFirestore = true;
 
 type TestClient = {
   id: number;
@@ -112,6 +113,13 @@ const internalAdmin = createPortalUser(
   "0900000010",
   "Staging Internal Admin",
   "admin",
+  "INTERNAL",
+);
+const internalLawyer = createPortalUser(
+  "staging-internal-lawyer",
+  "0900000013",
+  "Staging Internal Lawyer",
+  "lawyer",
   "INTERNAL",
 );
 
@@ -350,11 +358,131 @@ test("external account types cannot use internal role, permission, or admin guar
   assert.equal(canAccountAccessLiveChat(elevatedPartner, partnerA.username), false);
   assert.equal(canAccountAccessLiveChat(elevatedPartner, elevatedPartner.username), true);
   assert.equal(canAccountAccessLiveChat(internalAdmin, partnerA.username), true);
+  assert.equal(canViewLiveChatOverview(elevatedCustomer), false);
+  assert.equal(canViewLiveChatOverview(elevatedPartner), false);
+  assert.equal(canViewLiveChatOverview(internalAdmin), true);
 
   for (const route of ["internal-permission", "internal-role", "internal-admin"]) {
     const response = await authenticatedRequest(internalAdmin, `test/${route}`);
     assert.equal(response.status, 200, `internal admin must retain ${route}`);
   }
+});
+
+test("external admin roles cannot create, edit, or delete internal case records", async () => {
+  const protectedCaseId = "staging-case-customer-admin";
+  const originalRecord = JSON.stringify(SystemDataAccess.getRecordById(protectedCaseId));
+
+  const createResponse = await authenticatedRequest(elevatedCustomer, "erp-records", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      data: {
+        id: "external-admin-created-case",
+        systemId: "EXTERNAL-ADMIN-CREATED-CASE",
+        title: "EXTERNAL_ADMIN_CREATED_CASE_SENTINEL",
+      },
+    }),
+  });
+  assert.equal(createResponse.status, 403);
+  assert.equal(SystemDataAccess.getRecordById("external-admin-created-case"), null);
+
+  const editResponse = await authenticatedRequest(elevatedPartner, "erp-records", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      id: protectedCaseId,
+      data: {
+        id: protectedCaseId,
+        title: "EXTERNAL_ADMIN_EDITED_CASE_SENTINEL",
+      },
+    }),
+  });
+  assert.equal(editResponse.status, 403);
+  assert.equal(JSON.stringify(SystemDataAccess.getRecordById(protectedCaseId)), originalRecord);
+
+  const deleteResponse = await authenticatedRequest(elevatedCustomer, `erp-records/${protectedCaseId}`, {
+    method: "DELETE",
+  });
+  assert.equal(deleteResponse.status, 403);
+
+  const profileResponse = await authenticatedRequest(elevatedCustomer, "cases/save-profile", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ caseType: "Dân sự", branchId: 1, staffId: internalAdmin.id }),
+  });
+  assert.equal(profileResponse.status, 403);
+});
+
+test("all authenticated accounts can read notifications regardless of audience", async () => {
+  db.prepare(`
+    INSERT INTO system_notifications
+      (id, title, content, sendTo, selectedUsers, selectedCases, sender, created_at)
+    VALUES (?, ?, ?, ?, '[]', '[]', ?, ?)
+  `).run(
+    "internal-admin-notification",
+    "Internal notice",
+    "INTERNAL_ADMIN_NOTICE_SENTINEL",
+    "admin",
+    "system",
+    new Date().toISOString(),
+  );
+
+  for (const externalUser of [elevatedCustomer, elevatedPartner]) {
+    const response = await authenticatedRequest(externalUser, "notifications");
+    const payload = await response.text();
+    assert.equal(response.status, 200);
+    assert.equal(payload.includes("INTERNAL_ADMIN_NOTICE_SENTINEL"), true);
+  }
+
+  const internalResponse = await authenticatedRequest(internalAdmin, "notifications");
+  assert.equal((await internalResponse.text()).includes("INTERNAL_ADMIN_NOTICE_SENTINEL"), true);
+});
+
+test("personal-edit permission cannot overwrite an unassigned case through the legacy case route", async () => {
+  const protectedCaseId = "staging-case-partner-b";
+  const originalRecord = JSON.stringify(SystemDataAccess.getRecordById(protectedCaseId));
+  const response = await authenticatedRequest(internalLawyer, "case", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: protectedCaseId, name: "UNAUTHORIZED_CASE_OVERWRITE_SENTINEL" }),
+  });
+
+  assert.equal(response.status, 403);
+  assert.equal(JSON.stringify(SystemDataAccess.getRecordById(protectedCaseId)), originalRecord);
+
+  const assignedCaseId = "staging-case-assigned-editor";
+  SystemDataAccess.saveRecord({
+    id: assignedCaseId,
+    systemId: "STAGING-CASE-ASSIGNED-EDITOR",
+    title: "Assigned internal case",
+    mainAssignee: internalLawyer.name,
+    category: "Dân sự",
+  } as any);
+  const assignedResponse = await authenticatedRequest(internalLawyer, "case", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: assignedCaseId, name: "Assigned case updated" }),
+  });
+  assert.equal(assignedResponse.status, 200);
+
+  const profileResponse = await authenticatedRequest(internalLawyer, "cases/save-profile", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ caseType: "Dân sự", branchId: 1, staffId: internalAdmin.id }),
+  });
+  assert.equal(profileResponse.status, 403);
+});
+
+test("internal case messages and unread summaries are unavailable to external accounts", async () => {
+  for (const externalUser of [clientB, partnerB]) {
+    const messagesResponse = await authenticatedRequest(externalUser, "internal-messages/staging-case-b");
+    const unreadResponse = await authenticatedRequest(externalUser, "internal-unread");
+    assert.equal(messagesResponse.status, 403);
+    assert.equal(unreadResponse.status, 403);
+  }
+
+  const internalResponse = await authenticatedRequest(internalAdmin, "internal-unread");
+  assert.equal(internalResponse.status, 200);
 });
 
 test("client-created appointments are owned by the authenticated account", async () => {
@@ -398,6 +526,54 @@ test("signed document lists cannot be redirected to another client's identifier"
 
   assert.equal(response.status, 200);
   assert.deepEqual(documents.map((document: { id: string }) => document.id), ["staging-doc-a"]);
+});
+
+test("a client cannot overwrite another client's signed document by reusing its ID", async () => {
+  db.prepare(`
+    INSERT INTO signed_documents (id, client_id, client_name, document_title, signed_url)
+    VALUES ('signed-doc-owner-protected', ?, ?, 'Owner document', 'test://owner')
+  `).run(clientB.username, clientB.name);
+
+  const response = await authenticatedRequest(clientA, "signed-documents", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      id: "signed-doc-owner-protected",
+      clientId: clientB.username,
+      documentTitle: "Forged replacement",
+      signedUrl: "test://forged",
+    }),
+  });
+  const responseBody = await response.json();
+  const stored = db.prepare("SELECT client_id, document_title, signed_url FROM signed_documents WHERE id = ?")
+    .get("signed-doc-owner-protected") as { client_id: string; document_title: string; signed_url: string };
+
+  assert.equal(response.status, 503);
+  assert.match(responseBody.error, /Digital signature verification is not configured/);
+  assert.deepEqual(stored, {
+    client_id: clientB.username,
+    document_title: "Owner document",
+    signed_url: "test://owner",
+  });
+});
+
+test("signed document creation is unavailable without signature verification", async () => {
+  const documentId = "signature-verification-disabled";
+  const response = await authenticatedRequest(clientA, "signed-documents", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      id: documentId,
+      documentTitle: "Unverified draft",
+      signedUrl: "test://unverified",
+    }),
+  });
+  const responseBody = await response.json();
+  const stored = db.prepare("SELECT id FROM signed_documents WHERE id = ?").get(documentId);
+
+  assert.equal(response.status, 503);
+  assert.match(responseBody.error, /Digital signature verification is not configured/);
+  assert.equal(stored, undefined);
 });
 
 test("ERP case lists and details isolate clients who share a display name", async () => {
@@ -520,6 +696,22 @@ test("chat search returns public content but excludes private channels outside t
   assert.equal(serialized.includes("STAGING_PUBLIC_MESSAGE_SENTINEL"), true);
   assert.equal(serialized.includes("CLIENT_B_PRIVATE_CHANNEL_SENTINEL"), false);
   assert.equal(serialized.includes("CLIENT_B_PRIVATE_MESSAGE_SENTINEL"), false);
+
+  for (const externalAdmin of [elevatedCustomer, elevatedPartner]) {
+    const externalResponse = await authenticatedRequest(externalAdmin, "chat/search?q=sentinel");
+    const externalSerialized = await externalResponse.text();
+    assert.equal(externalResponse.status, 200);
+    assert.equal(externalSerialized.includes("STAGING_PUBLIC_CHANNEL_SENTINEL"), true);
+    assert.equal(externalSerialized.includes("STAGING_PUBLIC_MESSAGE_SENTINEL"), true);
+    assert.equal(externalSerialized.includes("CLIENT_B_PRIVATE_CHANNEL_SENTINEL"), false);
+    assert.equal(externalSerialized.includes("CLIENT_B_PRIVATE_MESSAGE_SENTINEL"), false);
+  }
+
+  const internalAdminResponse = await authenticatedRequest(internalAdmin, "chat/search?q=sentinel");
+  const internalAdminSerialized = await internalAdminResponse.text();
+  assert.equal(internalAdminResponse.status, 200);
+  assert.equal(internalAdminSerialized.includes("CLIENT_B_PRIVATE_CHANNEL_SENTINEL"), true);
+  assert.equal(internalAdminSerialized.includes("CLIENT_B_PRIVATE_MESSAGE_SENTINEL"), true);
 });
 
 test("case-channel lookup denies a client access to another client's case without creating a channel", async () => {
@@ -540,4 +732,65 @@ test("case-channel lookup denies a client access to another client's case withou
   assert.equal(response.status, 403);
   assert.equal(body.includes("CLIENT_B_PRIVATE_CHAT_CASE_SENTINEL"), false);
   assert.equal(channelCountAfter, channelCountBefore);
+});
+
+test("case-linked chat channels enforce case scope for creation, membership, listing, search, and messages", async () => {
+  const caseId = "staging-case-b-bound-chat";
+  SystemDataAccess.saveRecord({
+    id: caseId,
+    systemId: caseId,
+    title: "CASE_BOUND_CLIENT_B_CHAT_SENTINEL",
+    client: clientB.name,
+    clientPhone: clientB.phone,
+    category: "Dân sự",
+  } as any);
+
+  const deniedInvite = await authenticatedRequest(internalAdmin, "chat/channels", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Denied case chat",
+      case_id: caseId,
+      member_ids: [clientA.id],
+    }),
+  });
+  assert.equal(deniedInvite.status, 403);
+
+  db.prepare("UPDATE role_permissions SET viewAllRecords = 0, viewPersonalRecords = 1 WHERE role = 'lawyer'").run();
+  const deniedCreation = await authenticatedRequest(internalLawyer, "chat/channels", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Out-of-scope case chat", case_id: caseId }),
+  });
+  assert.equal(deniedCreation.status, 403);
+
+  const creation = await authenticatedRequest(internalAdmin, "chat/channels", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Client B case chat",
+      case_id: caseId,
+      member_ids: [clientB.id],
+    }),
+  });
+  const created = await creation.json() as { channel: { id: number } };
+  assert.equal(creation.status, 200);
+
+  db.prepare(`
+    INSERT INTO chat_messages (channel_id, sender_id, content, created_at)
+    VALUES (?, ?, ?, ?)
+  `).run(created.channel.id, internalAdmin.id, "CASE_BOUND_CLIENT_B_CHAT_SENTINEL", new Date().toISOString());
+
+  const clientAChannels = await authenticatedRequest(clientA, "chat/channels");
+  assert.equal((await clientAChannels.text()).includes("CASE_BOUND_CLIENT_B_CHAT_SENTINEL"), false);
+
+  const clientAMessages = await authenticatedRequest(clientA, `chat/channels/${created.channel.id}/messages`);
+  assert.equal(clientAMessages.status, 403);
+
+  const clientASearch = await authenticatedRequest(clientA, "chat/search?q=CASE_BOUND_CLIENT_B_CHAT_SENTINEL");
+  assert.equal((await clientASearch.text()).includes("CASE_BOUND_CLIENT_B_CHAT_SENTINEL"), false);
+
+  const clientBMessages = await authenticatedRequest(clientB, `chat/channels/${created.channel.id}/messages`);
+  assert.equal(clientBMessages.status, 200);
+  assert.equal((await clientBMessages.text()).includes("CASE_BOUND_CLIENT_B_CHAT_SENTINEL"), true);
 });

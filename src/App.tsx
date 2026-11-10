@@ -16,7 +16,7 @@ import RecruitmentTeaser from './components/RecruitmentTeaser';
 import ContactTeaser from './components/ContactTeaser';
 import BottomLeftContacts from './components/BottomLeftContacts';
 import { useApp } from './context/AppContext';
-import { isExternalAccount, isInternalManagementAccount } from './utils/accountType';
+import { canAccessClientPortal, isExternalAccount, isInternalManagementAccount } from './utils/accountType';
 
 // Load authenticated workspaces only when their route is opened.
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
@@ -49,12 +49,6 @@ const isAdminUser = (user: any) => {
   return ['admin', 'director', 'deputydirector', 'deputy_director', 'controller', 'manager', 'head_of_department', 'head-of-department', 'legal_associate', 'lawyer', 'specialist', 'accountant', 'editor', 'uploader'].includes(role)
     || ['admin', 'director', 'manager', 'controller', 'staff', 'employee'].includes(accountType)
     || username === 'admin';
-};
-
-const isClientUser = (user: any) => {
-  const role = String(user?.role || '').toLowerCase();
-  const accountType = String(user?.account_type || user?.accountType || '').toUpperCase();
-  return accountType === 'CUSTOMER' || accountType === 'PARTNER' || ['client', 'customer', 'partner'].includes(role);
 };
 
 function App() {
@@ -160,9 +154,6 @@ function App() {
     } else {
       navigate('erp', '/erp');
     }
-
-    setView('erp');
-    window.history.pushState({}, '', '/erp');
   };
 
   const handleLogout = async () => {
@@ -305,18 +296,18 @@ function App() {
       );
     }
 
-    if (!isClientUser(currentUser)) {
+    if (!canAccessClientPortal(effectiveUser)) {
       return (
         <div className="flex items-center justify-center h-screen bg-slate-50 flex-col gap-4 text-center px-4">
-          <p className="text-gray-600 font-medium tracking-wide">Tài khoản này không thuộc Cổng Khách Hàng.</p>
+          <p className="text-gray-600 font-medium tracking-wide">Cổng Khách Hàng chỉ dành cho tài khoản khách hàng và đối tác.</p>
           <button
             onClick={() => {
-              setView(isAdminUser(currentUser) ? 'admin' : 'erp');
-              window.history.pushState({}, '', isAdminUser(currentUser) ? '/cms' : '/erp');
+              setView(isAdminUser(effectiveUser) ? 'admin' : 'erp');
+              window.history.pushState({}, '', isAdminUser(effectiveUser) ? '/cms' : '/erp');
             }}
             className="bg-blue-600 text-white px-6 py-2.5 rounded-lg hover:bg-blue-700 transition"
           >
-            {isAdminUser(currentUser) ? 'Chuyển đến Quản trị' : 'Chuyển đến không gian làm việc'}
+            {isAdminUser(effectiveUser) ? 'Chuyển đến Quản trị' : 'Chuyển đến không gian làm việc'}
           </button>
         </div>
       );

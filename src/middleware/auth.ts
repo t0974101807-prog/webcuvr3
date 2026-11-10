@@ -7,16 +7,20 @@ import { mapRoleToDb } from "../utils/role";
 import { SystemDataAccess } from "../system/data-access/SystemDataAccess";
 import { matchesClientRecord, matchesLinkedCaseId, normalizeClientMatchValue } from "../utils/clientRecordLink";
 import { AuthService } from "../modules/auth/auth.service";
+import { isCaseFeedbackPortalOpen } from "../modules/cases/caseFeedbackSchema";
 import { getAccountType } from "../utils/accountType";
 export { getAccountType } from "../utils/accountType";
 
 const allowedPasswordResetRoutes = new Set([
   "GET /api/me",
   "GET /api/auth/me",
+  "GET /api/auth/auth/me",
   "POST /api/logout",
   "POST /api/auth/logout",
+  "POST /api/auth/auth/logout",
   "POST /api/change-password",
   "POST /api/auth/change-password",
+  "POST /api/auth/auth/change-password",
 ]);
 
 function enforcePasswordReset(req: any, res: any, next: NextFunction): void {
@@ -49,6 +53,38 @@ function enforcePasswordReset(req: any, res: any, next: NextFunction): void {
   next();
 }
 
+function refreshAuthenticatedUser(req: any, res: Response, next: NextFunction, user: any): void {
+  const userId = Number(user?.id);
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    res.status(401).json({ error: "Xác thực không hợp lệ hoặc chưa đăng nhập", success: false });
+    return;
+  }
+
+  let currentUser: { role?: string; account_type?: string } | undefined;
+  try {
+    currentUser = db.prepare("SELECT role, account_type FROM users WHERE id = ?").get(userId) as
+      { role?: string; account_type?: string } | undefined;
+  } catch (error) {
+    console.error("[Authorization] Failed to refresh current account permissions:", error);
+    res.status(503).json({ error: "Không thể xác minh quyền tài khoản." });
+    return;
+  }
+  if (!currentUser) {
+    res.status(401).json({ error: "Tài khoản không còn tồn tại", success: false });
+    return;
+  }
+
+  const refreshedUser = {
+    ...user,
+    role: currentUser.role,
+    account_type: currentUser.account_type,
+  };
+  req.session = req.session || {};
+  req.session.user = refreshedUser;
+  req.user = refreshedUser;
+  enforcePasswordReset(req, res, next);
+}
+
 export function auth(req: any, res: any, next: NextFunction) {
   const authHeader = req.headers.authorization;
   const sessionSecret = config.SESSION_SECRET || "";
@@ -61,33 +97,45 @@ export function auth(req: any, res: any, next: NextFunction) {
   ].includes(sessionSecret);
   if (authHeader && authHeader.startsWith('Bearer ') && authHeader !== 'Bearer null' && authHeader !== 'Bearer undefined' && authHeader.substring(7).trim() !== '') {
     const token = authHeader.substring(7);
+    let tokenUser: jwt.JwtPayload | undefined;
     try {
       const decoded = jwt.verify(token, config.SESSION_SECRET);
-      const tokenUser = decoded as jwt.JwtPayload;
-      if (
-        typeof tokenUser.id !== "number"
-        || typeof tokenUser.sid !== "string"
-        || !AuthService.isLoginSessionActive(tokenUser.id, tokenUser.sid)
-      ) {
-        return res.status(401).json({ error: "Phiên đăng nhập đã hết hạn hoặc bị thu hồi", success: false });
-      }
-      req.session = req.session || {};
-      req.session.user = decoded;
-      req.user = decoded;
-      return enforcePasswordReset(req, res, next);
+      if (typeof decoded === "object" && decoded !== null) tokenUser = decoded;
     } catch (err) {
       // Invalid token
+    }
+    if (tokenUser) {
+      if (typeof tokenUser.id !== "number" || typeof tokenUser.sid !== "string") {
+        return res.status(401).json({ error: "Phiên đăng nhập đã hết hạn hoặc bị thu hồi", success: false });
+      }
+      let isActive = false;
+      try {
+        isActive = AuthService.isLoginSessionActive(tokenUser.id, tokenUser.sid);
+      } catch (error) {
+        console.error("[Authorization] Failed to verify active login session:", error);
+        return res.status(503).json({ error: "Không thể xác minh phiên đăng nhập." });
+      }
+      if (!isActive) {
+        return res.status(401).json({ error: "Phiên đăng nhập đã hết hạn hoặc bị thu hồi", success: false });
+      }
+      return refreshAuthenticatedUser(req, res, next, tokenUser);
     }
   }
 
   // Fallback to session
   if (req.session && req.session.user) {
     const userId = Number(req.session.user.id);
-    if (!req.sessionID || !AuthService.isLoginSessionActive(userId, req.sessionID)) {
+    let isActive = false;
+    try {
+      isActive = Boolean(req.sessionID && AuthService.isLoginSessionActive(userId, req.sessionID));
+    } catch (error) {
+      console.error("[Authorization] Failed to verify active browser session:", error);
+      return res.status(503).json({ error: "Không thể xác minh phiên đăng nhập." });
+    }
+    if (!isActive) {
       return res.status(401).json({ error: "Phiên đăng nhập đã hết hạn hoặc bị thu hồi", success: false });
     }
-    req.user = req.session.user;
-    return enforcePasswordReset(req, res, next);
+    return refreshAuthenticatedUser(req, res, next, req.session.user);
   }
 
   // Reject unauthenticated requests. No fake admin, no dev bypass, no curl bypass.
@@ -99,11 +147,28 @@ export function requireAdmin(req: any, res: any, next: NextFunction) {
     if (!req.session || !req.session.user) {
       return res.status(401).json({ error: "login required" });
     }
-    if (getAccountType(req.user || req.session.user) !== "INTERNAL") {
+
+    const userId = Number(req.user?.id || req.session.user.id);
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      return res.status(401).json({ error: "login required" });
+    }
+
+    let currentUser: { role?: string; account_type?: string } | undefined;
+    try {
+      currentUser = db.prepare("SELECT role, account_type FROM users WHERE id = ?").get(userId) as
+        { role?: string; account_type?: string } | undefined;
+    } catch (error) {
+      console.error("[Authorization] Failed to verify current administrator role:", error);
+      return res.status(503).json({ error: "Unable to verify administrator access" });
+    }
+    if (!currentUser) {
+      return res.status(401).json({ error: "login required" });
+    }
+    if (getAccountType(currentUser) !== "INTERNAL") {
       return res.status(403).json({ error: "admin access required" });
     }
     
-    const role = req.session.user.role;
+    const role = currentUser.role;
     if (!role) {
       return res.status(403).json({ error: "admin access required" });
     }
@@ -143,7 +208,7 @@ export function requirePermission(permissionKey: string) {
       
       const role = req.user?.role || req.session.user.role;
       const mappedRole = mapRoleToDb(role);
-      if (mappedRole === 'admin' || mappedRole === 'director') {
+      if (mappedRole === 'admin') {
         return next();
       }
       try {
@@ -161,7 +226,7 @@ export function requirePermission(permissionKey: string) {
   };
 }
 
-export function getDataScope(user: any): 'ALL' | 'BRANCH' | 'ASSIGNED' | 'OWN' {
+export function getDataScope(user: any): 'ALL' | 'ASSIGNED' | 'OWN' {
   if (!user) return 'OWN';
   const role = mapRoleToDb(user.role);
   const accountType = getAccountType(user);
@@ -172,22 +237,20 @@ export function getDataScope(user: any): 'ALL' | 'BRANCH' | 'ASSIGNED' | 'OWN' {
     return 'ASSIGNED';
   }
 
-  if (role === 'admin' || role === 'director' || role === 'deputyDirector') {
-    return 'ALL';
-  }
-  
-  if (role === 'manager' || role === 'head_of_department') {
-    return 'BRANCH';
-  }
+  if (role === 'admin') return 'ALL';
 
   try {
-    const permissions = db.prepare('SELECT viewAllRecords FROM role_permissions WHERE role = ?').get(role) as { viewAllRecords?: number } | undefined;
+    const permissions = db.prepare('SELECT viewAllRecords, viewPersonalRecords FROM role_permissions WHERE role = ?').get(role) as {
+      viewAllRecords?: number;
+      viewPersonalRecords?: number;
+    } | undefined;
     if (permissions?.viewAllRecords) return 'ALL';
+    if (permissions?.viewPersonalRecords) return 'ASSIGNED';
   } catch (err) {
-    console.error('[Authorization] Failed to load record visibility permission:', err);
+    console.error('[Authorization] Failed to load record visibility permissions:', err);
   }
 
-  return 'ASSIGNED';
+  return 'OWN';
 }
 
 export function hasUniqueCustomerName(user: any): boolean {
@@ -257,6 +320,7 @@ export function checkResourceAccess(
   if (!record) return false;
   const recordData: any = record && typeof record === 'object' && 'data' in record ? ((record as any).data || record) : record;
 
+  if (accountType === "INTERNAL" && isCaseFeedbackPortalOpen(resourceId)) return true;
   if (dataScope === 'ALL') return true;
   if (accountType === 'CUSTOMER') {
     return matchesClientRecord(recordData, user, { allowNameFallback: hasUniqueCustomerName(user) });
@@ -274,12 +338,6 @@ export function checkResourceAccess(
 
     const userNames = [user.name, user.username].map(normalizeClientMatchValue).filter(Boolean);
     return [recordData.partner].some(name => userNames.includes(normalizeClientMatchValue(name)));
-  }
-
-  if (dataScope === 'BRANCH') {
-    const userBranch = normalizeClientMatchValue(user.branch);
-    const recordBranch = normalizeClientMatchValue(recordData.branch);
-    return Boolean(userBranch && recordBranch && userBranch === recordBranch);
   }
 
   if (dataScope === 'ASSIGNED') {

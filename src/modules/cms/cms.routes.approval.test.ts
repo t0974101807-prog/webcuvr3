@@ -21,21 +21,34 @@ const [{ default: db }, { default: cmsRouter }, { config }] = await Promise.all(
   import("./cms.routes"),
   import("../../config/env"),
 ]);
+(db as any).isSyncingFromFirestore = true;
 
-function createAuthToken(username: string, name: string, role: string) {
+function createAuthToken(username: string, name: string, role: string, accountType = "INTERNAL") {
   const result = db.prepare(`
     INSERT INTO users (username, password, name, role, account_type)
-    VALUES (?, 'unused-test-hash', ?, ?, 'INTERNAL')
-  `).run(username, name, role);
+    VALUES (?, 'unused-test-hash', ?, ?, ?)
+  `).run(username, name, role, accountType);
   const id = Number(result.lastInsertRowid);
   const sid = randomBytes(16).toString("hex");
   db.prepare("INSERT INTO account_login_sessions (user_id, session_id, expires_at) VALUES (?, ?, ?)")
     .run(id, sid, Date.now() + 60_000);
-  return jwt.sign({ id, username, name, role, account_type: "INTERNAL", sid }, config.SESSION_SECRET);
+  return jwt.sign({ id, username, name, role, account_type: accountType, sid }, config.SESSION_SECRET);
 }
 
 const adminToken = createAuthToken("staging-cms-admin", "Staging CMS Admin", "admin");
 const editorToken = createAuthToken("staging-cms-editor", "Staging CMS Editor", "editor");
+const managerToken = createAuthToken("staging-cms-manager", "Staging CMS Manager", "manager");
+const externalAdminToken = createAuthToken("staging-cms-external-admin", "Staging CMS External Admin", "admin", "CUSTOMER");
+const managerId = (db.prepare("SELECT id FROM users WHERE username = ?").get("staging-cms-manager") as { id: number }).id;
+const externalAdminId = (db.prepare("SELECT id FROM users WHERE username = ?").get("staging-cms-external-admin") as { id: number }).id;
+const otherEmployeeId = Number(db.prepare(`
+  INSERT INTO users (username, password, name, role, account_type)
+  VALUES ('staging-cms-other-employee', 'unused-test-hash', 'Staging CMS Other Employee', 'lawyer', 'INTERNAL')
+`).run().lastInsertRowid);
+db.prepare("INSERT INTO attendance (user_id, staff_name, date, status) VALUES (?, ?, ?, ?)")
+  .run(managerId, "Staging CMS Manager", "2026-11-03", "present");
+db.prepare("INSERT INTO attendance (user_id, staff_name, date, status) VALUES (?, ?, ?, ?)")
+  .run(otherEmployeeId, "Staging CMS Other Employee", "2026-11-03", "present");
 db.prepare("INSERT OR REPLACE INTO role_permissions (role, manageWeb) VALUES ('editor', 1)").run();
 
 const app = express();
@@ -83,6 +96,25 @@ test("revoked session cookies fall back to public approved services", async () =
   db.prepare("INSERT INTO services (title, is_approved) VALUES (?, 0)").run(marker);
   const response = await fetch(`${baseUrl}/api/services`, {
     headers: { "x-test-session": "revoked" },
+  });
+
+  test("attendance reads honor internal account type and employee scope", async () => {
+    const ownResponse = await fetch(`${baseUrl}/api/attendance`, {
+      headers: { authorization: `Bearer ${managerToken}` },
+    });
+    const ownRows = await ownResponse.json() as Array<{ user_id: number; staff_name: string }>;
+    assert.equal(ownResponse.status, 200);
+    assert.deepEqual(ownRows.map(row => row.user_id), [managerId]);
+
+    const otherResponse = await fetch(`${baseUrl}/api/attendance?userId=${otherEmployeeId}`, {
+      headers: { authorization: `Bearer ${managerToken}` },
+    });
+    assert.equal(otherResponse.status, 403);
+
+    const externalResponse = await fetch(`${baseUrl}/api/attendance`, {
+      headers: { authorization: `Bearer ${externalAdminToken}` },
+    });
+    assert.equal(externalResponse.status, 403);
   });
   const rows = await response.json();
 
@@ -152,6 +184,29 @@ test("public subdivision limits list excludes unapproved entries", async () => {
   await assertUnapprovedContentIsHidden("subdivision-limits", () => {
     db.prepare("INSERT INTO subdivision_limits (province_name, is_approved) VALUES (?, 0)").run("CMS_APPROVAL_SENTINEL_subdivision_limits");
   }, "subdivision_limits");
+});
+
+test("land-document AI query requires authentication across CMS mounts", async () => {
+  const body = JSON.stringify({ province_name: "CMS_EMPTY_TEST_PROVINCE", query: "Có tài liệu nào không?" });
+  for (const route of ["query-land-document", "cms/query-land-document"]) {
+    const anonymous = await fetch(`${baseUrl}/api/${route}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    });
+    assert.equal(anonymous.status, 401, `${route} must reject anonymous requests`);
+
+    const authenticated = await fetch(`${baseUrl}/api/${route}`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${externalAdminToken}`,
+        "content-type": "application/json",
+      },
+      body,
+    });
+    assert.equal(authenticated.status, 200, `${route} must allow authenticated users`);
+    assert.equal((await authenticated.json()).success, true);
+  }
 });
 
 test("CMS draft creation, approval, and publication flow is end-to-end", async () => {

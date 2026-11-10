@@ -34,6 +34,7 @@ export const ERPMeetingRoomModals = lazy(() => import("./ERPMeetingRoomModals"))
 export const QRProfileManager = lazy(() => import("../QRProfileManager"));
 export const LegalDocumentsManager = lazy(() => import("../LegalDocumentsManager"));
 export const DocumentRegistryModule = lazy(() => import("../DocumentRegistryModule"));
+export const DataAnalysisTool = lazy(() => import("../DataAnalysisTool"));
 export const ToolsPage = lazy(() => import("../ToolsPage"));
 export const SupervisionDashboard = lazy(() => import("../SupervisionDashboard"));
 export const ExecutiveDashboard = lazy(() => import("../ExecutiveDashboard"));

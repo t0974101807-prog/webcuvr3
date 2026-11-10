@@ -9,8 +9,9 @@ import helmet from "helmet";
 import hpp from "hpp";
 import xss from "xss-clean";
 import compression from "compression";
+import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
+import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { config } from "./config/env";
-import { createServer } from "http";
 import { Server } from "socket.io";
 import db from "./db/database";
 import { getFirestoreSyncStatus, retryFirestoreSync, startRealTimeSync, stopRealTimeSync, syncFromFirestore } from "./db/firestore-sync";
@@ -19,11 +20,12 @@ import { getHealthInfoStatus } from "./modules/system/healthInfoStatus";
 import { mqttTransport } from "./modules/iot/mqttTransport";
 import { runMigration } from "./db/migration";
 import { RequestTracker } from "./middleware/RequestTracker";
+import { activityLogMiddleware } from "./middleware/activityLog.middleware";
 import MemoryMonitor from "./services/MemoryMonitor";
 import { DatabaseManager } from "./db/DatabaseManager";
 import { checkResourceAccess } from "./middleware/auth";
 import { isInternalAccount } from "./utils/accountType";
-import { canJoinLiveChatRoom } from "./modules/contact/liveChatCapability";
+import { canAccountAccessLiveChat, canJoinLiveChatRoom, canViewLiveChatOverview } from "./modules/contact/liveChatCapability";
 import { canAccessChatChannel, canJoinChatIdentity } from "./modules/contact/chatSocketAccess";
 import { canViewAuditLogs } from "./modules/cases/auditLogAccess";
 
@@ -32,13 +34,18 @@ import authRoutes from "./modules/auth/auth.routes";
 import { AuthService } from "./modules/auth/auth.service";
 import usersRoutes from "./modules/users/users.routes";
 import clientsRoutes from "./modules/clients/clients.routes";
+import crmRoutes from "./modules/crm/crm.routes";
 import casesRoutes from "./modules/cases/cases.routes";
+import caseFeedbackRoutes from "./modules/cases/caseFeedback.routes";
 import caseAssignmentRoutes from "./modules/cases/caseAssignment.routes";
 import documentsRoutes from "./modules/documents/documents.routes";
 import cmsRoutes from "./modules/cms/cms.routes";
 import payrollRoutes from "./modules/payroll/payroll.routes";
 import contactRoutes from "./modules/contact/contact.routes";
 import aiRoutes from "./modules/ai/ai.routes";
+import hermesRoutes from "./modules/ai/hermes.routes";
+import frameworkAgentsRoutes from "./modules/ai/framework-agents.routes";
+import { startHermesReportScheduler } from "./modules/ai/hermes.scheduler";
 import permissionsRoutes from "./modules/permissions/permissions.routes";
 import legalDocumentsRoutes from "./modules/legal_documents/legal_documents.routes";
 import systemRoutes from "./modules/system/system.routes";
@@ -62,6 +69,8 @@ import { startEventReminderScheduler } from "./services/EventReminderScheduler";
 import { isPublicUploadPath, NAS_STORAGE_PATH } from "./utils/file";
 import { isAllowedCorsOrigin } from "./config/cors";
 import { getLocalOriginRedirect } from "./config/localOrigin";
+import { getServerPorts } from "./config/serverPorts";
+import { attachSharedServerListener } from "./server/sharedHttpListener";
 
 const app = express();
 let initializationState: "initializing" | "ready" | "degraded" | "failed" = "initializing";
@@ -76,11 +85,25 @@ const credentialedCors = {
   },
   credentials: true
 };
-const httpServer = createServer(app);
+const httpsKeyPath = process.env.HTTPS_KEY_PATH?.trim();
+const httpsCertPath = process.env.HTTPS_CERT_PATH?.trim();
+if (Boolean(httpsKeyPath) !== Boolean(httpsCertPath)) {
+  throw new Error("HTTPS_KEY_PATH and HTTPS_CERT_PATH must be configured together.");
+}
+const httpsOptions = httpsKeyPath && httpsCertPath
+  ? { key: fs.readFileSync(httpsKeyPath), cert: fs.readFileSync(httpsCertPath) }
+  : undefined;
+const createApplicationServer = () => httpsOptions
+  ? createHttpsServer(httpsOptions, app)
+  : createHttpServer(app);
+const httpServer = createApplicationServer();
 const io = new Server(httpServer, {
   cors: credentialedCors,
   maxHttpBufferSize: 1e6
 });
+const listenPorts = getServerPorts(config.PORT, process.env.DEV_PORTS, config.NODE_ENV !== "production");
+const httpServers = new Map<number, HttpServer | HttpsServer>([[config.PORT, httpServer]]);
+const socketEngines = new Set([io.engine]);
 io.use((socket, next) => {
   const origin = socket.handshake.headers.origin;
   if (!isAllowedCorsOrigin(origin, config.CORS_ORIGINS, allowLocalhostCorsAliases)) {
@@ -102,6 +125,7 @@ app.set("io", io);
 setPaymentSocketServer(io);
 TrashService.setSocketServer(io);
 startEventReminderScheduler(io);
+startHermesReportScheduler();
 startMeetingAppointmentScheduler(io);
 
 const firestoreCmsTables = new Set([
@@ -185,9 +209,9 @@ domainRecordEvents.on("changed", (change) => {
 
 const PORT = config.PORT;
 const localCanonicalOrigin = process.env.LOCAL_CANONICAL_ORIGIN;
-if (config.NODE_ENV !== "production" && localCanonicalOrigin === `http://localhost:${PORT}`) {
+if (config.NODE_ENV !== "production" && localCanonicalOrigin === `${httpsOptions ? "https" : "http"}://localhost:${PORT}`) {
   app.use((req, res, next) => {
-    const redirect = getLocalOriginRedirect(req.get("host"), req.originalUrl, PORT);
+    const redirect = getLocalOriginRedirect(req.get("host"), req.originalUrl, listenPorts, httpsOptions ? "https" : "http");
     if (redirect) return res.redirect(308, redirect);
     return next();
   });
@@ -320,6 +344,8 @@ const aiRequestLimiter = rateLimit({
 app.use("/api/payment", paymentLimiter);
 app.use("/api", apiLimiter);
 app.use("/api/ai/ask", aiRequestLimiter);
+app.use("/api/ai/hermes/ask", aiRequestLimiter);
+app.use("/api/ai/framework-agents/ask", aiRequestLimiter);
 app.use("/public-ai/ask", aiRequestLimiter);
 app.use("/api/cms/query-land-document", aiRequestLimiter);
 
@@ -341,7 +367,7 @@ const sessionMiddleware = session({
     httpOnly: true, 
     maxAge: 86400000,
     sameSite: isProduction ? 'none' : 'lax',
-    secure: isProduction
+    secure: isProduction || Boolean(httpsOptions)
   }
 });
 app.use("/api", sessionMiddleware);
@@ -399,6 +425,8 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
+app.use("/api", activityLogMiddleware);
+
 app.get("/api/test", (req, res) => res.json({ test: "ok" }));
 
 app.post("/api/logs", (req, res) => {
@@ -410,11 +438,15 @@ app.post("/api/logs", (req, res) => {
 });
 
 /* ROUTES */
+app.use("/api/ai/hermes", hermesRoutes);
+app.use("/api/ai/framework-agents", frameworkAgentsRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api", authRoutes);
 app.use("/api", usersRoutes);
 app.use("/api", clientsRoutes);
+app.use("/api", crmRoutes);
+app.use("/api", caseFeedbackRoutes);
 app.use("/api", casesRoutes);
 app.use("/api/case-assignments", caseAssignmentRoutes);
 app.use("/api", documentsRoutes);
@@ -524,11 +556,12 @@ io.on("connection", (socket) => {
   const getAccessibleChatChannel = (user: any, channelId: unknown) => {
     const id = Number(channelId);
     if (!Number.isSafeInteger(id) || id <= 0) return null;
-    const channel = db.prepare("SELECT id, is_private, created_by, is_deleted FROM chat_channels WHERE id = ?").get(id) as any;
+    const channel = db.prepare("SELECT id, is_private, created_by, is_deleted, case_id FROM chat_channels WHERE id = ?").get(id) as any;
     if (!channel) return null;
     const membership = db.prepare("SELECT 1 AS member FROM chat_channel_members WHERE channel_id = ? AND user_id = ?")
       .get(id, user.id);
-    return canAccessChatChannel(user, channel, Boolean(membership)) ? channel : null;
+    return canAccessChatChannel(user, channel, Boolean(membership), (account, caseId) =>
+      checkResourceAccess(account, "record", caseId)) ? channel : null;
   };
 
   // Visitor rooms require an account-owner check or a signed anonymous-chat capability.
@@ -543,7 +576,12 @@ io.on("connection", (socket) => {
 
   // Admin joins the admin room to listen for all incoming chats
   socket.on("join_admin", () => {
-    if (!requireInternalSocketUser()) return;
+    const user = requireInternalSocketUser();
+    if (!user) return;
+    if (!canViewLiveChatOverview(user)) {
+      socket.emit("socket_authorization_error", { message: "Bạn không có quyền xem danh sách cuộc trò chuyện." });
+      return;
+    }
     socket.join("admins");
   });
 
@@ -576,7 +614,14 @@ io.on("connection", (socket) => {
       socket.emit("socket_authorization_error", { message: "Không có quyền gửi tin trong cuộc trò chuyện này." });
       return;
     }
-    if (data.senderType === "admin" && !requireInternalSocketUser()) return;
+    if (data.senderType === "admin") {
+      const user = requireInternalSocketUser();
+      if (!user) return;
+      if (!canAccountAccessLiveChat(user, visitorId)) {
+        socket.emit("socket_authorization_error", { message: "Bạn không có quyền gửi tin trong cuộc trò chuyện này." });
+        return;
+      }
+    }
 
     // 1. Save to DB
     const created_at = new Date().toISOString();
@@ -600,7 +645,12 @@ io.on("connection", (socket) => {
   });
 
   socket.on("mark_read", (visitorId: string) => {
-    if (!requireInternalSocketUser()) return;
+    const user = requireInternalSocketUser();
+    if (!user) return;
+    if (!canAccountAccessLiveChat(user, visitorId)) {
+      socket.emit("socket_authorization_error", { message: "Bạn không có quyền cập nhật cuộc trò chuyện này." });
+      return;
+    }
     try {
       db.prepare("UPDATE live_messages SET is_read = 1 WHERE visitor_id = ? AND sender_type = 'visitor'").run(visitorId);
       io.to("admins").emit("messages_read", { visitorId });
@@ -613,7 +663,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("join_record", (recordId: string) => {
-    const user = requireSocketUser();
+    const user = requireInternalSocketUser();
     if (!user || !checkResourceAccess(user, "record", String(recordId))) return;
     socket.join(`record_${recordId}`);
   });
@@ -626,7 +676,7 @@ io.on("connection", (socket) => {
     fileUrl?: string;
     fileName?: string;
   }) => {
-    const user = requireSocketUser();
+    const user = requireInternalSocketUser();
     if (!user || !checkResourceAccess(user, "record", String(data.recordId))) return;
 
     const senderName = user.name || user.username || "Unknown";
@@ -656,7 +706,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("mark_internal_messages_read", (data: { recordId: string }) => {
-    const user = requireSocketUser();
+    const user = requireInternalSocketUser();
     if (!user || !checkResourceAccess(user, "record", String(data.recordId))) return;
     try {
       db.prepare("UPDATE record_messages SET is_read = 1 WHERE record_id = ?").run(data.recordId);
@@ -786,14 +836,26 @@ async function startServer() {
   if (config.NODE_ENV !== "production") {
     try {
       const { createServer: createViteServer } = await import("vite");
-      const vite = await createViteServer({
-        server: { 
-          middlewareMode: true,
-          // Reuse the application's HTTP server for Vite HMR instead of binding a second socket.
-          hmr: { server: httpServer }
-        },
-        appType: "spa",
-      });
+      const previousIntegratedViteMode = process.env.LEGALOS_VITE_MIDDLEWARE;
+      process.env.LEGALOS_VITE_MIDDLEWARE = "true";
+      const vite = await (async () => {
+        try {
+          return await createViteServer({
+            server: {
+              middlewareMode: true,
+              // Reuse the application's HTTP server for HMR and direct alias-port clients to it.
+              hmr: { server: httpServer, clientPort: PORT }
+            },
+            appType: "spa",
+          });
+        } finally {
+          if (previousIntegratedViteMode === undefined) {
+            delete process.env.LEGALOS_VITE_MIDDLEWARE;
+          } else {
+            process.env.LEGALOS_VITE_MIDDLEWARE = previousIntegratedViteMode;
+          }
+        }
+      })();
       app.use(vite.middlewares);
 
       const fs = await import("fs");
@@ -830,15 +892,23 @@ async function startServer() {
     });
   }
 
-  // Use httpServer instead of app to enable WebSockets
-  httpServer.on("error", (e: NodeJS.ErrnoException) => {
-    if (e.code === "EADDRINUSE") {
-      console.error(`Port ${PORT} is already in use. Exiting to allow restart...`);
+  for (const port of listenPorts) {
+    if (port === PORT) continue;
+    const { server, engine } = attachSharedServerListener(app, io, sessionMiddleware, httpsOptions);
+    httpServers.set(port, server);
+    socketEngines.add(engine);
+  }
+
+  for (const [port, server] of httpServers) {
+    server.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code === "EADDRINUSE") {
+        console.error(`Port ${port} is already in use; unable to start all configured application ports.`);
+      } else {
+        console.error(`HTTP listener failed on port ${port}:`, error);
+      }
       process.exit(1);
-    } else {
-      console.error("Server error:", e);
-    }
-  });
+    });
+  }
 
   const backgroundIntervals: NodeJS.Timeout[] = [];
   let shutdownStarted = false;
@@ -870,8 +940,24 @@ async function startServer() {
       process.exit(1);
     }, 5000);
 
-    io.close(() => {
-      void mqttShutdown.finally(() => {
+    io.close((socketCloseError) => {
+      if (socketCloseError) {
+        console.error("[Shutdown Service] Failed to close the active Socket.IO listener:", socketCloseError);
+      }
+      const activeEngine = io.engine;
+      const activeHttpServer = io.httpServer;
+      const closeOtherListeners = async () => {
+        for (const engine of socketEngines) {
+          if (engine !== activeEngine) engine.close();
+        }
+        await Promise.all([...httpServers.values()]
+          .filter((server) => server !== activeHttpServer && server.listening)
+          .map((server) => new Promise<void>((resolve, reject) => {
+            server.close((error) => error ? reject(error) : resolve());
+          })));
+      };
+
+      void Promise.all([mqttShutdown, closeOtherListeners()]).then(() => {
         clearTimeout(forceExitTimer);
         try {
           db.close();
@@ -881,6 +967,10 @@ async function startServer() {
         DatabaseManager.closeAll();
         console.log("[Shutdown Service] HTTP server, sockets, MQTT transport, and databases closed successfully. Exiting process.");
         process.exit(0);
+      }).catch((error) => {
+        clearTimeout(forceExitTimer);
+        console.error("[Shutdown Service] Failed to close all application listeners:", error);
+        process.exit(1);
       });
     });
   };
@@ -888,11 +978,14 @@ async function startServer() {
   process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
   process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 
-  httpServer.listen(PORT, config.HOST, () => {
+  for (const [port, server] of httpServers) {
+    server.listen(port, config.HOST, () => {
     const browserHost = config.NODE_ENV !== "production" && ["0.0.0.0", "::"].includes(config.HOST)
       ? "localhost"
       : config.HOST;
-    console.log(`LAW FIRM ERP AI RUNNING ON HTTP://${browserHost}:${PORT}`);
+    console.log(`LAW FIRM ERP AI RUNNING ON ${httpsOptions ? "HTTPS" : "HTTP"}://${browserHost}:${port}`);
+    if (port !== PORT) return;
+
     if (mqttTransport.getStatus().configured) {
       mqttTransport.start()
         .then((status) => console.log(`[IoT MQTT] Broker transport state: ${status.state}`))
@@ -960,8 +1053,9 @@ async function startServer() {
     } catch (err: any) {
       console.error("CRITICAL ERROR: Failed to initialize MemoryMonitor:", err.message);
       process.exit(1);
-    }
-  });
+    };
+    });
+  }
 }
 
 if (process.env.WORKER_MODE === "true") {

@@ -28,6 +28,37 @@ const db = openSqliteDatabase(dbPath, [
 db.exec(`
   CREATE TABLE IF NOT EXISTS employees(id TEXT, name TEXT, position TEXT, salary INTEGER, dependents INTEGER);
   CREATE TABLE IF NOT EXISTS clients(id TEXT, name TEXT, phone TEXT);
+  CREATE TABLE IF NOT EXISTS crm_leads (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    organization TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    service_interest TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    stage TEXT NOT NULL DEFAULT 'new',
+    owner_id INTEGER NOT NULL,
+    next_follow_up_at TEXT,
+    converted_entity_type TEXT,
+    converted_entity_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_crm_leads_owner_stage_updated
+    ON crm_leads(owner_id, stage, updated_at DESC);
+  CREATE TABLE IF NOT EXISTS crm_activities (
+    id TEXT PRIMARY KEY,
+    lead_id TEXT NOT NULL REFERENCES crm_leads(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    occurred_at TEXT NOT NULL,
+    created_by INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_crm_activities_lead_created
+    ON crm_activities(lead_id, created_at DESC);
   CREATE TABLE IF NOT EXISTS cases(id TEXT, name TEXT, client TEXT, fee INTEGER);
   CREATE TABLE IF NOT EXISTS splits(case_id TEXT, employee_id TEXT, percent INTEGER);
   CREATE TABLE IF NOT EXISTS payrolls(employee_id TEXT, gross INTEGER, insurance INTEGER, tax INTEGER, net INTEGER);
@@ -193,6 +224,32 @@ db.exec(`
     case_code TEXT,
     updated_at TEXT
   );
+  CREATE TABLE IF NOT EXISTS event_work_reports (
+    id TEXT PRIMARY KEY,
+    event_id TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    schedule_start_at TEXT NOT NULL,
+    report TEXT NOT NULL,
+    submitted_at TEXT NOT NULL,
+    UNIQUE (event_id, user_id, schedule_start_at)
+  );
+  CREATE TABLE IF NOT EXISTS event_report_unlock_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id TEXT NOT NULL,
+    user_id INTEGER NOT NULL,
+    schedule_start_at TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    requested_at TEXT NOT NULL,
+    reviewed_by_id INTEGER,
+    reviewed_by_name TEXT,
+    reviewed_at TEXT,
+    review_feedback TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX IF NOT EXISTS idx_event_report_unlock_requests_status
+    ON event_report_unlock_requests(status, requested_at);
+  CREATE INDEX IF NOT EXISTS idx_event_report_unlock_requests_event_user
+    ON event_report_unlock_requests(event_id, user_id, schedule_start_at, id DESC);
   CREATE TABLE IF NOT EXISTS system_notifications (
     id TEXT PRIMARY KEY,
     title TEXT,
@@ -274,6 +331,18 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   CREATE INDEX IF NOT EXISTS idx_account_login_sessions_expiry ON account_login_sessions(expires_at);
+  CREATE TABLE IF NOT EXISTS device_login_challenges (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    device_hash TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    used_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_device_login_challenges_user_created
+    ON device_login_challenges(user_id, created_at);
   CREATE TABLE IF NOT EXISTS legal_documents(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT,
@@ -338,6 +407,23 @@ db.exec(`
     key TEXT UNIQUE,
     value TEXT
   );
+  CREATE TABLE IF NOT EXISTS feature_requests (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    priority TEXT NOT NULL CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
+    status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'accepted', 'in_progress', 'shipped', 'declined')),
+    planned_version TEXT NOT NULL DEFAULT '',
+    review_note TEXT NOT NULL DEFAULT '',
+    created_by_id INTEGER NOT NULL,
+    created_by_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_by_id INTEGER NOT NULL,
+    updated_by_name TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_feature_requests_status_updated
+    ON feature_requests(status, updated_at DESC);
 
   CREATE TABLE IF NOT EXISTS ai_providers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -967,6 +1053,11 @@ if (!systemEventColumns.some(column => column.name === "case_id")) {
 }
 if (!systemEventColumns.some(column => column.name === "case_code")) {
   db.exec("ALTER TABLE system_events ADD COLUMN case_code TEXT");
+}
+
+const deviceLoginChallengeColumns = db.pragma("table_info(device_login_challenges)") as { name: string }[];
+if (!deviceLoginChallengeColumns.some(column => column.name === "used_at")) {
+  db.exec("ALTER TABLE device_login_challenges ADD COLUMN used_at INTEGER");
 }
 
 // Add custom commission rate columns to users table
@@ -1899,13 +1990,8 @@ const seedData = () => {
 
   // Do not seed evaluations and monthly payrolls for deleted simulated users
 
-  // Clear any existing Buddhist or religious documents, and enforce clean seeding for pure legal documents
-  db.prepare("DELETE FROM legal_documents WHERE title LIKE '%Phật giáo%' OR title LIKE '%Tăng sự%' OR category LIKE '%Phật giáo%' OR category = 'Tôn giáo & Phật giáo'").run();
-
   const legalDocsCount = db.prepare("SELECT COUNT(*) as count FROM legal_documents").get() as { count: number };
-  if (legalDocsCount.count < 10) {
-    db.prepare("DELETE FROM legal_documents").run();
-    
+  if (legalDocsCount.count === 0 && process.env.SEED_DEMO_LEGAL_DOCUMENTS === "true") {
     const insertDoc = db.prepare(`
       INSERT INTO legal_documents (title, document_number, issue_date, effective_date, agency, signer, content, status, summary, category, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2452,6 +2538,9 @@ const SYNCED_TABLES = [
   "contact_settings",
   "attendance",
   "report_unlock_requests",
+  "system_events",
+  "event_work_reports",
+  "event_report_unlock_requests",
   "land_prices",
   "subdivision_limits",
   "land_documents",

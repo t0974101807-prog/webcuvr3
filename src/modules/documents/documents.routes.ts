@@ -1,7 +1,6 @@
 import { Router } from "express";
-import { GoogleGenAI } from "@google/genai";
 import { auth, checkResourceAccess, getAccountType, requirePermission, requireResourceAccess } from "../../middleware/auth";
-import { getConfiguredGeminiProvider } from "../ai/ai.routes";
+import { generateConfiguredAiContent } from "../ai/ai.routes";
 import { mapRoleToDb } from "../../utils/role";
 import { upload } from "../../middleware/upload";
 import db from "../../db/database";
@@ -23,7 +22,7 @@ router.get("/signed-documents", auth, (req: any, res: any) => {
     if (!isExternal) {
       const role = mapRoleToDb(user?.role);
       const permission = db.prepare("SELECT manageLegalDocs FROM role_permissions WHERE role = ?").get(role) as { manageLegalDocs?: number } | undefined;
-      if (!permission?.manageLegalDocs && !["admin", "director", "deputyDirector"].includes(role)) {
+      if (!permission?.manageLegalDocs && role !== "admin") {
         return res.status(403).json({ error: "document management permission required" });
       }
     }
@@ -46,49 +45,10 @@ router.get("/signed-documents", auth, (req: any, res: any) => {
   }
 });
 
-router.post("/signed-documents", auth, (req: any, res: any) => {
-  try {
-    const user = req.user || req.session?.user;
-    const payload = req.body || {};
-    const isExternal = getAccountType(user) !== "INTERNAL";
-    const ownClientId = String(user?.username || `client_${user?.id || ""}`);
-    const clientId = isExternal ? ownClientId : String(payload.clientId || "");
-
-    if (!isExternal) {
-      const role = mapRoleToDb(user?.role);
-      const permission = db.prepare("SELECT manageLegalDocs FROM role_permissions WHERE role = ?").get(role) as { manageLegalDocs?: number } | undefined;
-      if (!permission?.manageLegalDocs && !["admin", "director", "deputyDirector"].includes(role)) {
-        return res.status(403).json({ error: "document management permission required" });
-      }
-    }
-
-    if (!clientId || !payload.id || !payload.signedUrl) {
-      return res.status(400).json({ error: "Missing signed document data" });
-    }
-
-    db.prepare(`
-      INSERT OR REPLACE INTO signed_documents (
-        id, client_id, client_name, template_id, document_title,
-        document_code, signed_url, signed_at, ink_color, method, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      String(payload.id),
-      clientId,
-      payload.clientName || user?.name || "",
-      payload.templateId || "",
-      payload.documentTitle || "",
-      payload.documentCode || "",
-      payload.signedUrl,
-      payload.signedAt || new Date().toISOString(),
-      payload.inkColor || "",
-      payload.method || "type",
-      new Date().toISOString(),
-    );
-
-    res.json({ success: true, id: payload.id });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || "Failed to save signed document" });
-  }
+router.post("/signed-documents", auth, (_req: any, res: any) => {
+  res.status(503).json({
+    error: "Digital signature verification is not configured; signed documents cannot be created.",
+  });
 });
 
 
@@ -111,9 +71,12 @@ router.post("/upload", auth, upload.any(), async (req: any, res: any) => {
   
     return res.json({ success: true, fileId: id, fileUrl: `/api/files/download/${id}` });
   } else {
+    if (getAccountType(req.user || req.session?.user) !== "INTERNAL") {
+      return res.status(403).json({ error: "Chỉ tài khoản nội bộ được tải tệp hệ thống." });
+    }
     const role = mapRoleToDb(req.user?.role || req.session?.user?.role);
     const permission = db.prepare("SELECT manageWeb FROM role_permissions WHERE role = ?").get(role) as any;
-    if (!permission?.manageWeb && !["admin", "director", "deputyDirector"].includes(role)) {
+    if (!permission?.manageWeb && role !== "admin") {
       return res.status(403).json({ error: "Bạn không có quyền tải tệp hệ thống." });
     }
     // Generic CMS/Image Upload Logic
@@ -270,24 +233,14 @@ router.post("/documents/ai/ask", auth, async (req: any, res: any) => {
     let context = "";
     rows.forEach(r => context += (r.content || "") + "\n");
 
-    const apiKey = getConfiguredGeminiProvider()?.api_key || process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({ error: "Chưa cấu hình GEMINI_API_KEY trên máy chủ." });
-    }
-
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
-    });
-
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: `Bối cảnh hồ sơ vụ án:\n${context.slice(0, 10000)}\n\nCâu hỏi: ${question}\nTrả lời chính xác, ngắn gọn bằng tiếng Việt.`,
-    });
+    const response = await generateConfiguredAiContent(
+      `Bối cảnh hồ sơ vụ án:\n${context.slice(0, 10000)}\n\nCâu hỏi: ${question}\nTrả lời chính xác, ngắn gọn bằng tiếng Việt.`,
+      { systemInstruction: "Bạn là trợ lý pháp lý. Chỉ sử dụng nội dung hồ sơ được cung cấp để trả lời." },
+    );
 
     res.json({ answer: response.text });
   } catch (err: any) {
-    res.status(500).json({ error: err.message || "Lỗi khi xử lý bằng Gemini AI." });
+    res.status(500).json({ error: err.message || "Lỗi khi xử lý bằng AI." });
   }
 });
 
@@ -318,24 +271,14 @@ router.post("/ai/summary", auth, async (req: any, res: any) => {
     let context = "";
     rows.forEach(r => context += (r.content || "") + "\n");
 
-    const apiKey = getConfiguredGeminiProvider()?.api_key || process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      return res.status(500).json({ error: "Chưa cấu hình GEMINI_API_KEY trên máy chủ." });
-    }
-
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
-    });
-
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: `Tóm tắt chi tiết các điểm mấu chốt của hồ sơ vụ án sau đây bằng tiếng Việt:\n\n${context.slice(0, 15000)}`,
-    });
+    const response = await generateConfiguredAiContent(
+      `Tóm tắt chi tiết các điểm mấu chốt của hồ sơ vụ án sau đây bằng tiếng Việt:\n\n${context.slice(0, 15000)}`,
+      { systemInstruction: "Bạn là trợ lý pháp lý. Hãy tóm tắt chính xác, khách quan và không thêm dữ kiện ngoài hồ sơ." },
+    );
 
     res.json({ summary: response.text });
   } catch (err: any) {
-    res.status(500).json({ error: err.message || "Lỗi tóm tắt bằng Gemini AI." });
+    res.status(500).json({ error: err.message || "Lỗi tóm tắt bằng AI." });
   }
 });
 

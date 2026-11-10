@@ -18,6 +18,9 @@ import {
   hasMalformedBinaryAiAttachments,
 } from "./aiProviderSupport";
 import { getAiProviderDefaults, isConfigurableAiProviderType } from "../../utils/aiProviderModels";
+import { getEnvironmentAiProviders } from "./aiEnvironmentProviders";
+import { logMcpAudit } from "../iot/mcp.server";
+import { OpenMausBotMcpError, openMausBotMcpService } from "./openMausBotMcp";
 import {
   canExecuteAiMutation,
   canReadAiDataTool,
@@ -27,6 +30,32 @@ import {
 
 const router = Router();
 const PROVIDER_TEST_TIMEOUT_MS = 30_000;
+const NVIDIA_PROVIDER_TEST_TIMEOUT_MS = 90_000;
+
+function getOpenMausBotActor(req: any) {
+  const actor = req.user || req.session?.user;
+  return {
+    actor,
+    email: actor?.email || actor?.username || String(actor?.id || ""),
+  };
+}
+
+function respondOpenMausBotError(res: any, error: unknown) {
+  if (error instanceof OpenMausBotMcpError) {
+    return res.status(error.statusCode).json({
+      success: false,
+      code: error.code,
+      error: error.message,
+    });
+  }
+
+  console.error("[OpenMausBot MCP] Request failed:", error);
+  return res.status(502).json({
+    success: false,
+    code: "MCP_REQUEST_FAILED",
+    error: "OpenMausBot MCP request failed. Check the server logs and connection status.",
+  });
+}
 
 function serializeAiProvider(provider: Record<string, any>) {
   return {
@@ -36,7 +65,7 @@ function serializeAiProvider(provider: Record<string, any>) {
   };
 }
 
-router.get("/status", async (_req, res) => {
+router.get("/status", auth, async (_req, res) => {
   const runtime = getAiRuntimeStatus();
   let ollama: { state: "online" | "offline"; url: string; models?: string[] } = {
     state: "offline",
@@ -61,6 +90,99 @@ router.get("/status", async (_req, res) => {
   }
 
   res.json({ success: true, ...runtime, ollama });
+});
+
+router.get("/openmausbot/status", requireRoles("admin", "director"), (_req, res) => {
+  res.json({ success: true, ...openMausBotMcpService.getStatus() });
+});
+
+router.post("/openmausbot/disconnect", requireRoles("admin", "director"), async (_req, res) => {
+  try {
+    await openMausBotMcpService.close();
+    return res.json({ success: true, ...openMausBotMcpService.getStatus() });
+  } catch (error) {
+    return respondOpenMausBotError(res, error);
+  }
+});
+
+router.get("/openmausbot/tools", requireRoles("admin", "director"), async (_req, res) => {
+  try {
+    const tools = await openMausBotMcpService.listTools();
+    return res.json({ success: true, tools });
+  } catch (error) {
+    return respondOpenMausBotError(res, error);
+  }
+});
+
+router.post("/openmausbot/prepare", requireRoles("admin", "director"), async (req, res) => {
+  const { email } = getOpenMausBotActor(req);
+  const { toolName, args } = req.body || {};
+  if (!email || typeof toolName !== "string" || !toolName.trim() ||
+      !args || typeof args !== "object" || Array.isArray(args)) {
+    return res.status(400).json({
+      success: false,
+      code: "INVALID_REQUEST",
+      error: "toolName and an object-valued args field are required.",
+    });
+  }
+
+  try {
+    const confirmation = await openMausBotMcpService.prepareToolCall({
+      actor: email,
+      toolName: toolName.trim(),
+      args,
+    });
+    return res.json({ success: true, ...confirmation });
+  } catch (error) {
+    return respondOpenMausBotError(res, error);
+  }
+});
+
+router.post("/openmausbot/execute", requireRoles("admin", "director"), async (req, res) => {
+  const { email } = getOpenMausBotActor(req);
+  const { toolName, args, confirmationToken } = req.body || {};
+  if (!email || typeof toolName !== "string" || !toolName.trim() ||
+      !args || typeof args !== "object" || Array.isArray(args) ||
+      typeof confirmationToken !== "string" || !confirmationToken) {
+    return res.status(400).json({
+      success: false,
+      code: "INVALID_REQUEST",
+      error: "toolName, object-valued args, and confirmationToken are required.",
+    });
+  }
+
+  try {
+    const result = await openMausBotMcpService.executeToolCall({
+      actor: email,
+      toolName: toolName.trim(),
+      args,
+      confirmationToken,
+    });
+    logMcpAudit(
+      email,
+      "LegalOS-OpenMausBot",
+      `openmausbot:${toolName.trim()}`,
+      null,
+      JSON.stringify({ argumentKeys: Object.keys(args) }),
+      JSON.stringify({ success: true }),
+      true,
+    );
+    return res.json({ success: true, result });
+  } catch (error) {
+    logMcpAudit(
+      email,
+      "LegalOS-OpenMausBot",
+      `openmausbot:${toolName.trim()}`,
+      null,
+      JSON.stringify({ argumentKeys: Object.keys(args) }),
+      JSON.stringify({
+        success: false,
+        code: error instanceof OpenMausBotMcpError ? error.code : "MCP_REQUEST_FAILED",
+      }),
+      false,
+    );
+    return respondOpenMausBotError(res, error);
+  }
 });
 
 // ================= AI AGENT MEMORY ENGINE (TencentDB / Mem0) REST API =================
@@ -346,7 +468,7 @@ try {
     insertP.run("Anthropic Claude", "claude", "", "https://api.anthropic.com/v1", "claude-3-5-sonnet-20241022", "summary", 0.2, 4096, 0, now);
     insertP.run("DeepSeek AI", "deepseek", "", "https://api.deepseek.com/v1", "deepseek-chat", "legal_search", 0.1, 4096, 0, now);
     insertP.run("OpenRouter Gateway", "openrouter", "", "https://openrouter.ai/api/v1", "google/gemini-2.5-flash", "all", 0.2, 4096, 0, now);
-    insertP.run("Ollama Local GPU", "ollama", "LOCAL_GATEWAY", `${config.OLLAMA_BASE_URL}/v1`, "qwen2.5-coder:32b", "ocr", 0.1, 4096, 0, now);
+    insertP.run("Ollama Local", "ollama", "LOCAL_GATEWAY", `${config.OLLAMA_BASE_URL}/v1`, "qwen2.5-coder:7b", "all", 0.1, 4096, 0, now);
   }
 
   // Migrate only model IDs already known to be invalid; do not rewrite provider-supported or custom IDs.
@@ -872,7 +994,7 @@ router.post("/providers/test", requireRoles("admin", "director"), async (req, re
           max_tokens: isNvidiaGateway ? 64 : 24,
           stream: false
         }),
-        signal: AbortSignal.timeout(PROVIDER_TEST_TIMEOUT_MS)
+        signal: AbortSignal.timeout(isNvidiaGateway ? NVIDIA_PROVIDER_TEST_TIMEOUT_MS : PROVIDER_TEST_TIMEOUT_MS)
       });
       const responseText = await response.text();
       const latency = Date.now() - startTime;
@@ -1121,7 +1243,7 @@ export function getAllCandidateAiProviders(taskType: string = "all", customApiKe
           claude: "claude-3-5-sonnet-20241022",
           deepseek: "deepseek-chat",
           openrouter: "google/gemini-2.5-flash",
-          ollama: "qwen2.5-coder:32b"
+          ollama: "qwen2.5-coder:7b"
         };
         const modelMatchesProvider = pType === "custom" || !configuredModel ||
           (pType === "gemini" && configuredModel.startsWith("gemini-")) ||
@@ -1151,30 +1273,22 @@ export function getAllCandidateAiProviders(taskType: string = "all", customApiKe
     for (const provider of activeProviders) {
       const plainApiKey = decryptSecret(String(provider.api_key || "").trim());
       if (plainApiKey && !candidates.some((candidate) => candidate.api_key === plainApiKey)) {
-        candidates.push({ ...provider, api_key: plainApiKey });
+        const apiUrl = provider.provider_type === "ollama"
+          && /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/v1$/i.test(String(provider.api_url || "").replace(/\/+$/, ""))
+          ? `${config.OLLAMA_BASE_URL}/v1`
+          : provider.api_url;
+        candidates.push({ ...provider, api_key: plainApiKey, api_url: apiUrl });
       }
     }
   } catch (e) {
     console.error("Error fetching ai_providers:", e);
   }
 
-  // Priority 3: Default environment key
-  let defaultKey = process.env.GEMINI_API_KEY;
-  if (defaultKey === 'MY_GEMINI_API_KEY' || defaultKey === 'dummy' || defaultKey === 'your_api_key_here') {
-    defaultKey = undefined;
-  }
-  if (defaultKey && !candidates.some(c => c.api_key === defaultKey)) {
-    candidates.push({
-      id: 999,
-      name: "Default Gemini",
-      provider_type: "gemini",
-      api_key: defaultKey,
-      api_url: "https://generativelanguage.googleapis.com",
-      default_model: "gemini-2.5-flash",
-      temperature: 0.2,
-      max_tokens: 4096,
-      is_active: 1
-    });
+  // Priority 3: Server-side environment credentials are automatic failover candidates.
+  for (const provider of getEnvironmentAiProviders()) {
+    if (!candidates.some((candidate) => candidate.api_key === provider.api_key)) {
+      candidates.push(provider);
+    }
   }
 
   return candidates;
@@ -1199,12 +1313,168 @@ export function getConfiguredGeminiProvider() {
   return getAllCandidateAiProviders("all").find((candidate) => candidate.provider_type === "gemini") || null;
 }
 
+type ConfiguredAiImage = {
+  mimeType: string;
+  data: string;
+};
+
+type ConfiguredAiCompletionOptions = {
+  systemInstruction?: string;
+  jsonMode?: boolean;
+  images?: ConfiguredAiImage[];
+  customApiKey?: string;
+  customProviderType?: string;
+};
+
+export function parseConfiguredAiJson<T>(text: string): T {
+  const normalized = text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "");
+  return JSON.parse(normalized) as T;
+}
+
+export async function generateConfiguredAiContent(
+  prompt: string,
+  options: ConfiguredAiCompletionOptions = {},
+): Promise<{ text: string; providerUsed: string }> {
+  assertAiAvailable();
+  const candidates = getAllCandidateAiProviders("all", options.customApiKey, options.customProviderType);
+  if (candidates.length === 0) {
+    throw new Error("Chưa có nhà cung cấp AI đang hoạt động được cấu hình.");
+  }
+
+  const jsonInstruction = options.jsonMode
+    ? "\nChỉ trả về JSON hợp lệ, không thêm markdown hoặc giải thích bên ngoài JSON."
+    : "";
+  const userPrompt = `${prompt}${jsonInstruction}`;
+  let lastError: unknown;
+
+  for (const provider of candidates) {
+    const providerType = String(provider.provider_type || "").toLowerCase();
+    const model = String(provider.default_model || "").trim();
+
+    try {
+      let text = "";
+
+      if (providerType === "gemini") {
+        const apiKey = String(provider.api_key || process.env.GEMINI_API_KEY || "").trim();
+        if (!apiKey) throw new Error("Gemini provider has no API key.");
+        const contents: any[] = [];
+        for (const image of options.images || []) {
+          contents.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
+        }
+        contents.push({ text: `${options.systemInstruction || ""}\n\n${userPrompt}`.trim() });
+        const response = await new GoogleGenAI({ apiKey }).models.generateContent({
+          model: normalizeModelName(model, "gemini"),
+          contents,
+          ...(options.jsonMode ? { config: { responseMimeType: "application/json" } } : {}),
+        });
+        text = String(response.text || "").trim();
+      } else if (providerType === "claude") {
+        const content = [
+          { type: "text", text: userPrompt },
+          ...(options.images || []).map(image => ({
+            type: image.mimeType === "application/pdf" ? "document" : "image",
+            source: {
+              type: "base64",
+              media_type: image.mimeType,
+              data: image.data,
+            },
+          })),
+        ];
+        const response = await fetch(`${String(provider.api_url || "https://api.anthropic.com/v1").replace(/\/$/, "")}/messages`, {
+          method: "POST",
+          headers: {
+            "x-api-key": String(provider.api_key || ""),
+            "anthropic-version": "2023-06-01",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: model || "claude-3-5-sonnet-20241022",
+            ...(options.systemInstruction ? { system: options.systemInstruction } : {}),
+            messages: [{ role: "user", content }],
+            max_tokens: Number(provider.max_tokens) || 4096,
+          }),
+          signal: AbortSignal.timeout(PROVIDER_TEST_TIMEOUT_MS),
+        });
+        if (!response.ok) throw new Error(`Claude provider returned HTTP ${response.status}.`);
+        const payload = await response.json() as { content?: Array<{ type?: string; text?: string }> };
+        text = (payload.content || []).filter(part => part.type === "text").map(part => part.text || "").join("").trim();
+      } else if (["openai", "deepseek", "openrouter", "custom", "ollama"].includes(providerType)) {
+        if (options.images?.some(image => !image.mimeType.startsWith("image/"))) {
+          throw new Error(`${provider.name || providerType} supports image attachments only; extract PDF text before using this provider.`);
+        }
+        const baseUrl = String(provider.api_url || (
+          providerType === "openai" ? "https://api.openai.com/v1"
+            : providerType === "deepseek" ? "https://api.deepseek.com/v1"
+              : providerType === "openrouter" ? "https://openrouter.ai/api/v1"
+                : `${config.OLLAMA_BASE_URL}/v1`
+        )).replace(/\/$/, "");
+        const authorizationKey = String(provider.api_key || "").trim();
+        const content: any = options.images?.length
+          ? [
+              { type: "text", text: userPrompt },
+              ...options.images.map(image => ({
+                type: "image_url",
+                image_url: { url: `data:${image.mimeType};base64,${image.data}` },
+              })),
+            ]
+          : userPrompt;
+        const response = await fetch(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            ...(authorizationKey && authorizationKey !== "LOCAL_GATEWAY"
+              ? { Authorization: `Bearer ${authorizationKey}` }
+              : {}),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model: model || (providerType === "openai" ? "gpt-4o" : "deepseek-chat"),
+            messages: [
+              ...(options.systemInstruction
+                ? [{ role: "system", content: options.systemInstruction }]
+                : []),
+              { role: "user", content },
+            ],
+            temperature: Number(provider.temperature) || 0.2,
+            max_tokens: Number(provider.max_tokens) || 4096,
+            ...(options.jsonMode ? { response_format: { type: "json_object" } } : {}),
+            stream: false,
+          }),
+          signal: AbortSignal.timeout(PROVIDER_TEST_TIMEOUT_MS),
+        });
+        if (!response.ok) throw new Error(`${provider.name || providerType} provider returned HTTP ${response.status}.`);
+        const payload = await response.json() as {
+          choices?: Array<{ message?: { content?: unknown } }>;
+        };
+        text = extractOpenAiMessageContent(payload.choices?.[0]?.message?.content);
+      } else {
+        throw new Error(`Unsupported configured AI provider: ${providerType || "unknown"}.`);
+      }
+
+      if (!text) throw new Error(`${provider.name || providerType} provider returned an empty response.`);
+      recordAiSuccess();
+      return { text, providerUsed: String(provider.name || providerType) };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  recordAiFailure();
+  const message = lastError instanceof Error ? lastError.message : "Configured AI providers could not complete the request.";
+  throw new Error(message);
+}
+
 // MAIN POST /api/ai/ask - Multi-Provider AI Gateway with Automatic Failover
 router.post("/ask", auth, async (req, res) => {
   const startTime = Date.now();
   try {
-    const { prompt, files, enableSearchGrounding, customApiKey, customProviderType, caseId } = req.body;
+    const { prompt, files, enableSearchGrounding, customApiKey, customProviderType, caseId, providerId } = req.body;
     assertAiAvailable();
+    const manualProviderId = providerId === undefined || providerId === null || providerId === "auto"
+      ? null
+      : Number(providerId);
+    if (manualProviderId !== null && (!Number.isSafeInteger(manualProviderId) || manualProviderId <= 0)) {
+      return res.status(422).json({ error: "Nhà cung cấp AI được chọn không hợp lệ." });
+    }
     if (files !== undefined && files !== null && !Array.isArray(files)) {
       return res.status(422).json({ error: "Danh sách tệp đính kèm không hợp lệ." });
     }
@@ -1212,7 +1482,20 @@ router.post("/ask", auth, async (req, res) => {
       return res.status(422).json({ error: "Tệp đính kèm thiếu nội dung hoặc loại tệp hợp lệ." });
     }
     const allCandidates = getAllCandidateAiProviders("all", customApiKey, customProviderType);
-    const candidates = getProvidersSupportingBinaryAttachments(allCandidates, files);
+    const selectedProvider = manualProviderId === null
+      ? undefined
+      : allCandidates.find(candidate =>
+          Number(candidate.id) === manualProviderId
+          && Number(candidate.is_active) === 1
+          && Boolean(String(candidate.api_key || "").trim())
+        );
+    if (manualProviderId !== null && !selectedProvider) {
+      return res.status(503).json({
+        error: "Nhà cung cấp được chọn chưa bật hoặc chưa có API key hợp lệ. Hãy chọn provider khác hoặc dùng chế độ tự động.",
+      });
+    }
+    const candidatePool = selectedProvider ? [selectedProvider] : allCandidates;
+    const candidates = getProvidersSupportingBinaryAttachments(candidatePool, files);
     const authenticatedUser = (req as any).user || (req as any).session?.user || null;
     const promptText = typeof prompt === "string" ? prompt : "";
     const hasCaseId = Object.prototype.hasOwnProperty.call(req.body || {}, "caseId");
@@ -1889,30 +2172,13 @@ router.post("/ask", auth, async (req, res) => {
 // ================= AI DATA FORMULATOR ENDPOINT =================
 router.post("/data-formulator/formulate", auth, async (req: any, res: any) => {
   try {
-    const { dataset, instruction, custom_api_key } = req.body;
+    const { dataset, instruction, custom_api_key, custom_provider_type } = req.body;
     if (!dataset || !Array.isArray(dataset)) {
       return res.status(400).json({ error: "Yêu cầu cung cấp bộ dữ liệu (dataset) hợp lệ dạng danh sách." });
     }
     if (!instruction || typeof instruction !== "string") {
       return res.status(400).json({ error: "Yêu cầu cung cấp chỉ thị phân tích (instruction) bằng lời nói tự nhiên." });
     }
-
-    const geminiProvider = getConfiguredGeminiProvider();
-    const apiKeyToUse = custom_api_key || geminiProvider?.api_key || process.env.GEMINI_API_KEY;
-    if (!apiKeyToUse) {
-      return res.status(400).json({ 
-        error: "Cấu hình Gemini provider trong AI Platform hoặc nhập mã khóa cá nhân."
-      });
-    }
-
-    const ai = new GoogleGenAI({
-      apiKey: apiKeyToUse,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build'
-        }
-      }
-    });
 
     const systemPrompt = `Bạn là một Chuyên gia Phân tích Dữ liệu AI cao cấp tích hợp trong Legal OS.
 Nhiệm vụ của bạn là nhận bộ dữ liệu đầu vào (dataset) và một chỉ thị phân tích dữ liệu bằng ngôn ngữ tự nhiên từ người dùng.
@@ -1932,57 +2198,17 @@ ${JSON.stringify(dataset.slice(0, 500), null, 2)}
 Chỉ thị phân tích từ người dùng:
 "${instruction}"`;
 
-    const response = await ai.models.generateContent({
-      model: normalizeModelName(geminiProvider?.default_model || "gemini-2.5-flash", "gemini"),
-      contents: [
-        { role: "user", parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }
-      ],
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            reasoning: {
-              type: Type.STRING,
-              description: "Mô tả ngắn gọn tư duy xử lý và lý do chọn loại biểu đồ."
-            },
-            chartType: {
-              type: Type.STRING,
-              description: "Loại biểu đồ khuyên dùng. Chỉ được chọn một trong: 'bar', 'line', 'pie', 'area', 'scatter'."
-            },
-            title: {
-              type: Type.STRING,
-              description: "Tiêu đề biểu đồ tiếng Việt chuyên nghiệp."
-            },
-            xAxisKey: {
-              type: Type.STRING,
-              description: "Tên thuộc tính trong mảng 'data' đại diện cho trục hoành (ví dụ: 'practice_area' hoặc 'status')."
-            },
-            yAxisKeys: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: "Danh sách tên thuộc tính số liệu đại diện cho trục tung (ví dụ: ['revenue'] hoặc ['value', 'count'])."
-            },
-            data: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                description: "Dữ liệu sau khi gom nhóm, tính toán tổng hợp."
-              },
-              description: "Danh sách các bản ghi số liệu đã tổng hợp để đưa vào biểu đồ."
-            },
-            insight: {
-              type: Type.STRING,
-              description: "Nhận xét phân tích chuyên môn (1-2 câu tiếng Việt) từ dữ liệu đã tổng hợp."
-            }
-          },
-          required: ["reasoning", "chartType", "title", "xAxisKey", "yAxisKeys", "data", "insight"]
-        }
-      }
+    const response = await generateConfiguredAiContent(userPrompt, {
+      systemInstruction: systemPrompt,
+      jsonMode: true,
+      ...(typeof custom_api_key === "string" && custom_api_key.trim()
+        ? {
+            customApiKey: custom_api_key,
+            ...(typeof custom_provider_type === "string" ? { customProviderType: custom_provider_type } : {}),
+          }
+        : {}),
     });
-
-    const text = response.text || "{}";
-    const parsedResponse = JSON.parse(text.trim());
+    const parsedResponse = parseConfiguredAiJson<Record<string, unknown>>(response.text);
     res.json({ success: true, ...parsedResponse });
   } catch (err: any) {
     console.error("[Data Formulator API Error]:", err);

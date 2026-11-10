@@ -333,13 +333,11 @@ export default function ExecutiveDashboard({
         if (active && d1.success && d1.data) {
           setFinPerf(d1.data);
         }
-        const res2 = await fetchApi("/api/finance/assets-debts");
+        const res2 = await fetchApi("/api/payment/financial-dashboard");
         const d2 = await res2.json();
-        if (active && d2.success && d2.data?.debts && Array.isArray(d2.data.debts)) {
-          const totalReceivable = d2.data.debts
-            .filter((d: any) => d.type === "phai_thu" && d.status !== "da_thanh_toan")
-            .reduce((sum: number, d: any) => sum + Number(d.amount || 0), 0);
-          setFinDebts(totalReceivable);
+        const pendingReceivables = Number(d2.report?.totalPending);
+        if (active && d2.success && Number.isFinite(pendingReceivables)) {
+          setFinDebts(Math.max(0, pendingReceivables));
         }
       } catch (e) {
         console.warn("Failed to fetch finance performance in ExecutiveDashboard:", e);
@@ -1082,6 +1080,24 @@ export default function ExecutiveDashboard({
     };
   }, [allSystemRecords, users, user, filterBranch, filterDomain, filterTime, finPerf, finDebts]);
 
+  const pendingCaseAlerts = computedData.filteredRecords
+    .filter((record) => record.status !== "Đã hoàn thành" && record.status !== "Hoàn thành")
+    .slice(0, 2);
+  const today = new Date();
+  const todayDateKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const todayEvents = (events || [])
+    .filter((event: any) => {
+      const eventDate = String(event.date || event.startDate || "");
+      const isoDate = eventDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (isoDate) return `${isoDate[1]}-${isoDate[2]}-${isoDate[3]}` === todayDateKey;
+
+      const localizedDate = eventDate.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+      return localizedDate
+        ? `${localizedDate[3]}-${localizedDate[2].padStart(2, "0")}-${localizedDate[1].padStart(2, "0")}` === todayDateKey
+        : false;
+    })
+    .slice(0, 2);
+
   const combinedCalendarEvents = useMemo(() => {
     const list = [...(events || [])];
     const eventIds = new Set(list.map((e: any) => String(e.id)));
@@ -1393,7 +1409,6 @@ export default function ExecutiveDashboard({
             </div>
             <div>
               <h3 className="font-serif font-black text-slate-800 text-base tracking-wide uppercase">Trung Tâm Điều Hành</h3>
-              <p className="text-[9px] text-amber-500/80 font-mono font-bold uppercase tracking-widest">Executive Dashboard</p>
             </div>
           </div>
           <div className="mt-4 p-3 bg-white border border-slate-200 shadow-sm rounded-xl flex items-center gap-2">
@@ -1757,11 +1772,13 @@ export default function ExecutiveDashboard({
                     <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-md text-slate-800 space-y-4">
                       <div className="flex items-center justify-between">
                         <h4 className="font-serif text-sm font-bold text-slate-900 uppercase tracking-wide">Cảnh báo Đôn đốc Khẩn cấp</h4>
-                        <span className="bg-rose-500/10 text-rose-600 text-[10px] font-black border border-rose-500/20 px-2.5 py-0.5 rounded-full uppercase tracking-wider">Mức độ Cao</span>
+                        {pendingCaseAlerts.length > 0 && (
+                          <span className="bg-rose-500/10 text-rose-600 text-[10px] font-black border border-rose-500/20 px-2.5 py-0.5 rounded-full uppercase tracking-wider">Mức độ Cao</span>
+                        )}
                       </div>
                       <div className="space-y-2.5">
-                        {computedData.filteredRecords.filter(r => r.status !== "Đã hoàn thành" && r.status !== "Hoàn thành").slice(0, 2).length > 0 ? (
-                          computedData.filteredRecords.filter(r => r.status !== "Đã hoàn thành" && r.status !== "Hoàn thành").slice(0, 2).map((r, index) => (
+                        {pendingCaseAlerts.length > 0 ? (
+                          pendingCaseAlerts.map((r, index) => (
                             <div key={r.id} className={`p-3.5 rounded-xl flex flex-col gap-2 border ${
                               index === 0 
                                 ? "bg-rose-50/80 border-rose-100 text-rose-900" 
@@ -1862,96 +1879,9 @@ export default function ExecutiveDashboard({
                             </div>
                           ))
                         ) : (
-                          <>
-                            <div className="p-3.5 bg-rose-50/80 border border-rose-100 rounded-xl flex flex-col gap-2 text-rose-900">
-                              <div className="flex items-start gap-2.5">
-                                <AlertTriangle size={16} className="text-rose-500 mt-0.5 shrink-0" />
-                                <div className="flex-1">
-                                  <p className="text-xs font-black text-slate-800">Trễ Hạn Báo Cáo Giải Trình (Hòa giải Tranh chấp)</p>
-                                  <p className="text-[10px] text-slate-600 mt-0.5">
-                                    <span className="font-bold text-amber-600">HS001</span> - Khách hàng: <span className="font-bold text-slate-800">Đại diện Sunrise</span>. Luật sư: <span className="font-bold text-slate-800">Nguyễn Văn Nam</span> (Hòa giải tranh chấp đất đai).
-                                  </p>
-                                </div>
-                              </div>
-
-                              {/* Warning state badges for fallback */}
-                              <div className="flex flex-wrap gap-1 mt-1">
-                                {systemUrgedIds.includes("HS001") && (
-                                  <span className="inline-flex items-center gap-0.5 text-[8px] font-extrabold bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded-sm uppercase tracking-wide">
-                                    <Bell size={8} /> In-App ✓
-                                  </span>
-                                )}
-                                {emailUrgedIds.includes("HS001") && (
-                                  <span className="inline-flex items-center gap-0.5 text-[8px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-sm uppercase tracking-wide">
-                                    <Mail size={8} /> Email ✓
-                                  </span>
-                                )}
-                                {calendarUrgedIds.includes("HS001") && (
-                                  <span className="inline-flex items-center gap-0.5 text-[8px] font-extrabold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-sm uppercase tracking-wide">
-                                    <CalendarIcon size={8} /> Lịch họp ✓
-                                  </span>
-                                )}
-                                {systemUrgedIds.includes("HS001") && emailUrgedIds.includes("HS001") && (
-                                  <span className="inline-flex items-center gap-0.5 text-[8px] font-extrabold bg-rose-100 text-rose-800 px-1.5 py-0.5 rounded-sm uppercase tracking-wide animate-pulse">
-                                    <Pin size={8} /> Cần Xử Lý Gấp ✓
-                                  </span>
-                                )}
-                                {!systemUrgedIds.includes("HS001") && !emailUrgedIds.includes("HS001") && !calendarUrgedIds.includes("HS001") && (
-                                  <span className="text-[8px] font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded-sm uppercase tracking-wide">Chưa đôn đốc</span>
-                                )}
-                              </div>
-
-                              {/* Multi-channel buttons */}
-                              <div className="mt-2 pt-2 border-t border-slate-200/60">
-                                <p className="text-[9px] text-slate-500 font-bold uppercase mb-1.5">Kênh đôn đốc hệ thống thực:</p>
-                                <div className="grid grid-cols-2 gap-1.5">
-                                  <button 
-                                    onClick={() => handleSystemUrgeInApp("HS001", "Nguyễn Văn Nam")}
-                                    className={`inline-flex items-center justify-center gap-1 text-[9px] font-bold py-1 px-1.5 rounded border transition-colors cursor-pointer ${
-                                      systemUrgedIds.includes("HS001")
-                                        ? "bg-slate-100 text-slate-400 border-slate-200"
-                                        : "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-600 hover:text-white"
-                                    }`}
-                                  >
-                                    <Bell size={10} /> Đôn đốc In-App
-                                  </button>
-                                  <button 
-                                    onClick={() => handleSystemUrgeEmail("HS001", "Nguyễn Văn Nam", "Đại diện Sunrise")}
-                                    className={`inline-flex items-center justify-center gap-1 text-[9px] font-bold py-1 px-1.5 rounded border transition-colors cursor-pointer ${
-                                      emailUrgedIds.includes("HS001")
-                                        ? "bg-slate-100 text-slate-400 border-slate-200"
-                                        : "bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-600 hover:text-white"
-                                    }`}
-                                  >
-                                    <Mail size={10} /> Gửi Email Auto
-                                  </button>
-                                  <button 
-                                    onClick={() => handleSystemUrgeFlag("HS001", "Nguyễn Văn Nam")}
-                                    className="bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-600 hover:text-white inline-flex items-center justify-center gap-1 text-[9px] font-bold py-1 px-1.5 rounded border transition-colors cursor-pointer"
-                                  >
-                                    <Pin size={10} /> Ghim đỏ hồ sơ
-                                  </button>
-                                  <button 
-                                    onClick={() => handleSystemUrgeCalendar("HS001", "Nguyễn Văn Nam")}
-                                    className={`inline-flex items-center justify-center gap-1 text-[9px] font-bold py-1 px-1.5 rounded border transition-colors cursor-pointer ${
-                                      calendarUrgedIds.includes("HS001")
-                                        ? "bg-slate-100 text-slate-400 border-slate-200"
-                                        : "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-600 hover:text-white"
-                                    }`}
-                                  >
-                                    <CalendarIcon size={10} /> Đặt lịch họp SLA
-                                  </button>
-                                </div>
-
-                                <button
-                                  onClick={() => handleUnifiedSystemUrge("HS001", "Nguyễn Văn Nam", "Đại diện Sunrise")}
-                                  className="w-full mt-2 bg-slate-900 hover:bg-slate-800 text-white text-[9px] font-black py-1 rounded-md transition-colors uppercase tracking-wider cursor-pointer"
-                                >
-                                  Kích hoạt Đôn đốc Đa kênh (Unified Push)
-                                </button>
-                              </div>
-                            </div>
-                          </>
+                          <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">
+                            Không có hồ sơ cần đôn đốc trong phạm vi lọc hiện tại.
+                          </p>
                         )}
                       </div>
                     </div>
@@ -1959,11 +1889,13 @@ export default function ExecutiveDashboard({
                     <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-md text-slate-800 space-y-4">
                       <div className="flex items-center justify-between">
                         <h4 className="font-serif text-sm font-bold text-slate-900 uppercase tracking-wide">Lịch Làm Việc Hôm Nay</h4>
-                        <span className="text-[10px] text-amber-600 font-bold">Thứ Năm, 12 Tháng 7, 2026</span>
+                        <span className="text-[10px] text-amber-600 font-bold">
+                          {today.toLocaleDateString("vi-VN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
+                        </span>
                       </div>
                       <div className="space-y-2.5">
-                        {events && events.length > 0 ? (
-                          events.slice(0, 2).map((evt, idx) => (
+                        {todayEvents.length > 0 ? (
+                          todayEvents.map((evt, idx) => (
                             <div key={evt.id || idx} className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
                               <div className="flex items-center gap-3">
                                 <span className={`w-1.5 h-10 rounded-full shrink-0 ${idx === 0 ? "bg-amber-500" : "bg-emerald-500"}`} />
@@ -1982,29 +1914,9 @@ export default function ExecutiveDashboard({
                             </div>
                           ))
                         ) : (
-                          <>
-                            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-slate-800">
-                              <div className="flex items-center gap-3">
-                                <span className="w-1.5 h-10 bg-amber-500 rounded-full shrink-0" />
-                                <div>
-                                  <p className="text-xs font-black text-slate-800">Hòa giải Tranh chấp đất đai Sunrise</p>
-                                  <p className="text-[10px] text-slate-500 mt-0.5">09:00 - 11:30 | TAND TP. Đà Nẵng | LS. Nguyễn Văn Nam</p>
-                                </div>
-                              </div>
-                              <span className="bg-amber-50 text-amber-600 border border-amber-200 text-[9px] font-bold px-2 py-0.5 rounded uppercase font-mono">Tòa án</span>
-                            </div>
-
-                            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-slate-800">
-                              <div className="flex items-center gap-3">
-                                <span className="w-1.5 h-10 bg-emerald-500 rounded-full shrink-0" />
-                                <div>
-                                  <p className="text-xs font-black text-slate-800">Ký kết hợp đồng tư vấn thuế doanh nghiệp</p>
-                                  <p className="text-[10px] text-slate-500 mt-0.5">14:00 - 15:30 | Phòng họp 2A | Trợ lý Trần Minh Quân</p>
-                                </div>
-                              </div>
-                              <span className="bg-emerald-50 text-emerald-600 border border-emerald-200 text-[9px] font-bold px-2 py-0.5 rounded uppercase font-mono">Gặp Khách</span>
-                            </div>
-                          </>
+                          <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">
+                            Không có sự kiện nào được lên lịch hôm nay.
+                          </p>
                         )}
                       </div>
                     </div>

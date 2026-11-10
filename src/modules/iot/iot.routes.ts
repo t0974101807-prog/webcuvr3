@@ -8,7 +8,8 @@ import { normalizeTelemetryPayload } from "./telemetryPayload";
 import { hashDeviceApiKey, verifyDeviceApiKey } from "./deviceApiKey";
 import { createPersonTrackingRouter } from "./personTracking.routes";
 import { mqttTransport, MqttTransportError } from "./mqttTransport";
-import { requireInternalRoleAccess, requireAuditLogAccess } from "../cases/auditLogAccess";
+import { requireInternalAccountAccess, requireInternalRoleAccess, requireAuditLogAccess } from "../cases/auditLogAccess";
+import { requireSystemMonitorAccess } from "../system/systemAccess";
 
 const router = Router();
 
@@ -189,7 +190,7 @@ const evaluateRules = (deviceId: string, triggerParam: string, value: any) => {
 };
 
 // 1. Get all registered IoT Devices
-router.get("/devices", auth, (req: Request, res: Response) => {
+router.get("/devices", requireSystemMonitorAccess, (req: Request, res: Response) => {
   try {
     db.prepare(`
       UPDATE iot_devices
@@ -390,7 +391,7 @@ router.post("/telemetry", validateDeviceApiKey, (req: Request, res: Response) =>
 });
 
 // 4. Get Latest Weather & Telemetry Data
-router.get("/weather", auth, (req: Request, res: Response) => {
+router.get("/weather", requireSystemMonitorAccess, (req: Request, res: Response) => {
   try {
     const latest = db.prepare("SELECT * FROM iot_telemetry ORDER BY id DESC LIMIT 1").get() as { created_at?: string } | undefined;
     const createdAt = latest?.created_at ? new Date(latest.created_at).getTime() : 0;
@@ -522,17 +523,21 @@ router.post("/attendance", validateDeviceApiKey, validateAttendanceDevice, auth,
 });
 
 // 6. Get Attendance Events log
-router.get("/attendance-events", auth, (req: Request, res: Response) => {
+router.get(
+  "/attendance-events",
+  requireInternalRoleAccess("admin", "director", "deputyDirector", "controller", "accountant", "prosecutor", "hr_admin"),
+  (req: Request, res: Response) => {
   try {
     const events = db.prepare("SELECT * FROM iot_attendance_events ORDER BY id DESC LIMIT 50").all();
     res.json({ success: true, events });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+  }
+);
 
 // 7. Get Automation Rules
-router.get("/rules", auth, (req: Request, res: Response) => {
+router.get("/rules", requireSystemMonitorAccess, (req: Request, res: Response) => {
   try {
     const rules = db.prepare("SELECT * FROM iot_rules").all();
     const mapped = rules.map((r: any) => ({ ...r, active: !!r.active }));
@@ -603,7 +608,7 @@ router.delete("/rules/:id", requireRoles("admin", "director"), (req: Request, re
 });
 
 // 11. Get System Alerts
-router.get("/alerts", auth, (req: Request, res: Response) => {
+router.get("/alerts", requireSystemMonitorAccess, (req: Request, res: Response) => {
   try {
     const alerts = db.prepare("SELECT * FROM iot_alerts ORDER BY created_at DESC").all();
     res.json({ success: true, alerts });
@@ -635,7 +640,7 @@ router.post("/alerts/:id/mute", requireRoles("admin", "director"), (req: Request
 });
 
 // The current device contract supports only explicitly mapped relay commands.
-router.get("/mqtt/status", auth, (_req: Request, res: Response) => {
+router.get("/mqtt/status", requireSystemMonitorAccess, (_req: Request, res: Response) => {
   res.json({ success: true, mqtt: mqttTransport.getStatus() });
 });
 
@@ -724,9 +729,9 @@ router.post("/devices/:id/action", requireRoles("admin", "director", "controller
 // ================= MCP SERVER API ENDPOINTS =================
 
 // 15. List all available MCP Tools
-router.get("/mcp/tools", auth, (req: Request, res: Response) => {
+router.get("/mcp/tools", requireInternalAccountAccess, (req: Request, res: Response) => {
   try {
-    const actor = (req as any).user || (req as any).session?.user;
+    const actor = (req as any).currentInternalUser;
     if (!actor?.role) return res.status(401).json({ success: false, error: "Authentication required." });
     const tools = Object.values(mcpToolsRegistry).filter((tool) => checkMcpPermission(actor.role, tool.requiredPermission)).map(t => ({
       name: t.name,
@@ -743,9 +748,9 @@ router.get("/mcp/tools", auth, (req: Request, res: Response) => {
 });
 
 // 16. Execute an MCP Tool
-router.post("/mcp/execute", auth, async (req: Request, res: Response) => {
+router.post("/mcp/execute", requireInternalAccountAccess, async (req: Request, res: Response) => {
   try {
-    const actor = (req as any).user || (req as any).session?.user;
+    const actor = (req as any).currentInternalUser;
     if (!actor?.role) return res.status(401).json({ success: false, error: "Authentication required." });
     const { toolName, args } = req.body;
     if (!toolName) {

@@ -4,6 +4,7 @@ import {
   MessageSquare, 
   Clock, 
   Activity, 
+  Users,
   Download, 
   AlertCircle,
   RefreshCw
@@ -33,40 +34,84 @@ interface PortalActivity {
 export default function DashboardWidget() {
   const [activities, setActivities] = useState<PortalActivity[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  
+  const [activityError, setActivityError] = useState<string | null>(null);
+  const [presence, setPresence] = useState<{ customers: number; partners: number } | null>(null);
+  const [presenceError, setPresenceError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
   useEffect(() => {
-    const loadActivities = async () => {
-      try {
-        const response = await fetchApi('/api/portal-activities');
-        if (!response.ok) {
-          if (response.status === 403) {
-            setActivities([]);
-            setError(null);
-            return;
+    let mounted = true;
+    let inFlight = false;
+
+    const refresh = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      const [activityResult, presenceResult] = await Promise.allSettled([
+        (async () => {
+          const response = await fetchApi('/api/portal-activities');
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const data = await response.json();
+          if (!Array.isArray(data)) throw new Error('Dữ liệu hoạt động không hợp lệ.');
+          return data as PortalActivity[];
+        })(),
+        (async () => {
+          const response = await fetchApi('/api/clients/presence');
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const data = await response.json();
+          if (
+            !data ||
+            !Number.isSafeInteger(data.customers) ||
+            data.customers < 0 ||
+            !Number.isSafeInteger(data.partners) ||
+            data.partners < 0
+          ) {
+            throw new Error('Dữ liệu hiện diện không hợp lệ.');
           }
-          throw new Error('Không thể tải hoạt động cổng khách hàng.');
+          return { customers: data.customers as number, partners: data.partners as number };
+        })(),
+      ]);
+
+      if (mounted) {
+        if (activityResult.status === 'fulfilled') {
+          setActivities(activityResult.value);
+          setActivityError(null);
+        } else {
+          console.error('Portal activities API error:', activityResult.reason);
+          setActivityError('Không thể tải hoạt động cổng khách hàng. Vui lòng kiểm tra quyền truy cập.');
         }
-        const data = await response.json();
-        setActivities(Array.isArray(data) ? data : []);
-        setError(null);
-      } catch (err) {
-        console.error("Portal activities API error:", err);
-        setError("Không thể tải dữ liệu hoạt động cổng khách hàng.");
-      } finally {
+
+        if (presenceResult.status === 'fulfilled') {
+          setPresence(presenceResult.value);
+          setPresenceError(null);
+        } else {
+          console.error('Client presence API error:', presenceResult.reason);
+          setPresenceError('Không thể tải số khách hàng đang hoạt động.');
+        }
+
+        if (activityResult.status === 'fulfilled' || presenceResult.status === 'fulfilled') {
+          setLastUpdated(new Date());
+        }
         setLoading(false);
       }
+      inFlight = false;
     };
-    loadActivities();
+
+    void refresh();
+    const intervalId = window.setInterval(() => void refresh(), 15_000);
+    return () => {
+      mounted = false;
+      window.clearInterval(intervalId);
+    };
   }, []);
 
   // Stats calculation
   const totalDocAccesses = activities.filter(a => a.type === 'document_access').length;
   const responseTimes = activities.filter(a => a.type === 'message_response' && typeof a.responseTimeMinutes === 'number');
   const averageResponseTime = responseTimes.length > 0
-    ? Math.round(responseTimes.reduce((acc, curr) => acc + (curr.responseTimeMinutes || 0), 0) / responseTimes.length)
-    : 0;
+    ? Math.round(responseTimes.reduce((acc, curr) => acc + (curr.responseTimeMinutes || 0), 0) / responseTimes.length * 10) / 10
+    : null;
+  const onlineClients = presence ? presence.customers + presence.partners : null;
+  const formatMinutes = (minutes: number) => `${minutes.toLocaleString('vi-VN', { maximumFractionDigits: 1 })} phút`;
 
   // Group activity for charting (by type over the retrieved subset)
   const chartData = React.useMemo(() => {
@@ -109,57 +154,36 @@ export default function DashboardWidget() {
           <p className="text-xs text-slate-500 mt-0.5">Giám sát lượng truy cập tài liệu và tốc độ phản hồi tin nhắn</p>
         </div>
         
-        <span className="text-[10px] font-semibold text-slate-400">Dữ liệu thực tế</span>
+        <span className="text-[10px] font-semibold text-slate-400 text-right">
+          Làm mới mỗi 15 giây
+          {lastUpdated && <span className="block">Cập nhật {lastUpdated.toLocaleTimeString('vi-VN')}</span>}
+        </span>
       </div>
 
       {loading ? (
         <div id="widget-loading" className="flex flex-col items-center justify-center py-12">
           <RefreshCw className="w-8 h-8 text-blue-600 animate-spin mb-2" />
-          <p className="text-xs text-slate-500 font-medium">Đang đồng bộ Firestore stream...</p>
-        </div>
-      ) : error ? (
-        <div id="widget-error" className="bg-red-50 border border-red-100 rounded-xl p-5 flex flex-col gap-3.5 shadow-xs">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-            <div className="space-y-2">
-              <p className="text-xs text-red-700 font-semibold leading-relaxed">{error}</p>
-              {error.toLowerCase().includes("quota") && (
-                <div className="mt-3 space-y-2.5">
-                  <a
-                    href="https://console.firebase.google.com/project/digital-pillar-88gvj/firestore/databases/ai-studio-e98108dc-2ed1-466e-8d19-bcdd3b5bdb03/data?openUpgradeDialog=true"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    referrerPolicy="no-referrer"
-                    className="inline-flex items-center gap-2 px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold text-xs transition-all duration-300 active:scale-95 shadow-sm"
-                  >
-                    <span>Nâng cấp / Bật Thanh toán tại Firebase Console 🚀</span>
-                  </a>
-                  <p className="text-[10px] text-red-500 leading-normal">
-                    Hạn ngạch sẽ tự động được thiết lập lại vào ngày mai. Chi tiết về hạn ngạch miễn phí Spark có thể tham khảo tại:{" "}
-                    <a
-                      href="https://firebase.google.com/pricing#cloud-firestore"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      referrerPolicy="no-referrer"
-                      className="underline font-medium hover:text-red-700"
-                    >
-                      https://firebase.google.com/pricing#cloud-firestore
-                    </a>
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
+          <p className="text-xs text-slate-500 font-medium">Đang tải dữ liệu cổng khách hàng…</p>
         </div>
       ) : (
         <div id="widget-content" className="space-y-6">
+          {(activityError || presenceError) && (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-100 bg-amber-50 p-3 text-xs text-amber-800">
+              <AlertCircle size={15} className="mt-0.5 shrink-0" />
+              <div className="space-y-1">
+                {activityError && <p>{activityError}</p>}
+                {presenceError && <p>{presenceError}</p>}
+              </div>
+            </div>
+          )}
           {/* Key Metrics Grid */}
-          <div id="widget-metrics-grid" className="grid grid-cols-2 gap-4">
+          <div id="widget-metrics-grid" className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             {/* Metric 1 */}
             <div id="metric-doc-access" className="p-4 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-between">
               <div>
-                <span className="text-xs font-medium text-slate-500 block">Lượt tải tài liệu</span>
+                <span className="text-xs font-medium text-slate-500 block">Lượt truy cập tài liệu</span>
                 <span className="text-2xl font-extrabold text-slate-900 mt-1 block">{totalDocAccesses}</span>
+                <span className="text-[10px] text-slate-400">Trong 100 hoạt động gần nhất</span>
               </div>
               <div className="p-2.5 bg-blue-100 text-blue-700 rounded-lg">
                 <FileText size={18} />
@@ -170,17 +194,32 @@ export default function DashboardWidget() {
             <div id="metric-response-time" className="p-4 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-between">
               <div>
                 <span className="text-xs font-medium text-slate-500 block">Phản hồi trung bình</span>
-                <span className="text-2xl font-extrabold text-slate-900 mt-1 block">{averageResponseTime} phút</span>
+                <span className="text-2xl font-extrabold text-slate-900 mt-1 block">
+                  {averageResponseTime === null ? 'Chưa có dữ liệu' : formatMinutes(averageResponseTime)}
+                </span>
+                {responseTimes.length > 0 && <span className="text-[10px] text-slate-400">Từ {responseTimes.length} lượt phản hồi gần nhất</span>}
               </div>
               <div className="p-2.5 bg-amber-100 text-amber-700 rounded-lg">
                 <Clock size={18} />
+              </div>
+            </div>
+            <div id="metric-online-clients" className="p-4 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-between">
+              <div>
+                <span className="text-xs font-medium text-slate-500 block">Khách hàng đang hoạt động</span>
+                <span className="text-2xl font-extrabold text-slate-900 mt-1 block">
+                  {onlineClients === null ? 'Chưa có dữ liệu' : onlineClients.toLocaleString('vi-VN')}
+                </span>
+                {presence && <span className="text-[10px] text-slate-400">{presence.customers} khách hàng · {presence.partners} đối tác (60 giây gần nhất)</span>}
+              </div>
+              <div className="p-2.5 bg-emerald-100 text-emerald-700 rounded-lg">
+                <Users size={18} />
               </div>
             </div>
           </div>
 
           {/* Visualizing trends with Recharts */}
           <div id="widget-chart-container" className="h-44 w-full">
-            <span className="text-xs font-bold text-slate-700 mb-2 block">Xu hướng tương tác (phút gần nhất)</span>
+            <span className="text-xs font-bold text-slate-700 mb-2 block">Xu hướng hoạt động gần đây</span>
             {chartData.length === 0 ? (
               <div className="h-full flex items-center justify-center bg-slate-50/50 rounded-xl border border-slate-100 text-xs text-slate-400">
                 Chưa đủ điểm dữ liệu để kết xuất đồ thị thời gian thực.
@@ -215,7 +254,7 @@ export default function DashboardWidget() {
           <div id="widget-activity-feed" className="space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-700">Dòng sự kiện thời gian thực</span>
-              <span className="text-[10px] text-slate-400">Tự động đồng bộ từ Firestore</span>
+              <span className="text-[10px] text-slate-400">Tự động làm mới mỗi 15 giây</span>
             </div>
 
             <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
@@ -250,9 +289,9 @@ export default function DashboardWidget() {
                       
                       <p className="text-slate-500 mt-0.5 truncate">
                         {act.type === 'document_access' ? (
-                          <>Đã tải xuống tài liệu: <span className="font-semibold text-slate-700">{act.documentTitle}</span></>
+                          <>Đã truy cập tài liệu: <span className="font-semibold text-slate-700">{act.documentTitle}</span></>
                         ) : (
-                          <>Phản hồi tin nhắn thành công trong <span className="font-semibold text-slate-700">{act.responseTimeMinutes} phút</span></>
+                          <>Đã phản hồi tin nhắn sau <span className="font-semibold text-slate-700">{formatMinutes(act.responseTimeMinutes || 0)}</span></>
                         )}
                       </p>
                     </div>

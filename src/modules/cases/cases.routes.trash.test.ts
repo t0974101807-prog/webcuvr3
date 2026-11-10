@@ -30,13 +30,13 @@ const address = server.address();
 if (!address || typeof address === "string") throw new Error("Test server did not bind a TCP port.");
 const baseUrl = `http://127.0.0.1:${address.port}`;
 
-function createToken(role: string): string {
+function createToken(role: string, accountType = "INTERNAL"): string {
   const username = `trash-route-${role}-${randomUUID()}`;
   const row = db.prepare(`
-    INSERT INTO users (username, password, name, role, email, phone)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(username, "test-password", username, role, `${username}@example.test`, randomUUID());
-  const user = { id: Number(row.lastInsertRowid), username, name: username, role };
+    INSERT INTO users (username, password, name, role, account_type, email, phone)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(username, "test-password", username, role, accountType, `${username}@example.test`, randomUUID());
+  const user = { id: Number(row.lastInsertRowid), username, name: username, role, account_type: accountType };
   const sessionId = randomUUID();
   assert.equal(AuthService.claimLoginSession(user.id, sessionId, Date.now() + 60_000), true);
   return AuthService.generateJwtToken(user, sessionId);
@@ -96,4 +96,25 @@ test("DELETE /trash/delete-permanent reaches its bulk-delete validation route", 
 
   assert.equal(response.status, 400);
   assert.equal((await response.json() as { error: string }).error, "Danh sách ID không hợp lệ hoặc rỗng!");
+});
+
+test("DELETE /trash/delete-permanent denies external admin-role accounts", async () => {
+  db.prepare(`
+    INSERT INTO recycle_bin (id, original_table, data, deleted_at)
+    VALUES (?, 'cases', '{}', ?)
+  `).run("trash-route-external-admin-fixture", new Date().toISOString());
+
+  const response = await fetch(`${baseUrl}/api/trash/delete-permanent`, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${createToken("admin", "CUSTOMER")}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ ids: ["trash-route-external-admin-fixture"] }),
+  });
+
+  assert.equal(response.status, 403, JSON.stringify(await response.json()));
+  const remaining = db.prepare("SELECT COUNT(*) AS count FROM recycle_bin WHERE id = ?")
+    .get("trash-route-external-admin-fixture") as { count: number };
+  assert.equal(remaining.count, 1);
 });

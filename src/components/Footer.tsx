@@ -26,7 +26,7 @@ export default function Footer() {
             <p className="text-white/60 text-sm leading-relaxed mb-6">
               Đối tác pháp lý tin cậy, mang đến giải pháp toàn diện và bền vững cho mọi khách hàng.
             </p>
-            <div className="flex space-x-3">
+            <div className="flex flex-wrap gap-3">
               {settings.facebook_url && (
                 <a href={settings.facebook_url} target="_blank" rel="noopener noreferrer" title="Facebook Page" className="p-2 bg-white/5 hover:bg-[var(--color-accent)] rounded-lg text-white/70 hover:text-white transition-all">
                   <Facebook size={18} />

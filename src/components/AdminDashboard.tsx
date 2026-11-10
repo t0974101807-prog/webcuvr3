@@ -296,7 +296,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
     about_vision_title: '1. Tầm nhìn (Vision)', about_vision_text: '"Trở thành định chế pháp lý biểu tượng cho sự Tin cậy và Sáng tạo."',
     about_mission_title: '2. Sứ mệnh (Mission)', about_mission_text: '"Chiếu sáng lộ trình pháp lý - Bảo vệ giá trị thịnh vượng."',
   });
-  const [cmsSubTab, setCmsSubTab] = useState<'logo' | 'hero' | 'about' | 'contact'>('hero');
+  const [cmsSubTab, setCmsSubTab] = useState<'logo' | 'hero' | 'about' | 'contact'>('logo');
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [isSavingContacts, setIsSavingContacts] = useState(false);
   const [saveContactsSuccess, setSaveContactsSuccess] = useState<boolean | null>(null);
@@ -2069,7 +2069,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
             {(canManageUsers || canEditContent || canManageBrandIdentity) && (
               <>
                 <div className="mt-6 mb-2 px-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Cấu hình</div>
-                {(canManageUsers || canEditContent) && <NavItem icon={<Phone />} label="Quản lý liên hệ" active={activeTab === 'contacts'} onClick={() => { setActiveTab('contacts'); setCmsSubTab('hero'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
+                {(canManageUsers || canEditContent) && <NavItem icon={<Phone />} label="CMS Website & Logo" active={activeTab === 'contacts'} onClick={() => { setActiveTab('contacts'); setCmsSubTab('logo'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
                 {(canManageUsers || canEditContent || canManageBrandIdentity) && <NavItem icon={<ImageIcon />} label="Logo & bộ nhận diện thương hiệu" active={activeTab === 'brand'} onClick={() => { setActiveTab('brand'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
                 {canManageCompanyCulture && <NavItem icon={<BookOpen />} label="Văn hóa doanh nghiệp" active={activeTab === 'company_culture'} onClick={() => { setActiveTab('company_culture'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
                 {(canManageUsers || canEditContent) && <NavItem icon={<Settings />} label="Cài đặt" active={activeTab === 'settings'} onClick={() => { setActiveTab('settings'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
@@ -4604,12 +4604,25 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <div>
                           <h3 className="text-2xl font-bold text-slate-800 font-serif">Quản lý nội dung Website</h3>
-                          <p className="text-slate-500 mt-1">Cập nhật Banner Hero, nội dung Giới thiệu và thông tin liên hệ Hotline/Email</p>
+                          <p className="text-slate-500 mt-1">Quản lý logo Website, CMS, cổng Khách hàng; cập nhật Banner Hero, nội dung Giới thiệu và thông tin liên hệ</p>
                         </div>
                       </div>
 
                       {/* Sub-tabs bar for CMS */}
                       <div className="flex items-center gap-2 border-b border-slate-200 overflow-x-auto pb-3 custom-scrollbar">
+                        <button
+                          type="button"
+                          onClick={() => setCmsSubTab('logo')}
+                          className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 cursor-pointer transition-all whitespace-nowrap ${
+                            cmsSubTab === 'logo'
+                              ? 'bg-[var(--color-primary)] text-white shadow-md'
+                              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                          }`}
+                        >
+                          <ImageIcon size={16} />
+                          <span>Logo Website / CMS / Cổng Khách hàng</span>
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => setCmsSubTab('hero')}

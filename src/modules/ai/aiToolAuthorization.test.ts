@@ -46,6 +46,34 @@ test("draft generation requires legal-document management permission", () => {
   ), false);
 });
 
+test("director AI mutations follow configured permissions while admin retains the override", () => {
+  const target = { targetType: "erp_records", targetId: "unassigned-case", status: "completed" };
+  assert.equal(canExecuteAiMutation(
+    "generate_legal_document",
+    validDraft,
+    { role: "director" },
+    { manageLegalDocs: false },
+    canAccessCase,
+    () => false,
+  ), false);
+  assert.equal(canExecuteAiMutation(
+    "update_record_status",
+    target,
+    { role: "director" },
+    { editAllRecords: false, editPersonalRecords: false },
+    canAccessCase,
+    () => false,
+  ), false);
+  assert.equal(canExecuteAiMutation(
+    "update_record_status",
+    target,
+    { role: "admin" },
+    {},
+    canAccessCase,
+    () => false,
+  ), true);
+});
+
 test("status updates reject unknown targets, missing IDs, and unsupported status values", () => {
   const user = { id: "user-1", username: "lawyer-1", role: "lawyer" };
   const permissions = { editPersonalRecords: true };

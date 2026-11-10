@@ -6,6 +6,8 @@ test("keeps salary access separate from HR profile-management access", () => {
   assert.equal(canViewPayroll("hr_admin", { manageHR: true, manageFinance: true }), false);
   assert.equal(canViewPayroll("manager", { manageFinance: false, manageUsers: false }), false);
   assert.equal(canViewPayroll("manager", { manageFinance: true }), true);
+  assert.equal(canViewPayroll("director", { manageFinance: false, manageUsers: false }), false);
+  assert.equal(canViewPayroll("director", { manageFinance: false, manageUsers: true }), true);
   assert.equal(canViewPayroll("accountant"), true);
 });
 

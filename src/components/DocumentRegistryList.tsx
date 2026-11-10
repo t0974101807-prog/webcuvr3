@@ -69,19 +69,19 @@ export default function DocumentRegistryList({
 
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" aria-label="Danh sách văn bản">
-      <div className="grid gap-3 border-b border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-6">
-        <label className="relative sm:col-span-2 lg:col-span-2">
+      <div className="grid min-w-0 grid-cols-1 gap-3 border-b border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-6">
+        <label className="relative min-w-0 sm:col-span-2 lg:col-span-2">
           <Search size={16} className="absolute left-3 top-2.5 text-slate-400" aria-hidden="true" />
-          <input value={searchInput} onChange={event => onSearchChange(event.target.value)} placeholder="Tìm số, trích yếu, hồ sơ..." className="w-full rounded-md border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm" />
+          <input value={searchInput} onChange={event => onSearchChange(event.target.value)} placeholder="Tìm số, trích yếu, hồ sơ..." className="w-full min-w-0 rounded-md border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm" />
         </label>
-        <input aria-label="Lọc theo năm" inputMode="numeric" maxLength={4} value={filters.year} onChange={event => updateFilter("year", event.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="Năm cấp số" className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm" />
-        <select aria-label="Lọc theo loại văn bản" value={filters.typeId} onChange={event => updateFilter("typeId", event.target.value)} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
+        <input aria-label="Lọc theo năm" inputMode="numeric" maxLength={4} value={filters.year} onChange={event => updateFilter("year", event.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="Năm cấp số" className="min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm" />
+        <select aria-label="Lọc theo loại văn bản" value={filters.typeId} onChange={event => updateFilter("typeId", event.target.value)} className="min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
           <option value="">Tất cả loại</option>{sortedTypes.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
         </select>
-        <select aria-label="Lọc theo trạng thái" value={filters.status} onChange={event => updateFilter("status", event.target.value)} className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
+        <select aria-label="Lọc theo trạng thái" value={filters.status} onChange={event => updateFilter("status", event.target.value)} className="min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
           <option value="">Mọi trạng thái</option>{Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
-        <div className="flex gap-2">
+        <div className="flex min-w-0 gap-2">
           <DateInput aria-label="Từ ngày văn bản" value={filters.dateFrom} onChange={event => updateFilter("dateFrom", event.target.value)} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-2 text-xs" />
           <DateInput aria-label="Đến ngày văn bản" value={filters.dateTo} onChange={event => updateFilter("dateTo", event.target.value)} className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-2 text-xs" />
         </div>

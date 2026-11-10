@@ -22,6 +22,15 @@ const [{ default: db }, { default: contactRoutes }, { AuthService }, { config }]
   import("../../config/env"),
 ]);
 
+db.prepare(`
+  INSERT INTO users (id, username, password, name, role, account_type)
+  VALUES (?, ?, ?, ?, ?, ?)
+`).run(42, "client-42", "unused-test-hash", "Portal Client", "client", "CUSTOMER");
+db.prepare(`
+  INSERT INTO users (id, username, password, name, role, account_type)
+  VALUES (?, ?, ?, ?, ?, ?)
+`).run(43, "manager-43", "unused-test-hash", "Portal Manager", "manager", "INTERNAL");
+
 const app = express();
 app.use(express.json());
 app.use(contactRoutes);
@@ -59,6 +68,43 @@ after(async () => {
   await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   db.close();
   rmSync(isolatedRoot, { recursive: true, force: true });
+});
+
+test("portal activity feed calculates real staff response times from client chat messages", async () => {
+  db.prepare(`
+    INSERT INTO live_messages (visitor_id, sender_type, content, created_at)
+    VALUES (?, ?, ?, ?)
+  `).run("client-42", "visitor", "Question", "2026-03-01T10:00:00.000Z");
+  db.prepare(`
+    INSERT INTO live_messages (visitor_id, sender_type, content, created_at)
+    VALUES (?, ?, ?, ?)
+  `).run("client-42", "admin", "Answer", "2026-03-01T10:07:30.000Z");
+  db.prepare(`
+    INSERT INTO live_messages (visitor_id, sender_type, content, created_at)
+    VALUES (?, ?, ?, ?)
+  `).run("client-42", "admin", "Follow-up", "2026-03-01T10:08:00.000Z");
+
+  const response = await fetch(`${baseUrl}/portal-activities`, {
+    headers: activeAuthHeader({
+      id: 43,
+      username: "manager-43",
+      name: "Portal Manager",
+      role: "manager",
+      account_type: "INTERNAL",
+    }),
+  });
+  const activities = await response.json() as Array<{
+    type: string;
+    clientName: string;
+    responseTimeMinutes: number;
+  }>;
+  const responses = activities.filter(activity => activity.type === "message_response");
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(responses.length, 1);
+  assert.equal(responses[0].clientName, "Portal Client");
+  assert.equal(responses[0].responseTimeMinutes, 7.5);
 });
 
 test("authenticated portal users can log document access under their own identity", async () => {

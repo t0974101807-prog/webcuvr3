@@ -10,6 +10,31 @@ const isExpectedAuthProbe = (targetUrl: string): boolean => {
 
 export const AUTH_SESSION_EXPIRED_EVENT = "legalos:auth-session-expired";
 
+const publicAuthenticationEndpoints = new Set([
+  "/api/login",
+  "/api/auth/login",
+  "/api/auth/auth/login",
+  "/api/verify-device",
+  "/api/auth/verify-device",
+  "/api/auth/auth/verify-device",
+  "/api/resend-device-code",
+  "/api/auth/resend-device-code",
+  "/api/auth/auth/resend-device-code",
+  "/api/logout-all",
+  "/api/auth/logout-all",
+  "/api/auth/auth/logout-all",
+]);
+
+const isPublicAuthenticationRequest = (url: string, method = "GET"): boolean => {
+  if (method.toUpperCase() !== "POST") return false;
+  try {
+    const pathname = new URL(url, "http://localhost").pathname.replace(/\/+$/, "") || "/";
+    return publicAuthenticationEndpoints.has(pathname);
+  } catch {
+    return false;
+  }
+};
+
 export const clearStoredAuthentication = (): void => {
   try {
     if (typeof localStorage !== "undefined") {
@@ -193,23 +218,7 @@ export const fetchApi = async (url: string, options: RequestInit = {}) => {
   }
 
   if (response.status === 401) {
-    let errorMessage = "";
-    try {
-      const errorBody = JSON.parse(bodyText);
-      errorMessage = String(errorBody?.error || errorBody?.message || "").trim();
-    } catch {
-      // Non-JSON 401 responses are not enough to prove the app session expired.
-    }
-
-    const isSessionFailure =
-      isExpectedAuthProbe(url) ||
-      [
-        "Phiên đăng nhập đã hết hạn hoặc bị thu hồi",
-        "Xác thực không hợp lệ hoặc chưa đăng nhập",
-        "Yêu cầu đăng nhập",
-        "login required",
-      ].includes(errorMessage);
-    if (isSessionFailure) clearStoredAuthentication();
+    if (!isPublicAuthenticationRequest(url, options.method)) clearStoredAuthentication();
   }
 
   Object.defineProperty(response, "text", {

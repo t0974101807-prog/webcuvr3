@@ -1,5 +1,6 @@
 import { config } from "../../config/env";
 import db from "../../db/database";
+import { getEnvironmentAiProviderCount } from "./aiEnvironmentProviders";
 
 export type AiRuntimeState = "READY" | "NOT_CONFIGURED" | "DISABLED" | "DEGRADED";
 
@@ -25,7 +26,7 @@ const CIRCUIT_COOLDOWN_MS = 60_000;
 export function getAiRuntimeStatus(): AiRuntimeStatusResponse {
   const enabled = config.AI_ENABLED;
   const configuredProviderCount = getConfiguredDatabaseProviderCount();
-  const tokenConfigured = Boolean(config.GEMINI_API_KEY) || configuredProviderCount > 0;
+  const tokenConfigured = configuredProviderCount > 0;
   const latestAiLog = getLatestAiLog();
 
   if (!enabled) {
@@ -105,8 +106,7 @@ function getConfiguredDatabaseProviderCount() {
   try {
     const providers = db.prepare("SELECT COUNT(*) as count FROM ai_providers WHERE is_active = 1 AND TRIM(COALESCE(api_key, '')) != ''").get() as { count: number } | undefined;
     const globalKey = db.prepare("SELECT 1 FROM settings WHERE key = 'ai_api_key' AND TRIM(value) <> '' LIMIT 1").get();
-    const environmentKey = Boolean(config.GEMINI_API_KEY && !["MY_GEMINI_API_KEY", "dummy", "your_api_key_here"].includes(config.GEMINI_API_KEY));
-    return Number(providers?.count || 0) + (globalKey || environmentKey ? 1 : 0);
+    return Number(providers?.count || 0) + (globalKey ? 1 : 0) + getEnvironmentAiProviderCount();
   } catch {
     return 0;
   }

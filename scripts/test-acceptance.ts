@@ -141,8 +141,13 @@ async function runAcceptanceGate() {
       severity: "HIGH"
     });
 
-    const accountantPermission = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = 'accountant'").get() as { viewAllRecords?: number } | undefined;
-    const expectedAccountantScope = accountantPermission?.viewAllRecords ? "ALL" : "ASSIGNED";
+    const accountantPermission = db.prepare("SELECT viewAllRecords, viewPersonalRecords FROM role_permissions WHERE role = 'accountant'").get() as {
+      viewAllRecords?: number;
+      viewPersonalRecords?: number;
+    } | undefined;
+    const expectedAccountantScope = accountantPermission?.viewAllRecords
+      ? "ALL"
+      : accountantPermission?.viewPersonalRecords ? "ASSIGNED" : "OWN";
     const accountantScopeMatchesPermission = getDataScope({ role: "accountant" }) === expectedAccountantScope;
     const unknownResourceDenied = !checkResourceAccess({ role: "admin" }, "unknown", "record-1");
     let missingIdStatus = 0;
@@ -150,6 +155,14 @@ async function runAcceptanceGate() {
     const acceptanceSessionExpiry = Date.now() + 60_000;
     const missingIdSessionId = `acceptance-missing-id-${Date.now()}`;
     const deputySessionId = `acceptance-deputy-${Date.now()}`;
+    db.prepare(`
+      INSERT INTO users (id, username, password, name, role, account_type)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(900001, "acceptance-resource-user", "unused-test-hash", "Acceptance User", "admin", "INTERNAL");
+    db.prepare(`
+      INSERT INTO users (id, username, password, name, role, account_type)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(900002, "acceptance-deputy-user", "unused-test-hash", "Acceptance Deputy", "deputyDirector", "INTERNAL");
     AuthService.claimLoginSession(900001, missingIdSessionId, acceptanceSessionExpiry);
     AuthService.claimLoginSession(900002, deputySessionId, acceptanceSessionExpiry);
     requireResourceAccess("record")(

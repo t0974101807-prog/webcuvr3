@@ -59,6 +59,8 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
   const canPullFromFirestore = firestoreRuntime.status === "available"
     && firestoreRuntime.startupImportEnabled
     && firestoreRuntime.realtimeSyncEnabled;
+  const canAuditFirestore = canPushToFirestore || canPullFromFirestore;
+  const auditSkipped = firestoreRuntime.status === "available" && !canAuditFirestore;
   const firestoreSyncEnabled = canPushToFirestore && canPullFromFirestore;
 
   useEffect(() => {
@@ -159,10 +161,11 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
 
   // Fetch sync audit results from backend
   const fetchSyncData = async () => {
-    if (firestoreRuntime.status !== "available") {
+    if (firestoreRuntime.status !== "available" || !canAuditFirestore) {
       setSyncData([]);
       setAuditAvailable(false);
       setError(null);
+      setLoading(false);
       return;
     }
     setLoading(true);
@@ -190,14 +193,15 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
 
   useEffect(() => {
     if (firestoreRuntime.status === "checking") return;
-    if (firestoreRuntime.status !== "available") {
+    if (firestoreRuntime.status !== "available" || !canAuditFirestore) {
       setSyncData([]);
       setAuditAvailable(false);
       setError(null);
+      setLoading(false);
       return;
     }
     fetchSyncData();
-  }, [firestoreRuntime.status]);
+  }, [firestoreRuntime.status, canAuditFirestore]);
 
   // Handle manual sync override / overwrite actions
   const handleSyncOverride = async (id: string, tableName: string, direction: "push" | "pull") => {
@@ -806,9 +810,13 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
             )}
 
             <button
-              disabled={loading || firestoreRuntime.status !== "available"}
+              disabled={loading || !canAuditFirestore}
               onClick={fetchSyncData}
-              title={firestoreRuntime.status === "available" ? undefined : (isVi ? "Firestore chưa khả dụng" : "Firestore is unavailable")}
+              title={canAuditFirestore
+                ? undefined
+                : auditSkipped
+                  ? (isVi ? "Chưa bật hướng đồng bộ Firestore nào" : "No Firestore sync direction is enabled")
+                  : (isVi ? "Firestore chưa khả dụng" : "Firestore is unavailable")}
               className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
@@ -1004,19 +1012,25 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
             {/* Filtered records view */}
             {filteredSyncData.length === 0 ? (
               <div className="py-16 text-center space-y-3 border border-dashed border-slate-200 dark:border-slate-800 rounded-3xl bg-slate-50/30 dark:bg-slate-900/10">
-                {auditAvailable
+                {auditAvailable || auditSkipped
                   ? <CheckCircle size={44} className="text-slate-400 mx-auto" />
                   : <AlertCircle size={44} className="text-amber-500 mx-auto" />}
                 <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
                   {!auditAvailable
-                    ? (isVi ? "Chưa thể đối soát dữ liệu Firestore" : "Firestore data has not been reconciled")
+                    ? auditSkipped
+                      ? (isVi ? "Đối soát cloud chưa được bật" : "Cloud reconciliation is disabled")
+                      : (isVi ? "Chưa thể đối soát dữ liệu Firestore" : "Firestore data has not been reconciled")
                     : (isVi ? "Không tìm thấy hồ sơ dữ liệu phù hợp" : "No matching documents found")}
                 </p>
                 <p className="text-xs text-slate-400 max-w-sm mx-auto">
                   {!auditAvailable
-                    ? (isVi
-                      ? "Đây không phải kết quả đối soát rỗng: trạng thái cloud chưa xác minh được. SQLite vẫn hoạt động độc lập."
-                      : "This is not an empty audit result: cloud state could not be verified. SQLite remains available independently.")
+                    ? auditSkipped
+                      ? (isVi
+                        ? "Các hướng đồng bộ Firestore đang tắt theo cấu hình. SQLite vẫn là nguồn dữ liệu chuẩn; bật hướng đồng bộ phù hợp để đối soát cloud."
+                        : "Firestore sync directions are disabled by configuration. SQLite remains authoritative; enable an appropriate sync direction to audit cloud data.")
+                      : (isVi
+                        ? "Đây không phải kết quả đối soát rỗng: trạng thái cloud chưa xác minh được. SQLite vẫn hoạt động độc lập."
+                        : "This is not an empty audit result: cloud state could not be verified. SQLite remains available independently.")
                     : (isVi ? "Hãy thử điều chỉnh hoặc xóa các điều kiện lọc nâng cao của bạn." : "Try adjusting or clearing your advanced filtering criteria.")}
                 </p>
               </div>

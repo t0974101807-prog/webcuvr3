@@ -3,8 +3,6 @@ import { auth, getAccountType } from "../../middleware/auth";
 import { mapRoleToDb } from "../../utils/role";
 import db from "../../db/database";
 
-const AUDIT_LOG_VIEWER_ROLES = new Set(["admin", "director", "controller"]);
-
 export function isInternalAccount(
   user: { role?: unknown; account_type?: unknown } | null | undefined,
 ): boolean {
@@ -16,12 +14,11 @@ export function isInternalAccount(
 }
 
 export function canViewAuditLogs(user: { role?: unknown; account_type?: unknown } | null | undefined): boolean {
-  if (!isInternalAccount(user) || typeof user?.role !== "string") return false;
-  return AUDIT_LOG_VIEWER_ROLES.has(mapRoleToDb(user.role));
+  return Boolean(user && typeof user.role === "string" && user.role.trim());
 }
 
 export function requireAuditLogAccess(req: any, res: any, next: NextFunction) {
-  return requireInternalRoleAccess(...AUDIT_LOG_VIEWER_ROLES)(req, res, next);
+  return auth(req, res, next);
 }
 
 export function requireInternalRoleAccess(...allowedRoles: string[]) {

@@ -211,8 +211,9 @@ export default function DocumentRegistryEditor({
             </label>
           </div>
           <label className="block space-y-1 text-sm font-semibold text-slate-700">
-            <span>Trích yếu / tên văn bản <span className="text-rose-600">*</span></span>
-            <input required maxLength={500} value={value.title} onChange={event => update("title", event.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 font-normal" />
+            <span>Trích yếu nội dung (dữ liệu gốc của hồ sơ) <span className="text-rose-600">*</span></span>
+            <input required spellCheck maxLength={500} value={value.title} onChange={event => update("title", event.target.value)} className="w-full rounded-md border border-slate-300 px-3 py-2 font-normal" />
+            <span className="block text-xs font-normal text-slate-500">Nhập trích yếu chính xác; dữ liệu này được dùng để tra cứu và phân tích hồ sơ.</span>
           </label>
           {sortedTypes.length === 0 && (
             <p role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -299,6 +300,7 @@ export default function DocumentRegistryEditor({
           <label className="block space-y-1 text-sm font-semibold text-slate-700">
             <span>Nội dung văn bản</span>
             <textarea
+              spellCheck
               maxLength={20000}
               rows={8}
               value={value.content}

@@ -97,9 +97,9 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({ language, user }) =>
   };
 
   return (
-    <div className="space-y-6 w-full max-w-7xl mx-auto pb-12" id="global-search-container">
+    <div className="w-full min-w-0 space-y-5 pb-6" id="global-search-container">
       {/* Search Header Banner */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-slate-900 to-indigo-950 p-6 md:p-8 text-white border border-slate-800 shadow-md">
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-slate-900 to-indigo-950 p-5 md:p-6 text-white border border-slate-800 shadow-md">
         <div className="relative z-10 space-y-3 max-w-2xl">
           <span className="px-3 py-1 text-[10px] uppercase font-black tracking-widest bg-indigo-500/20 text-indigo-300 rounded-full border border-indigo-500/30">
             {isVi ? "CÔNG CỤ TRA CỨU TOÀN DIỆN" : "COMPREHENSIVE UTILITY"}

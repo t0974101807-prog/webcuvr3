@@ -32,6 +32,11 @@ import Markdown from "react-markdown";
 import { api } from "../../components/erp/erpApi";
 import { fetchApi as fetchAuthenticatedApi } from "../../utils/api";
 
+function isProviderReady(provider: any) {
+  return Number(provider.is_active) === 1
+    && (provider.api_key_configured === true || Boolean(String(provider.api_key || "").trim()));
+}
+
 export default function AIAssistant({ 
   language, 
   initialPrompt, 
@@ -444,6 +449,7 @@ export default function AIAssistant({
       const { askAI } = await import("../../services/ai.service");
       let agents: string[] = [];
       const finalReply = await askAI(promptText, aiFiles, enableSearchGrounding, {
+        providerId: selectedProviderId,
         onProviderUsed: provider => {
           agents = [provider];
         },
@@ -481,6 +487,7 @@ export default function AIAssistant({
       rule.response?.toLowerCase().includes(lower)
     );
   });
+  const configuredProviderCount = aiProviders.filter(isProviderReady).length;
 
   return (
     <div className="flex h-[calc(100vh-8rem)] bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
@@ -499,7 +506,7 @@ export default function AIAssistant({
           {/* Orchestrator Option */}
           <div>
             <div className="text-[10px] font-black text-slate-400 uppercase mb-2 tracking-wider flex items-center justify-between">
-              <span>ORCHESTRATOR</span>
+              <span>{language === "vi" ? "TỰ ĐỘNG" : "AUTO SELECT"}</span>
               <span className="text-[10px] text-slate-500 font-bold">Server selection</span>
             </div>
             <div 
@@ -514,7 +521,9 @@ export default function AIAssistant({
               <div className="flex-1 min-w-0">
                 <span className="font-bold text-xs block truncate">{t.orchestrator || "Điều phối viên AI 24/7"}</span>
                 <span className={`text-[10px] block truncate ${selectedProviderId === "auto" ? "text-indigo-100" : "text-slate-400"}`}>
-                  Tự động điều phối theo câu hỏi
+                  {language === "vi"
+                    ? "Tự chọn provider có khóa; chuyển tiếp nếu provider không hoạt động"
+                    : "Uses configured providers and fails over when one is unavailable"}
                 </span>
               </div>
             </div>
@@ -523,20 +532,23 @@ export default function AIAssistant({
           {/* CMS Configured AI Providers List */}
           <div>
             <div className="text-[10px] font-black text-slate-400 uppercase mb-2 tracking-wider flex items-center justify-between">
-              <span>NHÀ CUNG CẤP BẬT TRONG CẤU HÌNH ({aiProviders.filter(p => p.is_active === 1).length}/{aiProviders.length})</span>
+              <span>
+                {language === "vi" ? "PROVIDER ĐÃ CẤU HÌNH" : "CONFIGURED PROVIDERS"} ({configuredProviderCount}/{aiProviders.length})
+              </span>
             </div>
 
             <div className="space-y-2">
               {aiProviders.map((provider) => {
-                const isActive = provider.is_active === 1;
-                const isSelected = selectedProviderId === provider.id;
+                const isReady = isProviderReady(provider);
+                const isActive = Number(provider.is_active) === 1;
+                const isSelected = selectedProviderId === Number(provider.id);
 
                 return (
                   <div
                     key={provider.id}
-                    onClick={() => isActive && setSelectedProviderId(provider.id)}
+                    onClick={() => isReady && setSelectedProviderId(Number(provider.id))}
                     className={`p-3 rounded-xl border transition-all ${
-                      !isActive
+                      !isReady
                         ? "bg-slate-100/80 border-slate-200 text-slate-400 opacity-60 cursor-not-allowed"
                         : isSelected
                         ? "bg-indigo-50 border-indigo-500 text-indigo-950 shadow-sm ring-2 ring-indigo-500/50 cursor-pointer"
@@ -556,11 +568,13 @@ export default function AIAssistant({
                       </div>
 
                       <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-full uppercase shrink-0 ${
-                        isActive 
+                        isReady
                           ? "bg-emerald-100 text-emerald-700 border border-emerald-300" 
                           : "bg-slate-200 text-slate-500 border border-slate-300"
                       }`}>
-                        {isActive ? "Bật trong cấu hình" : "Tắt"}
+                        {isReady
+                          ? language === "vi" ? "Có khóa · kiểm tra khi gửi" : "Key set · checked on request"
+                          : !isActive ? language === "vi" ? "Tắt" : "Disabled" : language === "vi" ? "Thiếu API key" : "Missing API key"}
                       </span>
                     </div>
 

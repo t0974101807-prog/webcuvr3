@@ -13,7 +13,7 @@ import { lanTopologySettings } from "../../services/LanTopologySettings";
 import { isSecretEncryptionReady } from "../../services/secretEncryption";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
 import { SystemDataAccess } from "../../system/data-access/SystemDataAccess";
-import { countRecentTimestampedEvents, getDashboardStatsRecords, isNewDeviceLoginAudit, isOnLocalDay, summarizeDashboardRecords } from "./dashboardStats";
+import { buildDashboardMonthlyCashFlow, countRecentTimestampedEvents, getDashboardStatsRecords, isNewDeviceLoginAudit, isOnLocalDay, summarizeDashboardRecords } from "./dashboardStats";
 import { hostResourceSampler, resolveSqliteDatabasePath } from "../../services/HostResourceSampler";
 import { DEFAULT_BRAND_IDENTITY, normalizeBrandIdentity } from "../../utils/brandIdentity";
 import {
@@ -27,11 +27,20 @@ import {
 } from "../../utils/companyCulture";
 import qaEvaluationRoutes from "./qa.routes";
 import { isFirestoreManualSyncEnabled } from "../../db/firestoreSyncPolicy";
-import { filterGlobalSearchRecords, searchLegacyCases, searchLegacyFiles } from "./globalSearchAccess";
-import { requireAuditLogAccess, requireInternalAuditLogWrite, requireInternalRoleAccess } from "../cases/auditLogAccess";
-import { requireSystemMonitorAccess } from "./systemAccess";
+import { canSearchPrivateLegalDocuments, filterGlobalSearchRecords, searchLegacyCases, searchLegacyFiles } from "./globalSearchAccess";
+import { requireInternalAuditLogWrite, requireInternalRoleAccess } from "../cases/auditLogAccess";
+import { canViewSystemFinance, requireSystemMonitorAccess } from "./systemAccess";
+import { getSystemAuditStatus } from "./systemAuditStatus";
 import { isValidPrometheusBearerToken, renderPrometheusProcessMetrics } from "./prometheusMetrics";
-import { compareVersions, parseGitHubReleases, validateGitHubRepository } from "./releaseManagement";
+import {
+  compareVersions,
+  parseGitHubReleases,
+  validateDeploymentInput,
+  validateFeatureRequestInput,
+  validateFeatureRequestUpdate,
+  validateGitHubRepository,
+  validateReleaseInput,
+} from "./releaseManagement";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -97,15 +106,47 @@ let releaseCache: {
   releases: ReturnType<typeof parseGitHubReleases>;
 } | null = null;
 
-router.get("/releases", requireRoles("admin", "director"), async (_req, res) => {
-  const repository = process.env.GITHUB_REPOSITORY || "t0974101807-prog/webcuvr3";
-  let safeRepository: string;
+function getReleaseRepository(res: any): string | null {
   try {
-    safeRepository = validateGitHubRepository(repository);
+    return validateGitHubRepository(process.env.GITHUB_REPOSITORY || "t0974101807-prog/webcuvr3");
   } catch (error) {
     console.error("Release repository configuration is invalid:", error);
-    return res.status(500).json({ success: false, error: "GitHub release repository is misconfigured." });
+    res.status(500).json({ success: false, error: "GitHub release repository is misconfigured." });
+    return null;
   }
+}
+
+function githubApiHeaders(token: string): Record<string, string> {
+  return {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${token}`,
+    "X-GitHub-Api-Version": "2022-11-28",
+    "Content-Type": "application/json",
+  };
+}
+
+function validateReleaseMutationResponse(value: unknown, repository: string, expectedTag: string): { id: number; htmlUrl: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("GitHub returned an invalid release response.");
+  }
+  const release = value as Record<string, unknown>;
+  if (!Number.isSafeInteger(release.id) || (release.id as number) <= 0 || release.tag_name !== expectedTag || typeof release.html_url !== "string") {
+    throw new Error("GitHub returned an invalid release response.");
+  }
+  const url = new URL(release.html_url);
+  if (
+    url.protocol !== "https:"
+    || url.hostname !== "github.com"
+    || !url.pathname.startsWith(`/${repository}/releases/tag/`)
+  ) {
+    throw new Error("GitHub returned a release URL outside the configured repository.");
+  }
+  return { id: release.id as number, htmlUrl: url.toString() };
+}
+
+router.get("/releases", requireRoles("admin", "director"), async (_req, res) => {
+  const safeRepository = getReleaseRepository(res);
+  if (!safeRepository) return;
 
   let releases: ReturnType<typeof parseGitHubReleases>;
   if (releaseCache?.repository === safeRepository && releaseCache.expiresAt > Date.now()) {
@@ -127,7 +168,9 @@ router.get("/releases", requireRoles("admin", "director"), async (_req, res) => 
         console.error("GitHub releases request failed:", { status: response.status, repository: safeRepository });
         return res.status(502).json({
           success: false,
-          error: `GitHub Releases could not be loaded (HTTP ${response.status}).`,
+          error: response.status === 404
+            ? "GitHub repository or Releases were not found. Verify GITHUB_REPOSITORY; for a private repository, configure a server-side GITHUB_TOKEN with repository read access."
+            : `GitHub Releases could not be loaded (HTTP ${response.status}).`,
         });
       }
       releases = parseGitHubReleases(await response.json(), safeRepository);
@@ -140,7 +183,7 @@ router.get("/releases", requireRoles("admin", "director"), async (_req, res) => 
 
   const packageVersion = JSON.parse(readFileSync(path.resolve(process.cwd(), "package.json"), "utf8")).version;
   const currentVersion = process.env.APP_VERSION || process.env.npm_package_version || packageVersion;
-  const latestRelease = releases.find((release) => !release.prerelease) || null;
+  const latestRelease = releases.find((release) => !release.draft && !release.prerelease) || null;
   const comparison = latestRelease ? compareVersions(latestRelease.tagName, currentVersion) : null;
   return res.json({
     success: true,
@@ -152,6 +195,300 @@ router.get("/releases", requireRoles("admin", "director"), async (_req, res) => 
     deploymentWorkflowUrl: `https://github.com/${safeRepository}/actions/workflows/deploy-vps.yml`,
     cachedForSeconds: 300,
   });
+});
+
+router.post("/releases", requireRoles("admin", "director"), async (req, res) => {
+  const token = process.env.GITHUB_RELEASE_TOKEN;
+  if (!token) {
+    return res.status(503).json({
+      success: false,
+      error: "Release creation is not configured. Set a server-side GITHUB_RELEASE_TOKEN with repository contents write permission.",
+    });
+  }
+  const safeRepository = getReleaseRepository(res);
+  if (!safeRepository) return;
+
+  let releaseInput;
+  try {
+    releaseInput = validateReleaseInput(req.body);
+  } catch (error) {
+    return res.status(400).json({ success: false, error: error instanceof Error ? error.message : "Invalid release data." });
+  }
+
+  try {
+    const response = await fetch(`https://api.github.com/repos/${safeRepository}/releases`, {
+      method: "POST",
+      headers: githubApiHeaders(token),
+      body: JSON.stringify({
+        tag_name: releaseInput.tagName,
+        target_commitish: "main",
+        name: releaseInput.name,
+        body: releaseInput.body,
+        draft: releaseInput.draft,
+        prerelease: releaseInput.prerelease,
+        generate_release_notes: false,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) {
+      console.error("GitHub release creation failed:", { status: response.status, repository: safeRepository });
+      return res.status(response.status === 422 ? 409 : 502).json({
+        success: false,
+        error: response.status === 422
+          ? "GitHub không thể tạo release. Tag có thể đã tồn tại hoặc dữ liệu không hợp lệ."
+          : `GitHub từ chối tạo release (HTTP ${response.status}). Kiểm tra quyền của GITHUB_RELEASE_TOKEN.`,
+      });
+    }
+    const created = validateReleaseMutationResponse(await response.json(), safeRepository, releaseInput.tagName);
+    releaseCache = null;
+    return res.status(201).json({ success: true, release: { ...created, tagName: releaseInput.tagName, draft: releaseInput.draft } });
+  } catch (error) {
+    console.error("GitHub release creation failed:", error);
+    return res.status(502).json({ success: false, error: "Không thể xác nhận kết quả tạo release từ GitHub. Vui lòng tải lại danh sách trước khi thử lại." });
+  }
+});
+
+router.put("/releases/:tagName", requireRoles("admin", "director"), async (req, res) => {
+  const token = process.env.GITHUB_RELEASE_TOKEN;
+  if (!token) {
+    return res.status(503).json({
+      success: false,
+      error: "Release editing is not configured. Set a server-side GITHUB_RELEASE_TOKEN with repository contents write permission.",
+    });
+  }
+  const safeRepository = getReleaseRepository(res);
+  if (!safeRepository) return;
+
+  let releaseInput;
+  try {
+    releaseInput = validateReleaseInput({ ...req.body, tagName: req.params.tagName });
+  } catch (error) {
+    return res.status(400).json({ success: false, error: error instanceof Error ? error.message : "Invalid release data." });
+  }
+
+  try {
+    const releaseResponse = await fetch(
+      `https://api.github.com/repos/${safeRepository}/releases/tags/${encodeURIComponent(releaseInput.tagName)}`,
+      { headers: githubApiHeaders(token), signal: AbortSignal.timeout(10_000) },
+    );
+    if (releaseResponse.status === 404) {
+      return res.status(404).json({ success: false, error: "Không tìm thấy release theo tag này." });
+    }
+    if (!releaseResponse.ok) {
+      console.error("GitHub release lookup for editing failed:", { status: releaseResponse.status, repository: safeRepository });
+      return res.status(502).json({ success: false, error: `Không thể tải release để sửa (HTTP ${releaseResponse.status}).` });
+    }
+    const existing = validateReleaseMutationResponse(await releaseResponse.json(), safeRepository, releaseInput.tagName);
+    const updateResponse = await fetch(`https://api.github.com/repos/${safeRepository}/releases/${existing.id}`, {
+      method: "PATCH",
+      headers: githubApiHeaders(token),
+      body: JSON.stringify({
+        name: releaseInput.name,
+        body: releaseInput.body,
+        draft: releaseInput.draft,
+        prerelease: releaseInput.prerelease,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!updateResponse.ok) {
+      console.error("GitHub release update failed:", { status: updateResponse.status, repository: safeRepository });
+      return res.status(502).json({ success: false, error: `GitHub từ chối cập nhật release (HTTP ${updateResponse.status}).` });
+    }
+    const updated = validateReleaseMutationResponse(await updateResponse.json(), safeRepository, releaseInput.tagName);
+    releaseCache = null;
+    return res.json({ success: true, release: { ...updated, tagName: releaseInput.tagName, draft: releaseInput.draft } });
+  } catch (error) {
+    console.error("GitHub release update failed:", error);
+    return res.status(502).json({ success: false, error: "Không thể xác nhận kết quả cập nhật release từ GitHub. Vui lòng tải lại danh sách trước khi thử lại." });
+  }
+});
+
+router.get("/releases/workflow-runs", requireRoles("admin", "director"), async (_req, res) => {
+  const token = process.env.GITHUB_ACTIONS_TOKEN;
+  if (!token) {
+    return res.status(503).json({
+      success: false,
+      error: "Workflow status is not configured. Set a server-side GITHUB_ACTIONS_TOKEN with Actions read permission.",
+    });
+  }
+  const safeRepository = getReleaseRepository(res);
+  if (!safeRepository) return;
+
+  try {
+    const response = await fetch(
+      `https://api.github.com/repos/${safeRepository}/actions/workflows/deploy-vps.yml/runs?per_page=10`,
+      { headers: githubApiHeaders(token), signal: AbortSignal.timeout(10_000) },
+    );
+    if (!response.ok) {
+      console.error("GitHub deployment workflow status failed:", { status: response.status, repository: safeRepository });
+      return res.status(502).json({ success: false, error: `Không thể tải trạng thái workflow (HTTP ${response.status}).` });
+    }
+    const payload = await response.json() as { workflow_runs?: unknown };
+    if (!Array.isArray(payload?.workflow_runs) || payload.workflow_runs.length > 10) {
+      return res.status(502).json({ success: false, error: "GitHub trả về dữ liệu workflow không hợp lệ." });
+    }
+    const runs = payload.workflow_runs.map((value: unknown) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid workflow run.");
+      const run = value as Record<string, unknown>;
+      if (
+        !Number.isSafeInteger(run.id)
+        || typeof run.status !== "string"
+        || (run.conclusion !== null && typeof run.conclusion !== "string")
+        || typeof run.html_url !== "string"
+        || typeof run.created_at !== "string"
+        || typeof run.display_title !== "string"
+      ) throw new Error("Invalid workflow run.");
+      const url = new URL(run.html_url);
+      if (url.protocol !== "https:" || url.hostname !== "github.com" || !url.pathname.startsWith(`/${safeRepository}/actions/runs/`)) {
+        throw new Error("Workflow run URL is outside the configured repository.");
+      }
+      return {
+        id: run.id,
+        status: run.status,
+        conclusion: run.conclusion,
+        htmlUrl: url.toString(),
+        createdAt: run.created_at,
+        title: run.display_title.slice(0, 200),
+      };
+    });
+    return res.json({ success: true, runs });
+  } catch (error) {
+    console.error("GitHub deployment workflow status failed:", error);
+    return res.status(502).json({ success: false, error: "GitHub trả về trạng thái workflow không hợp lệ." });
+  }
+});
+
+router.post("/releases/deploy", requireRoles("admin", "director"), async (req, res) => {
+  const token = process.env.GITHUB_ACTIONS_TOKEN;
+  if (!token) {
+    return res.status(503).json({
+      success: false,
+      error: "Deployment is not configured. Set a server-side GITHUB_ACTIONS_TOKEN with Actions write permission.",
+    });
+  }
+  const safeRepository = getReleaseRepository(res);
+  if (!safeRepository) return;
+
+  let deployment;
+  try {
+    deployment = validateDeploymentInput(req.body);
+  } catch (error) {
+    return res.status(400).json({ success: false, error: error instanceof Error ? error.message : "Invalid deployment input." });
+  }
+
+  try {
+    const response = await fetch(
+      `https://api.github.com/repos/${safeRepository}/actions/workflows/deploy-vps.yml/dispatches`,
+      {
+        method: "POST",
+        headers: githubApiHeaders(token),
+        body: JSON.stringify({
+          ref: "main",
+          inputs: { target_environment: deployment.environment, image_digest: deployment.imageDigest },
+        }),
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (response.status !== 204) {
+      console.error("GitHub deployment workflow dispatch failed:", { status: response.status, repository: safeRepository });
+      return res.status(502).json({ success: false, error: `GitHub không khởi chạy workflow (HTTP ${response.status}). Kiểm tra quyền Actions của token.` });
+    }
+    return res.status(202).json({
+      success: true,
+      message: "Workflow đã được gửi tới GitHub. Việc cập nhật chỉ hoàn tất sau khi workflow và kiểm tra health thành công.",
+      workflowUrl: `https://github.com/${safeRepository}/actions/workflows/deploy-vps.yml`,
+    });
+  } catch (error) {
+    console.error("GitHub deployment workflow dispatch failed:", error);
+    return res.status(502).json({ success: false, error: "Không thể xác nhận workflow dispatch. Kiểm tra GitHub Actions trước khi gửi lại." });
+  }
+});
+
+router.get("/feature-requests", requireRoles("admin", "director"), (_req, res) => {
+  try {
+    const requests = db.prepare(`
+      SELECT id, title, description, priority, status, planned_version AS plannedVersion,
+        review_note AS reviewNote, created_by_name AS createdByName, created_at AS createdAt,
+        updated_by_name AS updatedByName, updated_at AS updatedAt
+      FROM feature_requests
+      ORDER BY updated_at DESC
+      LIMIT 100
+    `).all();
+    return res.json({ success: true, requests });
+  } catch (error) {
+    console.error("GET /system/feature-requests error:", error);
+    return res.status(500).json({ success: false, error: "Không thể tải yêu cầu tính năng." });
+  }
+});
+
+router.post("/feature-requests", requireRoles("admin", "director"), (req: any, res: any) => {
+  let input;
+  try {
+    input = validateFeatureRequestInput(req.body);
+  } catch (error) {
+    return res.status(400).json({ success: false, error: error instanceof Error ? error.message : "Invalid feature request." });
+  }
+  const user = req.user || req.session?.user;
+  const actorId = Number(user?.id);
+  const actorName = String(user?.name || user?.username || `user:${actorId}`).slice(0, 120);
+  if (!Number.isSafeInteger(actorId) || actorId <= 0) {
+    return res.status(401).json({ success: false, error: "Không thể xác định người tạo yêu cầu." });
+  }
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  try {
+    db.prepare(`
+      INSERT INTO feature_requests (
+        id, title, description, priority, status, planned_version, review_note,
+        created_by_id, created_by_name, created_at, updated_by_id, updated_by_name, updated_at
+      ) VALUES (?, ?, ?, ?, 'proposed', ?, '', ?, ?, ?, ?, ?, ?)
+    `).run(id, input.title, input.description, input.priority, input.plannedVersion, actorId, actorName, now, actorId, actorName, now);
+    return res.status(201).json({
+      success: true,
+      request: {
+        id, ...input, status: "proposed", reviewNote: "", createdByName: actorName,
+        createdAt: now, updatedByName: actorName, updatedAt: now,
+      },
+    });
+  } catch (error) {
+    console.error("POST /system/feature-requests error:", error);
+    return res.status(500).json({ success: false, error: "Không thể lưu yêu cầu tính năng." });
+  }
+});
+
+router.patch("/feature-requests/:id", requireRoles("admin", "director"), (req: any, res: any) => {
+  let update;
+  try {
+    update = validateFeatureRequestUpdate(req.body);
+  } catch (error) {
+    return res.status(400).json({ success: false, error: error instanceof Error ? error.message : "Invalid feature request update." });
+  }
+  const user = req.user || req.session?.user;
+  const actorId = Number(user?.id);
+  const actorName = String(user?.name || user?.username || `user:${actorId}`).slice(0, 120);
+  if (!Number.isSafeInteger(actorId) || actorId <= 0) {
+    return res.status(401).json({ success: false, error: "Không thể xác định người cập nhật yêu cầu." });
+  }
+  try {
+    const result = db.prepare(`
+      UPDATE feature_requests SET status = ?, planned_version = ?, review_note = ?,
+        updated_by_id = ?, updated_by_name = ?, updated_at = ?
+      WHERE id = ?
+    `).run(update.status, update.plannedVersion, update.reviewNote, actorId, actorName, new Date().toISOString(), req.params.id);
+    if (result.changes === 0) {
+      return res.status(404).json({ success: false, error: "Không tìm thấy yêu cầu tính năng." });
+    }
+    const request = db.prepare(`
+      SELECT id, title, description, priority, status, planned_version AS plannedVersion,
+        review_note AS reviewNote, created_by_name AS createdByName, created_at AS createdAt,
+        updated_by_name AS updatedByName, updated_at AS updatedAt
+      FROM feature_requests WHERE id = ?
+    `).get(req.params.id);
+    return res.json({ success: true, request });
+  } catch (error) {
+    console.error("PATCH /system/feature-requests/:id error:", error);
+    return res.status(500).json({ success: false, error: "Không thể cập nhật yêu cầu tính năng." });
+  }
 });
 
 router.get("/lan-topology", requireSystemMonitorAccess, async (_req, res) => {
@@ -276,7 +613,42 @@ router.get("/dashboard/overview", requireSystemMonitorAccess, (req: any, res: an
       return checkResourceAccess(currentUser, "record", recordId);
     });
     const clients = SharedDirectoryService.listClients();
-    const personnel = SharedDirectoryService.listPersonnel({ includeAdmins: true, includePartners: true });
+    const personnel = SharedDirectoryService.listPersonnel();
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+    const formatDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    const financePermissions = db.prepare("SELECT manageFinance FROM role_permissions WHERE role = ?").get(role) as
+      | { manageFinance?: number }
+      | undefined;
+    const financialStats = canViewSystemFinance(currentUser, financePermissions)
+      ? (() => {
+        const financeTotals = db.prepare(`
+          SELECT
+            COALESCE(SUM(CASE WHEN type = 'thu' THEN CAST(amount AS REAL) ELSE 0 END), 0) AS totalIncome,
+            COALESCE(SUM(CASE WHEN type = 'chi' THEN CAST(amount AS REAL) ELSE 0 END), 0) AS totalExpenses
+          FROM finance_transactions
+          WHERE status = 'completed' AND type IN ('thu', 'chi')
+        `).get() as { totalIncome: number; totalExpenses: number };
+        const monthlyFinanceRows = db.prepare(`
+          SELECT
+            CAST(strftime('%Y', date) AS INTEGER) AS year,
+            CAST(strftime('%m', date) AS INTEGER) AS month,
+            type,
+            SUM(CAST(amount AS REAL)) AS amount
+          FROM finance_transactions
+          WHERE status = 'completed'
+            AND type IN ('thu', 'chi')
+            AND date >= ?
+            AND date <= ?
+            AND strftime('%Y-%m', date) IS NOT NULL
+          GROUP BY strftime('%Y-%m', date), type
+        `).all(formatDate(monthStart), formatDate(now)) as Array<{ year: number; month: number; type: string; amount: number }>;
+        return {
+          ...financeTotals,
+          monthlyCashFlow: buildDashboardMonthlyCashFlow(monthlyFinanceRows, now),
+        };
+      })()
+      : undefined;
 
     res.json({
       success: true,
@@ -284,11 +656,12 @@ router.get("/dashboard/overview", requireSystemMonitorAccess, (req: any, res: an
       viewer: { id: currentUser?.id ?? null, role },
       records,
       counts: {
-        records: dashboardStatsRecords.length,
-        recordStats: summarizeDashboardRecords(dashboardStatsRecords),
+        records: records.length,
+        recordStats: summarizeDashboardRecords(records),
         clients: clients.length,
         personnel: personnel.length,
-        auditLogs: (db.prepare("SELECT COUNT(*) as count FROM audit_logs").get() as { count: number }).count
+        auditLogs: (db.prepare("SELECT COUNT(*) as count FROM audit_logs").get() as { count: number }).count,
+        ...(financialStats ? { financialStats } : {}),
       }
     });
   } catch (error: any) {
@@ -427,7 +800,7 @@ router.post("/audit-logs", requireInternalAuditLogWrite, (req: any, res) => {
   }
 });
 
-router.get("/status", requireAuditLogAccess, (req, res) => {
+router.get("/status", requireSystemMonitorAccess, (req, res) => {
   let realAuditLogs: any[] = [];
   try {
      const staffUsers = SharedDirectoryService.listPersonnel({
@@ -447,17 +820,16 @@ router.get("/status", requireAuditLogAccess, (req, res) => {
         realAuditLogs = logs.map((l: any, i: number) => {
            let userName = l.user;
            let userRole = l.user?.toLowerCase().includes("admin") || l.user?.toLowerCase().includes("giám đốc") ? "admin" : "staff";
-           
-           return {
-              id: l.id,
-              time: l.time || new Date().toLocaleTimeString('vi-VN'),
-              user: userName,
-              action: l.action || "Thao tác hệ thống",
-              target: l.action?.includes("Đăng nhập") || l.action?.includes("Đăng xuất") ? "Hệ thống Web" : "Hồ sơ vụ việc",
-              role: userRole,
-              status: l.action?.toLowerCase().includes("chặn") || l.action?.toLowerCase().includes("từ chối") ? "Đã chặn" : "Thành công"
-           };
-        });
+          return {
+             id: l.id,
+             time: l.time || new Date().toLocaleTimeString('vi-VN'),
+             user: userName,
+             action: l.action || "Thao tác hệ thống",
+             target: l.action?.includes("Đăng nhập") || l.action?.includes("Đăng xuất") ? "Hệ thống Web" : "Hồ sơ vụ việc",
+             role: userRole,
+             status: getSystemAuditStatus(l.action, l.result)
+          };
+       });
      }
   } catch(e) {}
   
@@ -711,6 +1083,15 @@ router.post("/metrics", auth, (req, res) => {
 
 router.get("/sync-audit", requireInternalRoleAccess("admin", "director", "controller"), async (req, res) => {
   try {
+    if (
+      !isFirestoreManualSyncEnabled("push")
+      && !isFirestoreManualSyncEnabled("pull")
+    ) {
+      return res.status(409).json({
+        success: false,
+        error: "Firestore sync is disabled by configuration; sync audit is unavailable.",
+      });
+    }
     if (!firestoreDb) {
       return res.status(503).json({ success: false, error: "Firestore Admin credentials are not configured." });
     }
@@ -856,6 +1237,12 @@ router.get("/sync-audit", requireInternalRoleAccess("admin", "director", "contro
     res.json({ success: true, data: auditItems });
   } catch (error: any) {
     console.error("Error in sync-audit endpoint:", error);
+    if (error?.code === 7 || error?.code === "permission-denied" || error?.code === "PERMISSION_DENIED") {
+      return res.status(503).json({
+        success: false,
+        error: "Firestore service account lacks permission to read sync collections.",
+      });
+    }
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -1024,7 +1411,7 @@ router.get("/global-search", auth, async (req, res) => {
       dossiers: any[];
     }>();
 
-    const scopedErpRecords = filterGlobalSearchRecords(allErpRecords, currentUser, isClient);
+    const scopedErpRecords = filterGlobalSearchRecords(allErpRecords, currentUser);
 
     scopedErpRecords.forEach(record => {
       const cccd = (record.clientIdCard || record.contractDetails?.customerIdCard || record.contractDetails?.obligorIdCard || "").trim();
@@ -1136,7 +1523,7 @@ router.get("/global-search", auth, async (req, res) => {
     // Search legal_documents
     const mappedRole = mapRoleToDb(currentUser.role);
     const privateDocumentPermission = db.prepare("SELECT manageLegalDocs FROM role_permissions WHERE role = ?").get(mappedRole) as any;
-    const canViewPrivateDocuments = !!privateDocumentPermission?.manageLegalDocs || ["admin", "director"].includes(mappedRole);
+    const canViewPrivateDocuments = canSearchPrivateLegalDocuments(currentUser, privateDocumentPermission);
     if (canViewPrivateDocuments) {
       try {
         const legalDocs = db.prepare(`

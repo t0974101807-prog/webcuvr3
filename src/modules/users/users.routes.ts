@@ -29,9 +29,12 @@ function disconnectUserSockets(req: any, userId: number) {
 
 const canCreateUserAccounts = (req: any, res: any, next: any) => {
   auth(req, res, () => {
+    if (getAccountType(req.user || req.session?.user) !== "INTERNAL") {
+      return res.status(403).json({ error: "Chỉ tài khoản nội bộ được tạo tài khoản người dùng." });
+    }
     const role = mapRoleToDb(req.user?.role || req.session?.user?.role || "");
     const permission = db.prepare("SELECT manageUsers, createUserAccounts FROM role_permissions WHERE role = ?").get(role) as any;
-    if (permission?.manageUsers || permission?.createUserAccounts || role === "admin" || role === "director") return next();
+    if (permission?.manageUsers || permission?.createUserAccounts || role === "admin") return next();
     return res.status(403).json({ error: "Bạn không có quyền tạo tài khoản người dùng." });
   });
 };
@@ -50,7 +53,7 @@ router.post("/employee", canManageUsers, (req: any, res: any) => {
   res.json({ success: true });
 });
 
-router.get("/employees", canManageUsers, (req: any, res: any) => {
+router.get("/employees", auth, (req: any, res: any) => {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
@@ -180,7 +183,8 @@ router.get("/users/:id", auth, (req: any, res: any) => {
     const currentUser = req.user || req.session?.user;
     const mappedRole = mapRoleToDb(currentUser?.role);
     const permission = db.prepare("SELECT manageUsers FROM role_permissions WHERE role = ?").get(mappedRole) as { manageUsers?: number } | undefined;
-    const canManage = Boolean(permission?.manageUsers) || mappedRole === "admin" || mappedRole === "director";
+    const canManage = getAccountType(currentUser) === "INTERNAL"
+      && (Boolean(permission?.manageUsers) || mappedRole === "admin");
     if (!canManage && String(currentUser?.id) !== String(userId)) {
       return res.status(403).json({ error: "permission denied" });
     }
@@ -260,7 +264,7 @@ router.post("/users", canCreateUserAccounts, async (req: any, res: any) => {
     const data = { ...(req.body || {}) };
     const currentRole = mapRoleToDb(req.user?.role || req.session?.user?.role || "");
     const currentPermission = db.prepare("SELECT manageUsers, createUserAccounts FROM role_permissions WHERE role = ?").get(currentRole) as any;
-    const createOnly = Boolean(currentPermission?.createUserAccounts) && !currentPermission?.manageUsers && !["admin", "director"].includes(currentRole);
+    const createOnly = Boolean(currentPermission?.createUserAccounts) && !currentPermission?.manageUsers && currentRole !== "admin";
 
     const requestedUsername = String(data.username || '').trim().toLowerCase();
     const requestedRole = mapRoleToDb(data.role || "user");
@@ -348,7 +352,8 @@ router.put("/users/:id", auth, async (req: any, res: any) => {
     // Check permissions
     const mappedRole = mapRoleToDb(currentUser.role);
     const currentUserPerms = db.prepare(`SELECT manageUsers FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-    const canManage = currentUserPerms?.manageUsers || mappedRole === 'admin' || mappedRole === 'director' || mappedRole === 'deputyDirector';
+    const isInternal = getAccountType(currentUser) === "INTERNAL";
+    const canManage = isInternal && (currentUserPerms?.manageUsers || mappedRole === 'admin');
     if (!canManage && currentUser.id.toString() !== userId) {
        return res.status(403).json({ error: "permission denied" });
     }
@@ -466,11 +471,14 @@ router.post("/users/:id/reset_account", auth, async (req: any, res: any) => {
     const currentUser = req.session?.user;
 
     if (!currentUser) return res.status(401).json({ error: "login required" });
+    if (getAccountType(currentUser) !== "INTERNAL") {
+      return res.status(403).json({ error: "Chỉ tài khoản nội bộ được đặt lại tài khoản người dùng." });
+    }
 
     // Check permissions
     const mappedRole = mapRoleToDb(currentUser.role);
     const currentUserPerms = db.prepare(`SELECT manageUsers FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-    const canManage = currentUserPerms?.manageUsers || mappedRole === 'admin' || mappedRole === 'director' || mappedRole === 'deputyDirector';
+    const canManage = currentUserPerms?.manageUsers || mappedRole === 'admin';
     if (!canManage) {
        return res.status(403).json({ error: "permission denied" });
     }

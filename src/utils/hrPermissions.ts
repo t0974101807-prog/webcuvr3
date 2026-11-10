@@ -7,11 +7,8 @@ export type HrPermissionFlags = {
 };
 
 const PAYROLL_READ_ROLES = new Set([
-  "admin",
-  "director",
-  "deputyDirector",
-  "controller",
   "accountant",
+  "controller",
   "prosecutor",
 ]);
 
@@ -27,6 +24,7 @@ const HR_CREATED_ROLES = new Set([
 
 export function canViewPayroll(role: string | undefined, permissions: HrPermissionFlags = {}): boolean {
   const mappedRole = mapRoleToDb(role);
+  if (mappedRole === "admin") return true;
   if (!mappedRole || mappedRole === "hr_admin") return false;
   return Boolean(permissions.manageUsers || permissions.manageFinance) || PAYROLL_READ_ROLES.has(mappedRole);
 }

@@ -6,13 +6,39 @@ export interface DashboardRecordSummary {
   completedCases: number;
   pendingReview: number;
   overdueCases: number;
-  totalRevenue: number;
   assignedRecords: number;
   unassignedRecords: number;
   todayRecords: number;
   domainBreakdown: Array<{ key: string; total: number; active: number; overdue: number }>;
   moduleBreakdown: Array<{ name: string; count: number; share: number }>;
-  monthlyTrend: Array<{ year: number; month: number; records: number; revenue: number }>;
+  monthlyTrend: Array<{ year: number; month: number; records: number }>;
+}
+
+export interface DashboardFinanceSummary {
+  totalIncome: number;
+  totalExpenses: number;
+  monthlyCashFlow: Array<{ year: number; month: number; income: number; expenses: number }>;
+}
+
+export function buildDashboardMonthlyCashFlow(
+  rows: readonly { year: number; month: number; type: string; amount: number }[],
+  now = new Date(),
+): DashboardFinanceSummary["monthlyCashFlow"] {
+  const months = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
+    return { year: date.getFullYear(), month: date.getMonth() + 1, income: 0, expenses: 0 };
+  });
+  const monthsByKey = new Map(months.map((item) => [`${item.year}-${item.month}`, item]));
+
+  for (const row of rows) {
+    const month = monthsByKey.get(`${row.year}-${row.month}`);
+    const amount = Number(row.amount);
+    if (!month || !Number.isFinite(amount) || amount < 0) continue;
+    if (row.type === "thu") month.income += amount;
+    if (row.type === "chi") month.expenses += amount;
+  }
+
+  return months;
 }
 
 export function countRecentTimestampedEvents(
@@ -97,25 +123,28 @@ function matchesStatus(record: Record<string, unknown>, statuses: string[]): boo
   return statuses.includes(status);
 }
 
-function recordAmount(record: Record<string, unknown>): number {
-  const value = String(record.feeAmount ?? record.revenue ?? record.retainerPaid ?? 0).trim().replace(/[^0-9,.-]/g, "");
-  if (!value) return 0;
+export type DashboardStatusKey = "active" | "completed" | "pending" | "overdue" | "other";
 
-  const lastSeparator = Math.max(value.lastIndexOf("."), value.lastIndexOf(","));
-  const hasBothSeparators = value.includes(".") && value.includes(",");
-  if (hasBothSeparators) {
-    const integer = value.slice(0, lastSeparator).replace(/[.,]/g, "");
-    const fraction = value.slice(lastSeparator + 1).replace(/[.,]/g, "");
-    return Number(`${integer}.${fraction}`) || 0;
+export function summarizeDashboardRecordStatuses(records: readonly object[]): Array<{ key: DashboardStatusKey; count: number }> {
+  const categories: Array<{ key: DashboardStatusKey; statuses: string[] }> = [
+    { key: "active", statuses: ACTIVE_STATUSES },
+    { key: "completed", statuses: COMPLETED_STATUSES },
+    { key: "pending", statuses: PENDING_STATUSES },
+    { key: "overdue", statuses: OVERDUE_STATUSES },
+  ];
+  const counts = new Map<DashboardStatusKey, number>();
+
+  for (const record of getDashboardStatsRecords(records)) {
+    const fields = record as Record<string, unknown>;
+    const category = categories.find(({ statuses }) => matchesStatus(fields, statuses));
+    const key = category?.key ?? "other";
+    counts.set(key, (counts.get(key) ?? 0) + 1);
   }
 
-  const separator = value.includes(".") ? "." : value.includes(",") ? "," : null;
-  if (!separator) return Number(value) || 0;
-
-  const groups = value.split(separator);
-  const isThousandsGrouped = groups.length > 1 && groups.slice(1).every((group) => group.length === 3);
-  const normalized = isThousandsGrouped ? groups.join("") : value.replace(separator, ".");
-  return Number(normalized) || 0;
+  return categories
+    .map(({ key }) => ({ key, count: counts.get(key) ?? 0 }))
+    .concat({ key: "other", count: counts.get("other") ?? 0 })
+    .filter(({ count }) => count > 0);
 }
 
 function recordDate(record: Record<string, unknown>): Date | null {
@@ -179,7 +208,6 @@ export function summarizeDashboardRecords(records: readonly object[], now = new 
     completedCases: 0,
     pendingReview: 0,
     overdueCases: 0,
-    totalRevenue: 0,
     assignedRecords: 0,
     unassignedRecords: 0,
     todayRecords: 0,
@@ -187,7 +215,7 @@ export function summarizeDashboardRecords(records: readonly object[], now = new 
     moduleBreakdown: [],
     monthlyTrend: Array.from({ length: 6 }, (_, index) => {
       const monthDate = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
-      return { year: monthDate.getFullYear(), month: monthDate.getMonth() + 1, records: 0, revenue: 0 };
+      return { year: monthDate.getFullYear(), month: monthDate.getMonth() + 1, records: 0 };
     }),
   };
   const domainCounts = new Map(summary.domainBreakdown.map((domain) => [domain.key, domain]));
@@ -198,7 +226,6 @@ export function summarizeDashboardRecords(records: readonly object[], now = new 
     const fields = record as Record<string, unknown>;
     const isActive = matchesStatus(fields, ACTIVE_STATUSES);
     const isOverdue = matchesStatus(fields, OVERDUE_STATUSES);
-    const amount = recordAmount(fields);
     const assigned = String(fields.mainAssignee ?? fields.assignee ?? "").trim() !== "";
 
     if (isActive) summary.activeCases += 1;
@@ -206,8 +233,6 @@ export function summarizeDashboardRecords(records: readonly object[], now = new 
     if (matchesStatus(fields, PENDING_STATUSES)) summary.pendingReview += 1;
     if (isOverdue) summary.overdueCases += 1;
     if (assigned) summary.assignedRecords += 1;
-    summary.totalRevenue += amount;
-
     const domain = recordDomain(fields);
     const domainSummary = domain ? domainCounts.get(domain) : undefined;
     if (domainSummary) {
@@ -224,7 +249,6 @@ export function summarizeDashboardRecords(records: readonly object[], now = new 
       const monthly = summary.monthlyTrend.find((item) => item.year === date.getFullYear() && item.month === date.getMonth() + 1);
       if (monthly) {
         monthly.records += 1;
-        monthly.revenue += amount / 1_000_000;
       }
       const dateValue = fields.date ?? fields.created_at ?? fields.createdAt;
       if (typeof dateValue === "string" && toLocalDateKey(dateValue) === todayKey) summary.todayRecords += 1;

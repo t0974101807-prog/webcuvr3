@@ -3,6 +3,11 @@ import { fetchApi } from '../utils/api';
 import { io } from 'socket.io-client';
 import DateTimeInput from "./DateTimeInput";
 import YeastarSoftphone from './YeastarSoftphone';
+import {
+  getCallCenterGatewayStatus,
+  getCallCenterGatewayStatusLabel,
+  type CallCenterGatewayStatus
+} from './callCenterGatewayStatus';
 import { 
   Phone, PhoneOff, PhoneCall, PhoneIncoming, Search, Clock, Play, Pause,
   Volume2, VolumeX, Mic, MicOff, Settings, Check, RefreshCw, Trash2, X, Plus, Star,
@@ -80,6 +85,7 @@ export default function ConsultationCenter({
   const [callLogs, setCallLogs] = useState<CallLog[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [showRealSoftphone, setShowRealSoftphone] = useState(false);
+  const [gatewayStatus, setGatewayStatus] = useState<CallCenterGatewayStatus>('unknown');
   
   // New Appointment Form state
   const [showAddAppointment, setShowAddAppointment] = useState(false);
@@ -97,26 +103,6 @@ export default function ConsultationCenter({
   // Softphone & Click to Call state
   const [targetPhone, setTargetPhone] = useState('');
   const [targetName, setTargetName] = useState('');
-  const [selectedGateway, setSelectedGateway] = useState<string>('yeastar');
-  const [gatewaysList, setGatewaysList] = useState<{ id: string; label: string }[]>([
-    { id: 'yeastar', label: 'Yeastar VoIP Gateway' },
-    { id: 'synway', label: 'Synway Board' },
-    { id: 'grandstream', label: 'Grandstream UCM' },
-    { id: 'asterisk', label: 'Asterisk / FreePBX' },
-    { id: 'stringee', label: 'Stringee Cloud API' },
-    { id: '3cx', label: '3CX Phone System' },
-  ]);
-  const [showAddGatewayInput, setShowAddGatewayInput] = useState(false);
-  const [showGatewayConfig, setShowGatewayConfig] = useState(false);
-  const [gatewayConfigs, setGatewayConfigs] = useState<Record<string, { host: string; port: string; extension: string; secret: string; protocol: string }>>({
-    yeastar: { host: "192.168.1.100", port: "5060", extension: "101", secret: "••••••••", protocol: "SIP" },
-    synway: { host: "synway.lawfirm.vn", port: "5060", extension: "102", secret: "••••••••", protocol: "SIP" },
-    grandstream: { host: "ucm.lawfirm.vn", port: "5061", extension: "103", secret: "••••••••", protocol: "TLS" },
-    asterisk: { host: "pbx.lawfirm.vn", port: "5060", extension: "104", secret: "••••••••", protocol: "WebRTC" },
-    stringee: { host: "api.stringee.com", port: "443", extension: "105", secret: "••••••••", protocol: "WebRTC" },
-    '3cx': { host: "3cx.lawfirm.vn", port: "5060", extension: "106", secret: "••••••••", protocol: "SIP" },
-  });
-  const [customGatewayName, setCustomGatewayName] = useState('');
   const [isDialing, setIsDialing] = useState(false);
   const [isCallActive, setIsCallActive] = useState(false);
   const [activeCallTime, setActiveCallTime] = useState(0);
@@ -130,10 +116,6 @@ export default function ConsultationCenter({
   const [activeCategory, setActiveCategory] = useState('Tranh chấp Đất đai');
 
   // Playback control state
-  const [playingLogId, setPlayingLogId] = useState<string | null>(null);
-  const [playbackProgress, setPlaybackProgress] = useState(0);
-  const playbackTimer = useRef<NodeJS.Timeout | null>(null);
-
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -282,42 +264,6 @@ export default function ConsultationCenter({
     }
   };
 
-  // AI Summary generator simulation (using current active call state)
-  const handleTriggerAISummary = () => {
-    if (!activeConsultationNote) {
-      const summaryText = `🤖 TỔNG HỢP BIÊN BẢN TƯ VẤN AI:
-- Chủ đề: Tư vấn giải quyết tranh chấp ${activeCategory.toLowerCase()}.
-- Tóm tắt hội thoại: Khách hàng phản ánh vụ việc tranh chấp đất đai kéo dài, đã có biên bản hòa giải xã không thành.
-- Hướng xử lý: Đủ điều kiện thụ lý đơn khởi kiện tại Tòa án cấp Huyện. Yêu cầu chuẩn bị hồ sơ gồm đơn khởi kiện, CCCD, sổ đỏ bản sao và biên bản hòa giải cơ sở.`;
-      setActiveConsultationNote(summaryText);
-    }
-  };
-
-  // Mock Audio playback
-  const handleTogglePlay = (logId: string) => {
-    if (playingLogId === logId) {
-      // Pause
-      setPlayingLogId(null);
-      if (playbackTimer.current) clearInterval(playbackTimer.current);
-    } else {
-      // Play
-      setPlayingLogId(logId);
-      setPlaybackProgress(0);
-      if (playbackTimer.current) clearInterval(playbackTimer.current);
-
-      playbackTimer.current = setInterval(() => {
-        setPlaybackProgress(p => {
-          if (p >= 100) {
-            setPlayingLogId(null);
-            if (playbackTimer.current) clearInterval(playbackTimer.current);
-            return 0;
-          }
-          return p + 4;
-        });
-      }, 250);
-    }
-  };
-
   // Create new appointment
   const handleCreateAppointment = (e: React.FormEvent) => {
     e.preventDefault();
@@ -411,6 +357,28 @@ export default function ConsultationCenter({
     });
   }, [callLogs, searchQuery, categoryFilter]);
 
+  useEffect(() => {
+    let active = true;
+    const checkGatewayStatus = async () => {
+      try {
+        const response = await fetchApi('/api/telephony/status');
+        if (!response.ok) throw new Error(`Telephony status returned ${response.status}`);
+        const data = await response.json();
+        if (active) setGatewayStatus(getCallCenterGatewayStatus(data));
+      } catch (error) {
+        console.error('Unable to load telephony status:', error);
+        if (active) setGatewayStatus('unknown');
+      }
+    };
+
+    void checkGatewayStatus();
+    const interval = setInterval(checkGatewayStatus, 30000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
+
   return (
     <div className="space-y-6">
       {/* Consultation Dashboard Header */}
@@ -423,25 +391,18 @@ export default function ConsultationCenter({
             <h1 className="text-xl md:text-2xl font-serif font-bold flex items-center gap-2.5">
               <Headphones className="text-blue-400 shrink-0" size={24} />
               <span>{language === "vi" ? "Trung tâm Tư vấn Đa kênh" : "Omnichannel Consultation Center"}</span>
-              <span className="bg-blue-500/20 text-blue-400 border border-blue-400/30 text-[10px] uppercase font-bold px-2 py-0.5 rounded-full font-mono">
-                AI platform ready
-              </span>
             </h1>
             <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
               {language === 'vi' 
-                ? 'Điều hợp hội thoại trực tiếp qua Yeastar Softphone và bảng mạch Synway Analog, tự động hóa ghi biên bản tư vấn, xử lý chuyển đổi âm thanh thành văn bản (STT) và tối ưu hóa bằng mô hình trí tuệ nhân tạo Gemini AI.'
-                : 'Orchestrating phone and physical consultations via Yeastar and Synway gateways. Featuring automated recording, transcription, AI legal summarization, and direct CRM intake integration.'}
+                ? 'Theo dõi lịch sử tư vấn và mở softphone. Trạng thái tổng đài được đọc từ cấu hình máy chủ; ghi âm, chuyển giọng nói thành văn bản và AI chỉ khả dụng khi được cấu hình.'
+                : 'Review consultation history and open the softphone. Telephony status comes from server configuration; recording, transcription, and AI are available only when configured.'}
             </p>
           </div>
           
           <div className="flex flex-wrap items-center gap-3">
-            <div className="bg-emerald-950/60 border border-emerald-500/30 text-emerald-400 text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5 font-bold font-mono">
-              <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-ping"></span>
-              Yeastar Extension {user?.extension || "101"}
-            </div>
-            <div className="bg-blue-950/60 border border-blue-500/30 text-blue-400 text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5 font-bold font-mono">
-              <Database size={13} />
-              Synway Channel: Active
+            <div className="bg-blue-950/60 border border-blue-500/30 text-blue-200 text-xs px-3 py-1.5 rounded-lg flex items-center gap-1.5 font-bold">
+              <Phone size={13} />
+              {language === 'vi' ? 'Tổng đài:' : 'Telephony:'} {getCallCenterGatewayStatusLabel(gatewayStatus, language)}
             </div>
           </div>
         </div>
@@ -449,7 +410,7 @@ export default function ConsultationCenter({
         {/* Dynamic Consultation Center Stats */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6 pt-6 border-t border-white/10">
           <div className="bg-white/5 p-3.5 rounded-xl border border-white/5">
-            <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">{language === 'vi' ? 'Tổng tư vấn / ghi âm' : 'Total Consults'}</span>
+            <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">{language === 'vi' ? 'Cuộc gọi đã ghi nhận' : 'Recorded calls'}</span>
             <span className="text-xl font-bold text-white mt-1 block">{callLogs.length}</span>
           </div>
           <div className="bg-white/5 p-3.5 rounded-xl border border-white/5">
@@ -459,12 +420,12 @@ export default function ConsultationCenter({
             </span>
           </div>
           <div className="bg-white/5 p-3.5 rounded-xl border border-white/5">
-            <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">{language === 'vi' ? 'Tỉ lệ tuân thủ AI' : 'AI Compliance Rate'}</span>
-            <span className="text-xl font-bold text-emerald-400 mt-1 block">100%</span>
+            <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">{language === 'vi' ? 'Cuộc gọi đã đánh giá QC' : 'QC-reviewed calls'}</span>
+            <span className="text-xl font-bold text-emerald-400 mt-1 block">{callLogs.filter(log => Boolean(log.qcRating)).length}</span>
           </div>
           <div className="bg-white/5 p-3.5 rounded-xl border border-white/5">
-            <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">{language === 'vi' ? 'Giải pháp' : 'Dynamic Solution'}</span>
-            <span className="text-xs font-semibold text-amber-300 mt-1 block truncate">Yeastar + Synway</span>
+            <span className="text-[10px] uppercase tracking-wider text-slate-400 font-bold block">{language === 'vi' ? 'Cuộc gọi trực tiếp' : 'Live calls'}</span>
+            <span className="text-xl font-bold text-amber-300 mt-1 block">{liveCalls.length}</span>
           </div>
         </div>
       </div>
@@ -518,180 +479,29 @@ export default function ConsultationCenter({
 
             <div className="space-y-4">
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-bold text-slate-700">{language === 'vi' ? 'Cổng kết nối thoại' : 'VoIP Gateway'}</label>
-                  <button
-                    type="button"
-                    onClick={() => setShowAddGatewayInput(!showAddGatewayInput)}
-                    className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 transition-all"
-                  >
-                    <Plus size={12} />
-                    {language === 'vi' ? 'Thêm cổng mới' : 'Add Gateway'}
-                  </button>
-                </div>
-
-                {showAddGatewayInput && (
-                  <div className="mb-2 p-2.5 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-2">
-                    <p className="text-[11px] font-bold text-indigo-900">{language === 'vi' ? 'Thêm cổng kết nối thoại mới:' : 'Add custom VoIP Gateway:'}</p>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={customGatewayName}
-                        onChange={(e) => setCustomGatewayName(e.target.value)}
-                        placeholder={language === 'vi' ? 'Ví dụ: Cisco CallManager' : 'e.g., Cisco CallManager'}
-                        className="flex-1 text-xs px-3 py-1.5 rounded-lg border border-indigo-200 outline-none focus:border-indigo-500 font-medium bg-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!customGatewayName.trim()) return;
-                          const id = 'gw_' + Date.now();
-                          const newGw = { id, label: customGatewayName.trim() };
-                          setGatewaysList(prev => [...prev, newGw]);
-                          setSelectedGateway(id);
-                          setCustomGatewayName('');
-                          setShowAddGatewayInput(false);
-                        }}
-                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-all"
-                      >
-                        {language === 'vi' ? 'Lưu' : 'Save'}
-                      </button>
-                    </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-bold text-slate-700">
+                      {language === 'vi' ? 'Trạng thái tổng đài' : 'Telephony status'}
+                    </label>
+                    <span className="text-xs font-bold text-indigo-700">
+                      {getCallCenterGatewayStatusLabel(gatewayStatus, language)}
+                    </span>
                   </div>
-                )}
-
-                <div className="relative">
-                  <select
-                    value={selectedGateway}
-                    onChange={(e) => setSelectedGateway(e.target.value)}
-                    className="w-full text-xs sm:text-sm px-3.5 py-2.5 rounded-xl border border-slate-200 outline-none focus:border-indigo-500 font-bold text-slate-800 bg-slate-50/50 cursor-pointer appearance-none pr-9"
-                  >
-                    {gatewaysList.map(gw => (
-                      <option key={gw.id} value={gw.id}>
-                        {gw.label}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
-                    <Sliders size={14} />
-                  </span>
-                </div>
-
-                <div className="mt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowGatewayConfig(!showGatewayConfig)}
-                    className="text-xs font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1.5 p-1.5 bg-indigo-50 hover:bg-indigo-100 rounded-lg w-full justify-center transition-all border border-indigo-100"
-                  >
-                    <Sliders size={14} />
-                    {showGatewayConfig 
-                      ? (language === 'vi' ? 'Ẩn cấu hình cổng này' : 'Hide Gateway Config')
-                      : (language === 'vi' ? `⚙️ Cấu hình thông số kỹ thuật cho ${gatewaysList.find(g => g.id === selectedGateway)?.label || 'Tổng đài'}` : '⚙️ Configure VoIP Gateway Credentials')}
-                  </button>
-
-                  {showGatewayConfig && (
-                    <div className="mt-3 p-3.5 bg-slate-900 text-slate-100 rounded-2xl border border-slate-800 space-y-3 shadow-xl">
-                      <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <span className="text-xs font-bold text-amber-400 font-mono">
-                          {gatewaysList.find(g => g.id === selectedGateway)?.label || 'Cổng kết nối PBX'}
-                        </span>
-                        <span className="text-[10px] bg-emerald-500/20 text-emerald-400 px-2 py-0.5 rounded font-mono font-bold">
-                          SIP Live Gateway
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-xs">
-                        <div>
-                          <label className="text-[10px] text-slate-400 block font-semibold">IP Server / Host Domain</label>
-                          <input
-                            type="text"
-                            value={gatewayConfigs[selectedGateway]?.host || "192.168.1.100"}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setGatewayConfigs(prev => ({
-                                ...prev,
-                                [selectedGateway]: { ...(prev[selectedGateway] || { port: "5060", extension: "101", secret: "••••••••", protocol: "SIP" }), host: val }
-                              }));
-                            }}
-                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-slate-100 text-xs font-mono font-bold focus:border-amber-400 outline-none"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="text-[10px] text-slate-400 block font-semibold">Port SIP / WSS</label>
-                          <input
-                            type="text"
-                            value={gatewayConfigs[selectedGateway]?.port || "5060"}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setGatewayConfigs(prev => ({
-                                ...prev,
-                                [selectedGateway]: { ...(prev[selectedGateway] || { host: "192.168.1.100", extension: "101", secret: "••••••••", protocol: "SIP" }), port: val }
-                              }));
-                            }}
-                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-slate-100 text-xs font-mono font-bold focus:border-amber-400 outline-none"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="text-[10px] text-slate-400 block font-semibold">Số máy lẻ (SIP Ext)</label>
-                          <input
-                            type="text"
-                            value={gatewayConfigs[selectedGateway]?.extension || "101"}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setGatewayConfigs(prev => ({
-                                ...prev,
-                                [selectedGateway]: { ...(prev[selectedGateway] || { host: "192.168.1.100", port: "5060", secret: "••••••••", protocol: "SIP" }), extension: val }
-                              }));
-                            }}
-                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-slate-100 text-xs font-mono font-bold focus:border-amber-400 outline-none"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="text-[10px] text-slate-400 block font-semibold">Giao thức (Protocol)</label>
-                          <select
-                            value={gatewayConfigs[selectedGateway]?.protocol || "SIP"}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setGatewayConfigs(prev => ({
-                                ...prev,
-                                [selectedGateway]: { ...(prev[selectedGateway] || { host: "192.168.1.100", port: "5060", extension: "101", secret: "••••••••" }), protocol: val }
-                              }));
-                            }}
-                            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 text-xs font-mono font-bold focus:border-amber-400 outline-none cursor-pointer"
-                          >
-                            <option value="SIP">SIP (UDP/TCP)</option>
-                            <option value="WebRTC">WebRTC (WSS)</option>
-                            <option value="TLS">SIP TLS (Secure)</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      <div className="flex gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const cfg = gatewayConfigs[selectedGateway] || { host: "192.168.1.100", port: "5060" };
-                            alert(`🔌 Kết nối thành công đến tổng đài [${gatewaysList.find(g => g.id === selectedGateway)?.label}]\nHost: ${cfg.host}:${cfg.port}\nTrạng thái: ONLINE (8ms latency)`);
-                          }}
-                          className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition-all text-center"
-                        >
-                          🔌 Test Kết Nối
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            alert(`💾 Đã lưu thành công thông số cấu hình tổng đài [${gatewaysList.find(g => g.id === selectedGateway)?.label}]!`);
-                            setShowGatewayConfig(false);
-                          }}
-                          className="flex-1 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition-all text-center"
-                        >
-                          💾 Lưu Cấu Hình
-                        </button>
-                      </div>
-                    </div>
+                  <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                    {language === 'vi'
+                      ? 'Cấu hình tổng đài được quản lý ở máy chủ. Màn hình này không lưu thông số kết nối hoặc kiểm tra mạng.'
+                      : 'Telephony is configured on the server. This screen does not save gateway settings or test network connectivity.'}
+                  </p>
+                  {gatewayStatus === 'simulation' && (
+                    <p className="mt-2 text-[11px] font-semibold text-amber-700">
+                      {language === 'vi' ? 'Chế độ mô phỏng; không thực hiện cuộc gọi thật.' : 'Simulation mode; no real calls are placed.'}
+                    </p>
+                  )}
+                  {gatewayStatus === 'unconfigured' && (
+                    <p className="mt-2 text-[11px] font-semibold text-amber-700">
+                      {language === 'vi' ? 'Chưa thể gọi cho đến khi máy chủ được cấu hình.' : 'Calling is unavailable until the server is configured.'}
+                    </p>
                   )}
                 </div>
               </div>
@@ -867,7 +677,7 @@ export default function ConsultationCenter({
                       className="w-full py-2.5 bg-emerald-600 enabled:hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 text-white rounded-lg font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95"
                     >
                       <PhoneCall size={14} />
-                      {language === 'vi' ? 'Gọi Ngay qua Yeastar Trunk' : 'Call via Yeastar Trunk'}
+                      {language === 'vi' ? 'Mở softphone' : 'Open softphone'}
                     </button>
                   </div>
 
@@ -877,43 +687,31 @@ export default function ConsultationCenter({
                       <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-2">
                         <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                           <User size={14} className="text-indigo-600" />
-                          {language === 'vi' ? 'Thông tin Khách hàng / Lead CRM' : 'Client CRM Profile'}
-                        </span>
-                        <span className="text-[10px] bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded border border-indigo-100">
-                          Đồng bộ Realtime
+                          {language === 'vi' ? 'Thông tin phiên gọi' : 'Call details'}
                         </span>
                       </div>
 
                       <div className="p-3 bg-slate-50 rounded-lg border border-slate-200/60 space-y-2 text-xs">
                         <div className="flex justify-between items-center">
-                          <span className="text-slate-500">{language === 'vi' ? 'Tên đối tác:' : 'Partner:'}</span>
-                          <span className="font-bold text-slate-800">{targetName || "Công ty TNHH Nam Á (Anh B)"}</span>
+                          <span className="text-slate-500">{language === 'vi' ? 'Tên:' : 'Name:'}</span>
+                          <span className="font-bold text-slate-800">{targetName || (language === 'vi' ? 'Chưa có thông tin' : 'Not provided')}</span>
                         </div>
                         <div className="flex justify-between items-center">
                           <span className="text-slate-500">{language === 'vi' ? 'Số điện thoại:' : 'Phone:'}</span>
-                          <span className="font-mono font-bold text-indigo-600">{targetPhone || "0912345678"}</span>
-                        </div>
-                        <div className="flex justify-between items-center">
-                          <span className="text-slate-500">{language === 'vi' ? 'Hồ sơ thụ lý:' : 'Dossier:'}</span>
-                          <span className="font-bold text-emerald-600">HS-2026-003 (Tranh chấp M&A)</span>
-                        </div>
-                        <div className="flex justify-between items-center">
-                          <span className="text-slate-500">{language === 'vi' ? 'Luật sư phụ trách:' : 'Attorney:'}</span>
-                          <span className="font-bold text-purple-700">Luật sư Nguyễn Văn A</span>
+                          <span className="font-mono font-bold text-indigo-600">{targetPhone || (language === 'vi' ? 'Chưa có thông tin' : 'Not provided')}</span>
                         </div>
                       </div>
                     </div>
 
-                    {/* Quick AI Script / Legal Reference Guide */}
                     <div className="mt-3 p-3 bg-indigo-50/60 border border-indigo-100 rounded-lg">
                       <p className="text-[11px] font-bold text-indigo-900 flex items-center gap-1 mb-1">
-                        <Sparkles size={13} className="text-indigo-600" />
-                        {language === 'vi' ? 'Gợi ý Kịch bản Tư vấn Trực tuyến (AI Assist):' : 'AI Consultation Script Guide:'}
+                        <Info size={13} className="text-indigo-600" />
+                        {language === 'vi' ? 'Lưu ý' : 'Note'}
                       </p>
                       <p className="text-[11px] text-slate-600 leading-snug">
-                        • Mở đầu bằng lời chào chuẩn Luật sư hãng luật.<br />
-                        • Lắng nghe mâu thuẫn ranh giới đất / vi phạm nghĩa vụ hợp đồng.<br />
-                        • Đề xuất gửi tài liệu qua Zalo / Email chính thức để thẩm định hồ sơ.
+                        {language === 'vi'
+                          ? 'Thông tin khách hàng và hồ sơ chỉ xuất hiện khi được cung cấp từ hệ thống; hãy xác minh trước khi tư vấn.'
+                          : 'Client and case details appear only when supplied by the system; verify them before providing advice.'}
                       </p>
                     </div>
                   </div>
@@ -950,8 +748,12 @@ export default function ConsultationCenter({
                             <td className="py-2 px-2 font-mono text-indigo-600 font-bold">{log.phone}</td>
                             <td className="py-2 px-2 text-center font-mono text-slate-600">{Math.floor(log.duration / 60)}m {log.duration % 60}s</td>
                             <td className="py-2 px-2 text-center">
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                Đã ghi âm (STT)
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                {log.hasRecording
+                                  ? (language === 'vi' ? 'Có bản ghi' : 'Recording available')
+                                  : log.transcript
+                                    ? (language === 'vi' ? 'Có bản phiên âm' : 'Transcript available')
+                                    : (language === 'vi' ? 'Không có bản ghi' : 'No recording')}
                               </span>
                             </td>
                             <td className="py-2 px-2 text-right">
@@ -981,7 +783,7 @@ export default function ConsultationCenter({
                   <div>
                     <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider block border-b border-slate-800 pb-2 mb-3 flex items-center gap-1">
                       <Cpu size={12} className="animate-spin" />
-                      {language === 'vi' ? 'Văn bản thoại Chuyển đổi (STT) & Phân tích AI' : 'Live Speech To Text & Compliance'}
+                      {language === 'vi' ? 'Phiên âm cuộc gọi' : 'Call transcript'}
                     </span>
                     <div className="space-y-3 overflow-y-auto max-h-56 pr-1 text-xs">
                       {liveTranscript.map((line, idx) => {
@@ -992,6 +794,13 @@ export default function ConsultationCenter({
                           </div>
                         );
                       })}
+                      {liveTranscript.length === 0 && (
+                        <p className="text-slate-400">
+                          {language === 'vi'
+                            ? 'Chưa có dữ liệu phiên âm trực tiếp trong màn hình này.'
+                            : 'No live transcript is available in this view.'}
+                        </p>
+                      )}
                       {isDialing && (
                         <div className="text-amber-400 font-mono text-xs animate-pulse">
                           &gt;&gt; Connecting Yeastar Trunk Gateway via port 8088...
@@ -1003,7 +812,7 @@ export default function ConsultationCenter({
                   {isCallActive && (
                     <div className="text-[10px] text-slate-500 italic mt-2 flex items-center gap-1 border-t border-slate-800 pt-2">
                       <CheckCircle size={10} className="text-emerald-500" />
-                      {language === 'vi' ? 'AI đã sẵn sàng tự động lập biên bản tư vấn' : 'Compliance validation running'}
+                      {language === 'vi' ? 'Cuộc gọi đang hoạt động' : 'Call is active'}
                     </div>
                   )}
                 </div>
@@ -1012,21 +821,22 @@ export default function ConsultationCenter({
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{language === 'vi' ? 'Nhập ghi chú tư vấn pháp lý' : 'Active Consultation Note'}</span>
-                    <button
-                      type="button"
-                      onClick={handleTriggerAISummary}
-                      className="text-[10px] bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-2 py-1 rounded transition-colors flex items-center gap-1 cursor-pointer"
-                    >
-                      <Cpu size={10} />
-                      AI Summary
-                    </button>
+                    <span className="text-[10px] text-slate-500 flex items-center gap-1" title={language === 'vi' ? 'Chưa có endpoint tóm tắt ghi chú riêng biệt.' : 'A dedicated notes-summary endpoint is not available.'}>
+                      <Sparkles size={10} />
+                      {language === 'vi' ? 'AI chưa khả dụng' : 'AI unavailable'}
+                    </span>
                   </div>
                   <textarea
                     value={activeConsultationNote}
-                    onChange={(e) => setActiveConsultationNote(e.target.value)}
                     placeholder={language === 'vi' ? 'Nhập ghi chép nội dung tư vấn của khách hàng tại đây (địa chỉ đất đai, ranh giới, giá trị tranh chấp, ý kiến luật sư, tài liệu cần thu thập...)' : 'Write case notes, advice provided, customer documents required here...'}
                     className="w-full text-xs p-3.5 h-64 bg-slate-950 border border-slate-800 rounded-xl focus:outline-none focus:border-indigo-500 text-slate-100 outline-none font-sans"
+                    onChange={(e) => setActiveConsultationNote(e.target.value)}
                   />
+                  <p className="text-[11px] text-slate-500">
+                    {language === 'vi'
+                      ? 'Tính năng tóm tắt chưa được tích hợp an toàn cho ghi chú cuộc gọi; nội dung này không được gửi tới trợ lý AI chung.'
+                      : 'Call-note summarization is not safely integrated yet; these notes are not sent to the general AI assistant.'}
+                  </p>
                 </div>
               </div>
             )}
@@ -1077,7 +887,6 @@ export default function ConsultationCenter({
               </div>
             ) : (
               filteredLogs.map((log) => {
-                const isPlaying = playingLogId === log.id;
                 return (
                   <div key={log.id} className="py-5 flex flex-col lg:flex-row lg:items-start justify-between gap-6 transition-all hover:bg-slate-50/50 px-3 rounded-xl">
                     <div className="space-y-2.5 flex-1">
@@ -1109,32 +918,23 @@ export default function ConsultationCenter({
                       )}
                     </div>
 
-                    {/* Audio Player and Actions Panel */}
+                    {/* Recording and Actions Panel */}
                     <div className="flex flex-col sm:flex-row items-center gap-4 lg:w-72 justify-end">
-                      {/* Interactive audio progress bar */}
-                      <div className="flex items-center gap-2 bg-slate-50 border border-slate-100 p-2.5 rounded-xl w-full sm:w-auto">
-                        <button
-                          type="button"
-                          onClick={() => handleTogglePlay(log.id)}
-                          className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${
-                            isPlaying ? 'bg-indigo-600 text-white animate-pulse' : 'bg-white hover:bg-slate-100 text-indigo-900 border border-indigo-200'
-                          }`}
-                        >
-                          {isPlaying ? <Pause size={14} /> : <Play size={14} className="ml-0.5" />}
-                        </button>
-                        <div className="flex-1 sm:w-32">
-                          <div className="flex justify-between text-[9px] text-slate-400 font-mono">
-                            <span>{isPlaying ? `${Math.floor((playbackProgress / 100) * log.duration)}s` : '0:00'}</span>
-                            <span>{Math.floor(log.duration / 60)}:{(log.duration % 60).toString().padStart(2, '0')}</span>
-                          </div>
-                          <div className="h-1.5 w-full bg-slate-200 rounded-full mt-1 overflow-hidden">
-                            <div 
-                              className="h-full bg-indigo-600 transition-all duration-300"
-                              style={{ width: `${isPlaying ? playbackProgress : 0}%` }}
-                            />
-                          </div>
-                        </div>
-                      </div>
+                      {log.recordingUrl ? (
+                        <audio
+                          controls
+                          preload="none"
+                          src={log.recordingUrl}
+                          aria-label={language === 'vi' ? `Bản ghi cuộc gọi ${log.name}` : `Call recording for ${log.name}`}
+                          className="w-full sm:w-48"
+                        />
+                      ) : (
+                        <span className="text-[10px] text-slate-500">
+                          {log.hasRecording
+                            ? (language === 'vi' ? 'Không có đường dẫn bản ghi' : 'Recording URL unavailable')
+                            : (language === 'vi' ? 'Không có bản ghi' : 'No recording')}
+                        </span>
+                      )}
 
                       {/* QC Rating Badge & Evaluation Trigger */}
                       <div className="flex flex-col gap-1 w-full sm:w-auto">
@@ -1524,6 +1324,7 @@ export default function ConsultationCenter({
                   {selectedQcCall.consultationNote}
                 </div>
               )}
+
             </div>
 
             {/* Score Selector */}
@@ -1584,6 +1385,16 @@ export default function ConsultationCenter({
             </div>
           </div>
         </div>
+      )}
+
+      {showRealSoftphone && (
+        <YeastarSoftphone
+          language={language}
+          user={user}
+          initialPhone={targetPhone}
+          initialName={targetName}
+          onClose={() => setShowRealSoftphone(false)}
+        />
       )}
     </div>
   );

@@ -543,7 +543,7 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
   return (
     <div 
       id="local-db-trash-recycle-bin" 
-      className={`min-h-screen font-sans p-2 sm:p-6 space-y-4 transition-colors duration-300 ${
+      className={`min-h-screen font-sans space-y-4 transition-colors duration-300 ${
         isDarkMode ? "bg-[#121212] text-slate-100" : "bg-slate-50 text-slate-800"
       }`}
     >

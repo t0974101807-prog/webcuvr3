@@ -1,3 +1,5 @@
+import { mapRoleToDb } from "../../utils/role";
+
 export interface AiMutationUser {
   id?: string | number;
   username?: string;
@@ -62,8 +64,8 @@ export function canExecuteAiMutation(
   ownsTask: (taskId: string) => boolean,
 ): boolean {
   if (!user) return false;
-  const role = String(user.role || "");
-  const isAdminOrDirector = role === "admin" || role === "director";
+  const role = mapRoleToDb(user.role);
+  const isAdmin = role === "admin";
 
   if (toolName === "generate_legal_document") {
     const title = typeof args.title === "string" ? args.title.trim() : "";
@@ -74,7 +76,7 @@ export function canExecuteAiMutation(
       && ["Hợp đồng", "Đơn khởi kiện", "Di chúc"].includes(String(documentType))
       && clientName.length > 0 && clientName.length <= 200
       && content.length > 0 && content.length <= 50_000;
-    return validDraft && (isAdminOrDirector || permissions.manageLegalDocs === true);
+    return validDraft && (isAdmin || permissions.manageLegalDocs === true);
   }
 
   if (toolName !== "update_record_status") return false;
@@ -86,7 +88,7 @@ export function canExecuteAiMutation(
     return false;
   }
 
-  if (isAdminOrDirector || permissions.editAllRecords === true) return true;
+  if (isAdmin || permissions.editAllRecords === true) return true;
   if (permissions.editPersonalRecords !== true) return false;
   if (targetType === "tasks") return ownsTask(targetId);
   if (targetType === "erp_records") return canAccessCase(targetId);

@@ -77,6 +77,7 @@ const unrelatedMemoryId = Number(db.prepare(`
     (user_email, memory_type, category, title, content, entity_type, entity_id, importance_score, status, tags, metadata)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `).run("system", "case_insight", "case_note", "Unrelated case memory", `A different matter references ${caseId}`, "CASE", "mcp-other-case", 0.9, "active", "[]", "{}").lastInsertRowid);
+db.prepare("UPDATE role_permissions SET viewAllRecords = 1, manageFinance = 1 WHERE role = 'accountant'").run();
 
 const lawyer = {
   userEmail: "case-assignee@example.test",

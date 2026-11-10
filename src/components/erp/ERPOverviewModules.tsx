@@ -8,9 +8,9 @@ import LegalDocumentsManager from "../LegalDocumentsManager";
 import ToolsPage from "../ToolsPage";
 import CustomCalendar from "../CustomCalendar";
 import { AITrainingStudio } from "../AITrainingStudio";
-import { DocumentRegistryModule } from "./ERPModuleRegistry";
+import { DataAnalysisTool, DocumentRegistryModule } from "./ERPModuleRegistry";
 import { fetchApi } from "../../utils/api";
-import type { DashboardRecordSummary } from "../../modules/system/dashboardStats";
+import type { DashboardFinanceSummary, DashboardRecordSummary } from "../../modules/system/dashboardStats";
 
 export type ERPOverviewModulesProps = {
   activeTab: string;
@@ -21,7 +21,7 @@ export type ERPOverviewModulesProps = {
   isLoadingRecords: boolean;
   recordsLoadError: string | null;
   dashboardRecords: any[];
-  dashboardCounts: { records: number; clients: number; personnel: number; auditLogs: number; recordStats?: DashboardRecordSummary } | null;
+  dashboardCounts: { records: number; clients: number; personnel: number; auditLogs: number; recordStats?: DashboardRecordSummary; financialStats?: DashboardFinanceSummary } | null;
   events: any[];
   notifications: any[];
   myPermissions: Record<string, boolean> | null;
@@ -106,10 +106,12 @@ export function ERPOverviewModules({
         <DocumentRegistryModule user={user} myPermissions={myPermissions} users={users} records={records} />
       )}
 
+      {activeTab === "data_analysis" && (
+        <DataAnalysisTool />
+      )}
+
       {activeTab === "legal_tools" && (
-        <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
-          <ToolsPage isERP={true} user={user} />
-        </div>
+        <ToolsPage isERP={true} user={user} />
       )}
 
       {activeTab === "calendar" && (

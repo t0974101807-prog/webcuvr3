@@ -95,24 +95,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const refreshUser = async () => {
     try {
-      let token: string | null = null;
-      try {
-        token = localStorage.getItem("token");
-      } catch {
-        token = null;
-      }
-
       const cachedUser = readStoredUser();
-
-      if (!token || token === "undefined" || token === "null") {
-        clearStoredAuthentication();
-        setCurrentUser(null);
-        setIsLoading(false);
-        return;
-      }
 
       const res = await fetchApi("/api/auth/me");
       if (res?.status === 401) {
+        clearStoredAuthentication();
         setCurrentUser(null);
         setIsLoading(false);
         return;

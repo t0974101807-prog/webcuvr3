@@ -6,6 +6,8 @@ import LiveChatModal from "./LiveChatModal";
 import InternalChatModal from "./InternalChatModal";
 import { fetchApi } from "../utils/api";
 import { mapRoleToDb } from "../utils/role";
+import HermesAgentPanel from "../modules/ai/HermesAgentPanel";
+import FrameworkAgentsPanel from "../modules/ai/FrameworkAgentsPanel";
 
 type CaseDocumentSource = {
   caseId: string;
@@ -17,7 +19,7 @@ type CaseDocumentSource = {
 export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }) {
   const [isOpen, setIsOpen] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
-  const [activeTab, setActiveTab] = useState<"ai" | "cases">("ai");
+  const [activeTab, setActiveTab] = useState<"ai" | "cases" | "hermes" | "framework-agents">("ai");
   const [messages, setMessages] = useState<{ role: "user" | "ai"; text: string; sources?: CaseDocumentSource[] }[]>([
     { role: "ai", text: "Xin chào! Tôi là trợ lý AI bổ trợ của hệ thống. Nếu chưa cấu hình token/API, hệ thống vẫn vận hành bình thường. Khi AI được bật, tôi sẽ phân tích dữ liệu, tổng hợp thông tin, đánh giá và đề xuất hỗ trợ cho người dùng." }
   ]);
@@ -58,7 +60,7 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
   const [chatType, setChatType] = useState<"client" | "internal" | null>(null);
 
   useEffect(() => {
-    if (isOpen && currentUser && ["admin", "lawyer", "staff", "specialist", "legal_associate", "consultant"].includes(mapRoleToDb(currentUser.role))) {
+    if (isOpen && currentUser && ["admin", "director", "deputyDirector", "manager", "head_of_department", "controller", "prosecutor", "lawyer", "staff", "specialist", "legal_associate", "consultant"].includes(mapRoleToDb(currentUser.role))) {
       // Fetch records and users only for authenticated internal users.
       fetchApi("/api/erp-records")
         .then(async (res) => {
@@ -254,7 +256,7 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
                 </div>
               </div>
               
-              {currentUser && ["admin", "lawyer", "staff", "specialist", "legal_associate", "consultant"].includes(mapRoleToDb(currentUser.role)) && (
+              {currentUser && ["admin", "director", "deputyDirector", "manager", "head_of_department", "controller", "prosecutor", "lawyer", "staff", "specialist", "legal_associate", "consultant"].includes(mapRoleToDb(currentUser.role)) && (
                 <div className="flex bg-white/10 px-2 pb-0">
                   <button 
                     onClick={() => setActiveTab("ai")}
@@ -268,9 +270,28 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
                   >
                     Danh sách hồ sơ
                   </button>
+                  <button
+                    onClick={() => setActiveTab("hermes")}
+                    className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === "hermes" ? "border-white text-white" : "border-transparent text-white/70 hover:text-white"}`}
+                  >
+                    Hermes Agent
+                  </button>
+                  <button
+                    onClick={() => setActiveTab("framework-agents")}
+                    className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${activeTab === "framework-agents" ? "border-white text-white" : "border-transparent text-white/70 hover:text-white"}`}
+                  >
+                    Framework Agents
+                  </button>
                 </div>
               )}
             </div>
+
+            {activeTab === "hermes" && (
+              <HermesAgentPanel currentUser={currentUser} records={filteredRecords} />
+            )}
+            {activeTab === "framework-agents" && (
+              <FrameworkAgentsPanel records={filteredRecords} />
+            )}
 
             {/* Chat Body for AI */}
             {activeTab === "ai" && (

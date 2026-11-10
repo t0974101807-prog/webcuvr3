@@ -1,6 +1,6 @@
-# Vòng quay phân chia hồ sơ
+# Phân chia hồ sơ
 
-Quản trị viên, giám đốc, phó giám đốc, quản lý, trưởng phòng và kiểm soát viên có thể mở **Vòng quay phân chia hồ sơ** trong ERP để chọn hồ sơ và phân đồng thời một luật sư cùng một chuyên viên pháp lý.
+Quản trị viên, giám đốc, phó giám đốc, quản lý, trưởng phòng và kiểm soát viên có thể mở **Phân chia hồ sơ** trong ERP để chọn hồ sơ và phân đồng thời một luật sư cùng một chuyên viên pháp lý.
 
 - Hồ sơ có thể được lọc theo lĩnh vực và tìm theo mã, tên vụ việc, khách hàng hoặc người phụ trách.
 - Có thể chọn thủ công, chọn tất cả hồ sơ đang lọc, hoặc lấy ngẫu nhiên một số hồ sơ chưa có người phụ trách.

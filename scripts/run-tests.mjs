@@ -17,7 +17,7 @@ function findTestFiles(directory) {
     .flatMap((entry) => {
       const entryPath = resolve(directory, entry.name);
       if (entry.isDirectory()) return findTestFiles(entryPath);
-      return entry.isFile() && entry.name.endsWith(".test.ts") ? [entryPath] : [];
+      return entry.isFile() && /\.test\.tsx?$/.test(entry.name) ? [entryPath] : [];
     })
     .sort();
 }

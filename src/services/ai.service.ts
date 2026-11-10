@@ -2,6 +2,7 @@ import { fetchApi } from "../utils/api";
 
 export interface AskAIOptions {
   caseId?: string;
+  providerId?: number | "auto";
   onProviderUsed?: (provider: string) => void;
 }
 
@@ -38,6 +39,7 @@ export async function askAI(
         files: formattedFiles,
         enableSearchGrounding: enableSearchGrounding,
         ...(options.caseId ? { caseId: options.caseId } : {}),
+        ...(options.providerId && options.providerId !== "auto" ? { providerId: options.providerId } : {}),
       })
     });
 

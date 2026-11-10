@@ -1,5 +1,4 @@
 import { lazy, Suspense } from "react";
-import { HRModule } from "./ERPModuleRegistry";
 import SecurityView from "../SecurityView";
 
 const LazyPayrollView = lazy(() => import("../../modules/payroll/PayrollView"));
@@ -27,14 +26,9 @@ export function ERPHRModule({
 }: ERPHRModuleProps) {
   if (activeTab === "payroll") {
     return (
-      <HRModule
-        title={language === "vi" ? "Nhân sự & lương" : "HR & payroll"}
-        subtitle={language === "vi" ? "Attendance · payroll · reviews" : "Attendance · payroll · reviews"}
-      >
-        <Suspense fallback={<div className="p-6 text-sm text-slate-500">Đang tải bảng lương...</div>}>
-          <LazyPayrollView language={language} user={user} myPermissions={myPermissions} />
-        </Suspense>
-      </HRModule>
+      <Suspense fallback={<div className="p-6 text-sm text-slate-500">Đang tải bảng lương...</div>}>
+        <LazyPayrollView language={language} user={user} myPermissions={myPermissions} />
+      </Suspense>
     );
   }
 

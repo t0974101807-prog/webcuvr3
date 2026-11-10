@@ -1,16 +1,50 @@
 import path from 'path';
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { ensureLocalTlsCertificates } from './scripts/local-tls';
 
+const apiPort = process.env.API_PORT || '3000';
+const apiTarget = process.env.API_TARGET || `https://localhost:${apiPort}`;
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
     const isNativeDev = mode === 'native-dev';
+    const localTls = command === 'serve' && !isNativeDev
+      ? ensureLocalTlsCertificates()
+      : undefined;
+    if (localTls?.created) {
+      console.info(`Trust the local HTTPS CA once: ${localTls.caCertificatePath}`);
+    }
+    const apiProxyTarget = {
+      target: apiTarget,
+      ...(localTls ? { ca: readFileSync(localTls.caCertificatePath) } : {}),
+    };
+    const apiProxy = process.env.LEGALOS_VITE_MIDDLEWARE === 'true'
+      ? {}
+      : {
+          '/api': apiProxyTarget,
+          '/public-ai': apiProxyTarget,
+          '/uploads': apiProxyTarget,
+          '/health': apiProxyTarget,
+          '/socket.io': {
+            ...apiProxyTarget,
+            ws: true,
+          },
+        };
+    const https = localTls
+      ? {
+          key: readFileSync(localTls.keyPath),
+          cert: readFileSync(localTls.certificatePath),
+        }
+      : undefined;
     return {
       server: {
         port: isNativeDev ? 5173 : 3000,
         host: isNativeDev ? 'localhost' : '0.0.0.0',
+        https,
+        proxy: apiProxy,
         watch: {
           usePolling: true,
           ignored: [
@@ -28,18 +62,7 @@ export default defineConfig(({ mode }) => {
           ],
         },
       },
-      preview: {
-        proxy: {
-          '/api': 'http://localhost:3000',
-          '/public-ai': 'http://localhost:3000',
-          '/uploads': 'http://localhost:3000',
-          '/health': 'http://localhost:3000',
-          '/socket.io': {
-            target: 'http://localhost:3000',
-            ws: true,
-          },
-        },
-      },
+      preview: { https, proxy: apiProxy },
       plugins: [
         react(),
         tailwindcss(),

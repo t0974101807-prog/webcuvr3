@@ -13,6 +13,16 @@ const liveChatSigningKey = createHmac("sha256", config.SESSION_SECRET)
   .update("anh-duong-anonymous-live-chat-capability-v1")
   .digest();
 
+const LIVE_CHAT_OPERATOR_ROLES = new Set([
+  "admin",
+  "director",
+  "deputyDirector",
+  "manager",
+  "controller",
+  "head_of_department",
+]);
+const LIVE_CHAT_OVERVIEW_ROLES = new Set(["admin", "director", "manager", "controller"]);
+
 export function createAnonymousLiveChatSession() {
   const visitorId = `v_${randomUUID()}`;
   const token = jwt.sign(
@@ -57,11 +67,19 @@ export function canCustomerAccessLiveChat(user: any, visitorId: string) {
   return [String(user.username || ""), `client_${user.id}`].includes(visitorId);
 }
 
+export function canViewLiveChatOverview(user: any) {
+  return Boolean(
+    user &&
+    getAccountType(user) === "INTERNAL" &&
+    LIVE_CHAT_OVERVIEW_ROLES.has(mapRoleToDb(user.role))
+  );
+}
+
 export function canAccountAccessLiveChat(user: any, visitorId: string) {
   if (canCustomerAccessLiveChat(user, visitorId)) return true;
   if (!user || !visitorId) return false;
   if (getAccountType(user) !== "INTERNAL") return false;
-  return ["admin", "director", "deputyDirector", "manager", "controller", "head_of_department"].includes(mapRoleToDb(user.role));
+  return LIVE_CHAT_OPERATOR_ROLES.has(mapRoleToDb(user.role));
 }
 
 export function canJoinLiveChatRoom(user: any, visitorId: string, capabilityToken?: unknown) {

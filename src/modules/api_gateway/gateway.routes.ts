@@ -3,9 +3,10 @@ import crypto from "crypto";
 import db from "../../db/database";
 import { TrashService } from "../../services/trash.service";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
-import { auth, requireRoles } from "../../middleware/auth";
+import { auth, checkResourceAccess, requireRoles } from "../../middleware/auth";
 import { requireInternalRoleAccess } from "../cases/auditLogAccess";
 import { mqttTransport, MqttTransportError } from "../iot/mqttTransport";
+import { mapRoleToDb } from "../../utils/role";
 
 // Ensure the api_audit_logs and gateway config table exists
 try {
@@ -43,6 +44,56 @@ try {
 }
 
 const router = Router();
+
+function requireGatewayPermission(...permissionKeys: string[]) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const user = (req as any).user || (req as any).session?.user;
+    const role = mapRoleToDb(user?.role);
+    if (role === "admin") return next();
+
+    try {
+      const permissions = db.prepare("SELECT * FROM role_permissions WHERE role = ?").get(role) as Record<string, number> | undefined;
+      if (permissionKeys.some(key => Boolean(permissions?.[key]))) return next();
+      return res.status(403).json({
+        success: false,
+        error: "Bạn không có quyền thực hiện thao tác này theo ma trận phân quyền.",
+      });
+    } catch (error) {
+      console.error("[API Gateway] Failed to verify role permission:", error);
+      return res.status(503).json({ success: false, error: "Không thể xác minh quyền truy cập API Gateway." });
+    }
+  };
+}
+
+function requireGatewayCasePermission(action: "read" | "create" | "edit" | "delete") {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const user = (req as any).user || (req as any).session?.user;
+    const role = mapRoleToDb(user?.role);
+    if (role === "admin") return next();
+
+    try {
+      const permissions = db.prepare("SELECT viewAllRecords, editAllRecords, editPersonalRecords, deleteRecords FROM role_permissions WHERE role = ?")
+        .get(role) as Record<string, number> | undefined;
+      const recordId = String((req as any).params?.id || "");
+      const allowed = action === "read"
+        ? Boolean(permissions?.viewAllRecords) || Boolean(recordId && checkResourceAccess(user, "record", recordId))
+        : action === "create"
+          ? Boolean(permissions?.editAllRecords || permissions?.editPersonalRecords)
+          : action === "edit"
+            ? Boolean(permissions?.editAllRecords)
+              || Boolean(permissions?.editPersonalRecords && recordId && checkResourceAccess(user, "record", recordId))
+            : Boolean(permissions?.deleteRecords);
+      if (allowed) return next();
+      return res.status(403).json({
+        success: false,
+        error: "Bạn không có quyền thao tác hồ sơ này theo ma trận phân quyền.",
+      });
+    } catch (error) {
+      console.error("[API Gateway] Failed to verify case permission:", error);
+      return res.status(503).json({ success: false, error: "Không thể xác minh quyền truy cập hồ sơ." });
+    }
+  };
+}
 
 // Cache gateway config in-memory for speed
 const getGatewayConfig = (key: string, defaultValue: string = ""): string => {
@@ -109,25 +160,6 @@ const apiGatewayMiddleware = (req: Request, res: Response, next: NextFunction) =
         error: {
           code: "RATE_LIMITED",
           details: { ip: clientIp, currentRequests: clientState.count, limit }
-        },
-        meta: { requestId, traceId, timestamp: new Date().toISOString() }
-      });
-    }
-  }
-
-  // RBAC Authorization checking
-  const isRbacEnabled = getGatewayConfig("rbac_checking") === "enabled";
-  // Suppose certain endpoints like /api/v1/cases/delete or methods like DELETE require ADMIN role
-  if (isRbacEnabled && req.originalUrl.includes("/api/v1/cases") && req.method === "DELETE") {
-    if (gatewayRole !== "ADMIN") {
-      logGatewayAudit(gatewayUser, req.originalUrl, "REST", 403, requestId, traceId, clientIp as string, userAgent, "Forbidden: Missing CASE.DELETE scope");
-      return res.status(403).json({
-        success: false,
-        data: null,
-        message: "Quyền truy cập bị từ chối! Tài khoản không có phân quyền thực hiện hành động này (Yêu cầu vai trò ADMIN).",
-        error: {
-          code: "ACCESS_DENIED",
-          details: { role: gatewayRole, requiredPermission: "CASE.DELETE" }
         },
         meta: { requestId, traceId, timestamp: new Date().toISOString() }
       });
@@ -375,7 +407,7 @@ router.use("/api/v1", requireRoles("admin", "director"), apiGatewayMiddleware);
 /* ========================================================================= */
 
 // CASES DOMAIN
-router.get("/api/v1/cases", (req, res) => {
+router.get("/api/v1/cases", requireGatewayCasePermission("read"), (req, res) => {
   const ctx = (req as any).gatewayContext;
   try {
     // Standard pagination parameters
@@ -441,10 +473,10 @@ router.get("/api/v1/cases", (req, res) => {
   }
 });
 
-router.get("/api/v1/cases/:id", (req, res) => {
+router.get("/api/v1/cases/:id", requireGatewayCasePermission("read"), (req, res) => {
   const ctx = (req as any).gatewayContext;
   try {
-    const caseId = req.params.id;
+    const caseId = String(req.params.id);
     const record = db.prepare("SELECT * FROM cases WHERE id = ?").get(caseId);
 
     if (!record) {
@@ -475,7 +507,7 @@ router.get("/api/v1/cases/:id", (req, res) => {
   }
 });
 
-router.post("/api/v1/cases", (req, res) => {
+router.post("/api/v1/cases", requireGatewayCasePermission("create"), (req, res) => {
   const ctx = (req as any).gatewayContext;
   try {
     const { id, name, client, fee } = req.body;
@@ -518,7 +550,7 @@ router.post("/api/v1/cases", (req, res) => {
   }
 });
 
-router.put("/api/v1/cases/:id", (req, res) => {
+router.put("/api/v1/cases/:id", requireGatewayCasePermission("edit"), (req, res) => {
   const ctx = (req as any).gatewayContext;
   try {
     const caseId = req.params.id;
@@ -542,7 +574,7 @@ router.put("/api/v1/cases/:id", (req, res) => {
   }
 });
 
-router.patch("/api/v1/cases/:id", (req, res) => {
+router.patch("/api/v1/cases/:id", requireGatewayCasePermission("edit"), (req, res) => {
   const ctx = (req as any).gatewayContext;
   try {
     const caseId = req.params.id;
@@ -570,10 +602,10 @@ router.patch("/api/v1/cases/:id", (req, res) => {
   }
 });
 
-router.delete("/api/v1/cases/:id", async (req, res) => {
+router.delete("/api/v1/cases/:id", requireGatewayCasePermission("delete"), async (req, res) => {
   const ctx = (req as any).gatewayContext;
   try {
-    const caseId = req.params.id;
+    const caseId = String(req.params.id);
     // Perform true SOFT DELETE preserving data into recycle_bin
     const trashedData = await TrashService.softDelete(
       caseId,
@@ -630,7 +662,7 @@ router.options("/api/v1/cases", (req, res) => {
 });
 
 // DOCUMENT DOMAIN
-router.get("/api/v1/documents", (req, res) => {
+router.get("/api/v1/documents", requireGatewayPermission("viewAllRecords", "manageLegalDocs"), (req, res) => {
   const ctx = (req as any).gatewayContext;
   try {
     const files = db.prepare("SELECT * FROM files LIMIT 50").all();
@@ -645,7 +677,7 @@ router.get("/api/v1/documents", (req, res) => {
 });
 
 // USERS DOMAIN
-router.get("/api/v1/users", (req, res) => {
+router.get("/api/v1/users", requireGatewayPermission("manageUsers"), (req, res) => {
   try {
     const users = SharedDirectoryService.listGatewayUsers();
     res.json({
@@ -661,7 +693,7 @@ router.get("/api/v1/users", (req, res) => {
 /* ========================================================================= */
 /* 2. GRAPHQL API ENDPOINT                                                   */
 /* ========================================================================= */
-router.post("/api/v1/graphql", (req, res) => {
+router.post("/api/v1/graphql", requireGatewayPermission("viewAllRecords"), (req, res) => {
   const ctx = (req as any).gatewayContext;
   const { query, variables } = req.body;
 

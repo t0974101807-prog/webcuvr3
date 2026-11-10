@@ -44,6 +44,19 @@ const controllerToken = AuthService.generateJwtToken({
   name: "MQTT Gateway Controller",
   role: "controller",
 }, controllerSessionId);
+const directorId = Number(db.prepare(`
+  INSERT INTO users (username, password, name, role, account_type)
+  VALUES (?, ?, ?, ?, 'INTERNAL')
+`).run("gateway-permission-director", "not-used", "Gateway Permission Director", "director").lastInsertRowid);
+const directorSessionId = "gateway-permission-director-session";
+assert.equal(AuthService.claimLoginSession(directorId, directorSessionId, Date.now() + 60_000), true);
+const directorToken = AuthService.generateJwtToken({
+  id: directorId,
+  username: "gateway-permission-director",
+  name: "Gateway Permission Director",
+  role: "director",
+  account_type: "INTERNAL",
+}, directorSessionId);
 
 const app = express();
 app.use(express.json());
@@ -105,6 +118,37 @@ test("does not allow controller-only access to publish MQTT application events",
   });
 
   assert.equal(response.status, 403);
+});
+
+test("API Gateway case operations follow director role permissions", async () => {
+  const allowedByDefault = await fetch(`${baseUrl}/api/v1/cases`, {
+    headers: { ...headers, Authorization: `Bearer ${directorToken}` },
+  });
+  assert.equal(allowedByDefault.status, 200);
+
+  db.prepare(`
+    UPDATE role_permissions
+    SET viewAllRecords = 0, editAllRecords = 0, editPersonalRecords = 0,
+        deleteRecords = 0, manageUsers = 0
+    WHERE role = 'director'
+  `).run();
+
+  const deniedRead = await fetch(`${baseUrl}/api/v1/cases`, {
+    headers: { ...headers, Authorization: `Bearer ${directorToken}` },
+  });
+  assert.equal(deniedRead.status, 403);
+
+  const deniedCreate = await fetch(`${baseUrl}/api/v1/cases`, {
+    method: "POST",
+    headers: { ...headers, Authorization: `Bearer ${directorToken}` },
+    body: JSON.stringify({ name: "Unauthorized case", client: "Unauthorized client" }),
+  });
+  assert.equal(deniedCreate.status, 403);
+
+  const deniedUserList = await fetch(`${baseUrl}/api/v1/users`, {
+    headers: { ...headers, Authorization: `Bearer ${directorToken}` },
+  });
+  assert.equal(deniedUserList.status, 403);
 });
 
 test("rejects invalid application event payloads before attempting broker delivery", async () => {

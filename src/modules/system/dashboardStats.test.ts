@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { countRecentTimestampedEvents, deduplicateDashboardStatsRecords, filterDashboardStatsRecords, getDashboardStatsRecords, isNewDeviceLoginAudit, isOnLocalDay, summarizeDashboardRecords } from "./dashboardStats";
+import { buildDashboardMonthlyCashFlow, countRecentTimestampedEvents, deduplicateDashboardStatsRecords, filterDashboardStatsRecords, getDashboardStatsRecords, isNewDeviceLoginAudit, isOnLocalDay, summarizeDashboardRecordStatuses, summarizeDashboardRecords } from "./dashboardStats";
 
 test("matches audit timestamps to the local day and ignores time-only values", () => {
   const referenceDate = new Date(2025, 5, 15, 12);
@@ -89,12 +89,54 @@ test("summarizes all active system records without exposing record details", () 
   assert.equal(summary.activeCases, 1);
   assert.equal(summary.completedCases, 1);
   assert.equal(summary.overdueCases, 0);
-  assert.equal(summary.totalRevenue, 1_750_000);
   assert.equal(summary.assignedRecords, 1);
   assert.equal(summary.unassignedRecords, 1);
-  assert.deepEqual(summary.monthlyTrend[5], { year: 2025, month: 6, records: 2, revenue: 1.75 });
+  assert.deepEqual(summary.monthlyTrend[5], { year: 2025, month: 6, records: 2 });
+  assert.equal("totalRevenue" in summary, false);
   assert.deepEqual(summary.domainBreakdown.map(({ key, total }) => [key, total]), [
     ["litigation", 1], ["consultation", 1], ["representation", 0], ["compliance", 0], ["arbitration", 0],
   ]);
   assert.equal("records" in summary, false);
+});
+
+test("builds six-month cash-flow chart data from completed finance transactions", () => {
+  assert.deepEqual(
+    buildDashboardMonthlyCashFlow([
+      { year: 2025, month: 6, type: "thu", amount: 1_200_000 },
+      { year: 2025, month: 6, type: "chi", amount: 300_000 },
+      { year: 2025, month: 6, type: "pending", amount: 999_000 },
+      { year: 2024, month: 12, type: "thu", amount: 9_000_000 },
+    ], new Date(2025, 5, 15)),
+    [
+      { year: 2025, month: 1, income: 0, expenses: 0 },
+      { year: 2025, month: 2, income: 0, expenses: 0 },
+      { year: 2025, month: 3, income: 0, expenses: 0 },
+      { year: 2025, month: 4, income: 0, expenses: 0 },
+      { year: 2025, month: 5, income: 0, expenses: 0 },
+      { year: 2025, month: 6, income: 1_200_000, expenses: 300_000 },
+    ],
+  );
+});
+
+test("groups dashboard records into exclusive workflow statuses", () => {
+  assert.deepEqual(
+    summarizeDashboardRecordStatuses([
+      { id: "1", status: "Đang xử lý" },
+      { id: "2", status: "Hoàn thành" },
+      { id: "3", status: "Chờ duyệt" },
+      { id: "4", status: "Quá hạn" },
+      { id: "5", status: "Khác" },
+      { id: "6" },
+      { id: "duplicate", systemId: "shared", status: "Đang xử lý" },
+      { id: "duplicate-copy", systemId: "shared", status: "Hoàn thành" },
+      { id: "deleted", deleted: true, status: "Đang xử lý" },
+    ]),
+    [
+      { key: "active", count: 2 },
+      { key: "completed", count: 1 },
+      { key: "pending", count: 1 },
+      { key: "overdue", count: 1 },
+      { key: "other", count: 2 },
+    ],
+  );
 });

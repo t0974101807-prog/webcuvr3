@@ -572,7 +572,7 @@ export default function DocumentRegistryModule({ user, myPermissions, users, rec
   const canEdit = canRequestEdit || canApplyAuthorizedEdit || can("approveDocumentEdit");
   const canManage = can("manageDocumentTypes");
   return (
-    <main className="mx-auto w-full max-w-7xl space-y-5 p-4 sm:p-6" aria-labelledby="document-registry-title">
+    <main className="w-full min-w-0 space-y-4" aria-labelledby="document-registry-title">
       <header className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <span className="rounded-lg bg-[var(--color-primary)]/10 p-3 text-[var(--color-primary)]"><FileText size={22} aria-hidden="true" /></span>

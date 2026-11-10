@@ -394,3 +394,86 @@ test("the appointment creator can cancel a scheduled meeting", async () => {
   assert.equal(cancelResponse.status, 200);
   assert.equal((await cancelResponse.json() as { status: string }).status, "cancelled");
 });
+
+test("adversarial review routes are registered and restricted to participants and leaders", async () => {
+  const reviewId = "meeting-review-access-test";
+  db.prepare(`
+    INSERT INTO adversarial_reviews
+      (id, title, category, case_side, opposing_side, primary_user_id, lead_reviewer_id,
+       source_type, source_id, created_by, created_at)
+    VALUES (?, 'Review access test', 'Dân sự', 'Nguyên đơn', 'Bị đơn', ?, ?,
+       'meeting', ?, ?, ?)
+  `).run(reviewId, staff.id, attendee.id, reviewId, staff.id, new Date().toISOString());
+  db.prepare("INSERT INTO adversarial_review_cases (review_id, case_id) VALUES (?, ?)")
+    .run(reviewId, caseId);
+
+  const unauthorizedRead = await fetch(`${baseUrl}/api/meetings/reviews/${reviewId}`, {
+    headers: { authorization: `Bearer ${outsider.token}` },
+  });
+  assert.equal(unauthorizedRead.status, 403);
+
+  const participantRead = await fetch(`${baseUrl}/api/meetings/reviews/${reviewId}`, {
+    headers: { authorization: `Bearer ${attendee.token}` },
+  });
+  assert.equal(participantRead.status, 200);
+
+  const submission = await fetch(`${baseUrl}/api/meetings/reviews/${reviewId}/submit`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${attendee.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ decision: "APPROVED", feedback: "Đã hoàn thành phản biện." }),
+  });
+  assert.equal(submission.status, 200);
+
+  const unauthorizedDecision = await fetch(`${baseUrl}/api/meetings/reviews/${reviewId}/decision`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${staff.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ decision: "APPROVED" }),
+  });
+  assert.equal(unauthorizedDecision.status, 403);
+
+  const approval = await fetch(`${baseUrl}/api/meetings/reviews/${reviewId}/decision`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${admin.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ decision: "APPROVED" }),
+  });
+  assert.equal(approval.status, 200);
+  assert.equal(
+    (db.prepare("SELECT status FROM adversarial_reviews WHERE id = ?").get(reviewId) as { status: string }).status,
+    "APPROVED",
+  );
+});
+
+test("adversarial review creation cannot attach a case outside the requester's scope", async () => {
+  db.prepare("UPDATE role_permissions SET viewAllRecords = 0, viewPersonalRecords = 1 WHERE role = 'specialist'").run();
+  const response = await fetch(`${baseUrl}/api/meetings/reviews/prepare`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${outsider.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      category: "Dân sự",
+      caseIds: [caseId],
+      primaryUserId: staff.id,
+      supportCount: 0,
+      sourceType: "meeting",
+      sourceId: "scope-test",
+      title: "Không được gắn hồ sơ ngoài phạm vi",
+    }),
+  });
+
+  assert.equal(response.status, 403);
+  assert.equal(
+    Number((db.prepare("SELECT COUNT(*) AS count FROM adversarial_reviews WHERE source_id = 'scope-test'").get() as { count: number }).count),
+    0,
+  );
+});

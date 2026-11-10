@@ -167,7 +167,7 @@ export default function CaseAssignmentTool({ onManageUsers }: { onManageUsers?: 
     <section className="space-y-5" aria-labelledby="case-assignment-title">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 id="case-assignment-title" className="text-xl font-bold text-slate-900">Vòng quay phân chia hồ sơ</h2>
+          <h2 id="case-assignment-title" className="text-xl font-bold text-slate-900">Phân chia hồ sơ</h2>
           <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-600">
             Chọn một hoặc nhiều hồ sơ để phân đồng thời cho một luật sư và một chuyên viên. Phân theo lĩnh vực sẽ ưu tiên nhân sự có chuyên môn phù hợp, cân bằng số hồ sơ đang phụ trách và xoay vòng khi hòa tải.
           </p>

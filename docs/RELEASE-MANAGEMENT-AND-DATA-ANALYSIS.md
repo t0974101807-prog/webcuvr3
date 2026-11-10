@@ -2,11 +2,19 @@
 
 ## Release history and administrator update flow
 
-The administrator-only **Phiên bản & cập nhật** page reads release tags and notes from the GitHub Releases API for `t0974101807-prog/webcuvr3`. For a private repository, configure a server-side `GITHUB_TOKEN` with read-only access to repository contents/releases; never put the token in browser storage or an application setting. The API response is cached for five minutes and GitHub errors are shown instead of presenting a false success state.
+The **Phiên bản & cập nhật** page is restricted to administrators and directors. It reads release tags and notes from the GitHub Releases API for `GITHUB_REPOSITORY` (default: `t0974101807-prog/webcuvr3`), supports creating and editing releases, and tracks feature requests in the application database. New releases target `main`; tags must use semantic version format. Drafts and prereleases are visible to administrators but do not count as the latest stable version. For a private repository, configure a server-side `GITHUB_TOKEN` with repository read access; never put a token in browser storage or an application setting. If GitHub returns 404, verify the repository and token access. Release-list responses are cached for five minutes.
+
+In local development, the application serves all configured ports from one Vite middleware instance. HMR WebSocket clients on alias ports connect through the primary `PORT`.
 
 The current version comes from `APP_VERSION`, the npm lifecycle version, or the deployed `package.json` in that order. Tag releases with semantic versions and keep `package.json` version aligned with the deployed application. Publish feature notes in each GitHub Release body.
 
-The admin update button opens `.github/workflows/deploy-vps.yml` on GitHub. It does not execute commands in the application. The workflow accepts only the `main` ref, a pinned image digest, and the `staging` or `production` GitHub Environment. Configure required reviewers, environment variables, and secrets in GitHub before use. A deployment cannot be treated as complete until the protected workflow succeeds and its health/TLS checks pass.
+Configure these server-side credentials for management actions:
+
+- `GITHUB_RELEASE_TOKEN`: fine-grained token scoped to this repository with **Contents: read and write** permission, used to create and update releases.
+- `GITHUB_ACTIONS_TOKEN`: fine-grained token scoped to this repository with **Actions: read and write** permission, used to dispatch the deployment workflow and read its recent runs.
+- `GITHUB_TOKEN` is optional and read-only; it supports release listing for private repositories without granting write permissions.
+
+The deployment form dispatches `.github/workflows/deploy-vps.yml` from `main` with a pinned lowercase SHA-256 image digest and the selected `staging` or `production` environment. It does not execute commands in the application or bypass GitHub Environment approvals. Configure required reviewers, environment variables, and secrets in GitHub before use. Dispatch acceptance is only a queued workflow request—not proof that the deployment completed. Confirm success in the workflow run and its health/TLS checks.
 
 ## Uploaded data charts and spectrum
 

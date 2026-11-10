@@ -72,6 +72,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
       // Tools tabs
       "Tính án phí Tòa án": "Court Fee Calculator",
       "Tính bảng kê lãi": "Interest Calculator",
+      "Phân tích dữ liệu": "Data Analysis",
       "Biểu mẫu pháp lý": "Legal Templates",
       "Bản án công bố": "Published Judgments",
       "Án lệ Tối cao": "Supreme Precedents",
@@ -88,7 +89,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
   const [mobileActivityOpen, setMobileActivityOpen] = useState(false);
   const [mobileRecruitmentOpen, setMobileRecruitmentOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
-  const [officeCount, setOfficeCount] = useState<number>(8);
+  const [officeCount, setOfficeCount] = useState<number | null>(null);
   const { settings } = useContactSettings();
   const [navServices, setNavServices] = useState<any[]>([]);
   const [navLegalServices, setNavLegalServices] = useState<any[]>([]);
@@ -366,6 +367,11 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
 
   const activeServices = navServices.length > 0 ? navServices.map(s => s.title) : defaultServices;
   const activeLegalServices = navLegalServices.length > 0 ? navLegalServices.map(s => s.title) : defaultLegalServices;
+  const branchLabel = officeCount === null
+    ? (language === "vi" ? "Hệ thống chi nhánh" : "Our offices")
+    : language === "vi"
+      ? `${officeCount} chi nhánh toàn quốc`
+      : `${officeCount} offices nationwide`;
 
   const halfServices = Math.ceil(activeServices.length / 2);
   const servicesCol1 = activeServices.slice(0, halfServices);
@@ -416,7 +422,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
         <div className="flex items-center gap-6">
           <Link to="network" smooth={true} duration={500} className="flex items-center gap-1.5 cursor-pointer hover:text-[var(--color-accent)] transition-colors">
             <MapPin size={11} className="text-[var(--color-accent)]" />
-            {t('nav.branches', `Hệ thống ${officeCount} Chi nhánh`)}
+            {branchLabel}
           </Link>
           <span className="text-white/20">|</span>
           <span className="text-[var(--color-accent)] font-bold tracking-wider uppercase">{t('nav.consultation247', 'Tư vấn Pháp luật 24/7')}</span>
@@ -453,7 +459,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
           </div>
 
           {/* Desktop Menu */}
-          <div className="hidden lg:flex items-center gap-2.5 xl:gap-4 2xl:gap-6 flex-nowrap shrink-0">
+          <div className="hidden lg:flex items-center gap-1 xl:gap-4 2xl:gap-6 flex-nowrap shrink-0">
             {navLinks.map((link) => {
               const key = link.key || link.name;
               if (key === 'Giới thiệu') {
@@ -481,7 +487,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                         { label: "Giới thiệu chung", tab: "overview" },
                         { label: "Tầm nhìn - Sứ mệnh", tab: "values" },
                         { label: "Sơ đồ tổ chức", tab: "structure" },
-                        { label: `Hệ thống ${officeCount} Chi nhánh`, tab: "branches" },
+                        { label: branchLabel, tab: "branches" },
                         { label: "Thành tựu & Năng lực", tab: "achievements" }
                       ].map((sub) => (
                         <button
@@ -669,6 +675,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                       {[
                         { label: "Tính án phí Tòa án", tab: "fee" },
                         ...(user ? [{ label: "Tính bảng kê lãi", tab: "billing" }] : []),
+                        ...(user ? [{ label: "Phân tích dữ liệu", tab: "data_analysis" }] : []),
                         { label: "Biểu mẫu pháp lý", tab: "forms" },
                         { label: "Bản án công bố", tab: "judgments" },
                         { label: "Án lệ Tối cao", tab: "precedents" },
@@ -707,6 +714,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
               );
             })}
 
+            <div className={`hidden ${isLoggedIn ? 'xl:flex' : 'lg:flex'} items-center gap-2.5 xl:gap-4 2xl:gap-6 flex-nowrap`}>
             {/* Language Switcher Button */}
             <button
               id="navbar-language-toggle-desktop"
@@ -852,10 +860,45 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                 <span className="text-[11px] xl:text-xs 2xl:text-sm font-semibold">Đăng nhập</span>
               </button>
             )}
+            </div>
           </div>
 
           {/* Mobile Menu & Action Buttons */}
-          <div className="lg:hidden flex items-center gap-1.5 sm:gap-2">
+          <div className={`${isLoggedIn ? 'xl:hidden' : 'lg:hidden'} flex items-center gap-1.5 sm:gap-2`}>
+            {isLoggedIn && user && (
+              <button
+                type="button"
+                onClick={mapRoleToDb(user.role) === 'user' ? onClientPortalClick : onWorkClick}
+                aria-label={mapRoleToDb(user.role) === 'user' ? 'Hồ sơ của tôi' : 'Không gian làm việc'}
+                title={mapRoleToDb(user.role) === 'user' ? 'Hồ sơ của tôi' : 'Không gian làm việc'}
+                className={`inline-flex lg:hidden items-center gap-1.5 rounded-full border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                  shouldShowSolid
+                    ? 'border-[var(--color-primary)] bg-[var(--color-primary)]/5 text-[var(--color-primary)]'
+                    : 'border-white/50 bg-white/5 text-white'
+                }`}
+              >
+                {mapRoleToDb(user.role) === 'user' ? <User size={15} /> : <Briefcase size={15} />}
+                <span className="hidden sm:inline">
+                  {mapRoleToDb(user.role) === 'user' ? 'Hồ sơ của tôi' : 'Không gian làm việc'}
+                </span>
+              </button>
+            )}
+            {!isLoggedIn && (
+              <button
+                type="button"
+                onClick={onLoginClick}
+                aria-label="Đăng nhập"
+                title="Đăng nhập"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                  shouldShowSolid
+                    ? 'border-[var(--color-primary)] bg-[var(--color-primary)]/5 text-[var(--color-primary)]'
+                    : 'border-white/50 bg-white/5 text-white'
+                }`}
+              >
+                <User size={15} />
+                <span className="hidden sm:inline">Đăng nhập</span>
+              </button>
+            )}
             {/* Mobile Theme Toggle Button */}
             <button
               id="navbar-theme-toggle-mobile"
@@ -907,7 +950,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            className="lg:hidden bg-white dark:bg-slate-900 shadow-lg overflow-hidden max-h-[85vh] overflow-y-auto border-b border-slate-100 dark:border-slate-800"
+            className={`${isLoggedIn ? 'xl:hidden' : 'lg:hidden'} bg-white dark:bg-slate-900 shadow-lg overflow-hidden max-h-[85vh] overflow-y-auto border-b border-slate-100 dark:border-slate-800`}
           >
             <div className="px-4 pt-2 pb-6 space-y-2">
               {/* Mobile Drawer Theme Quick Switcher */}
@@ -1162,6 +1205,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                             {[
                               { label: "Tính án phí Tòa án", tab: "fee" },
                               ...(user ? [{ label: "Tính bảng kê lãi", tab: "billing" }] : []),
+                              ...(user ? [{ label: "Phân tích dữ liệu", tab: "data_analysis" }] : []),
                               { label: "Biểu mẫu pháp lý", tab: "forms" },
                               { label: "Bản án công bố", tab: "judgments" },
                               { label: "Án lệ Tối cao", tab: "precedents" },

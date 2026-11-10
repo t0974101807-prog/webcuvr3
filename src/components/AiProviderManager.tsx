@@ -14,6 +14,7 @@ import {
 } from "recharts";
 import { getAiProviderDefaults, getAiProviderModelOptions, type ConfigurableAiProviderType } from "../utils/aiProviderModels";
 import { getAiRuntimePresentation } from "./erp/aiRuntimePresentation";
+import { OpenMausBotMcpPanel } from "./OpenMausBotMcpPanel";
 
 export interface AiProvider {
   id: number;
@@ -151,12 +152,12 @@ const PRESET_PROVIDERS: AiProvider[] = [
   },
   {
     id: 5,
-    name: "Ollama Local GPU Gateway",
+    name: "Ollama Local",
     provider_type: "ollama",
     api_key: "LOCAL_GATEWAY",
     api_url: "http://localhost:11434/v1",
-    default_model: "qwen2.5-coder:32b",
-    task_assignment: "ocr",
+    default_model: "qwen2.5-coder:7b",
+    task_assignment: "all",
     temperature: 0.1,
     max_tokens: 4096,
     is_active: 1,
@@ -479,7 +480,7 @@ export const AiProviderManager: React.FC<AiProviderManagerProps> = ({
   fetchApi,
   language = "vi"
 }) => {
-  const [activeMainTab, setActiveMainTab] = useState<"providers" | "models" | "tasks" | "prompts" | "agents" | "analytics">("providers");
+  const [activeMainTab, setActiveMainTab] = useState<"providers" | "models" | "tasks" | "prompts" | "agents" | "analytics" | "openmausbot">("providers");
   const [aiRuntime, setAiRuntime] = useState({
     state: "NOT_CONFIGURED",
     enabled: true,
@@ -1059,6 +1060,18 @@ ${populatedText}
           >
             <BarChart3 size={15} />
             <span>6. Monitoring & Token Cost</span>
+          </button>
+
+          <button
+            onClick={() => setActiveMainTab("openmausbot")}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+              activeMainTab === "openmausbot"
+                ? "bg-indigo-600 text-white shadow-md"
+                : "text-slate-400 hover:text-white hover:bg-white/5"
+            }`}
+          >
+            <Bot size={15} />
+            <span>7. OpenMausBot MCP</span>
           </button>
         </div>
       </div>
@@ -1679,6 +1692,8 @@ ${populatedText}
           </div>
         </div>
       )}
+
+      {activeMainTab === "openmausbot" && <OpenMausBotMcpPanel fetchApi={fetchApi} />}
 
       {/* Modal Add / Edit Provider */}
       {isModalOpen && editingProvider && (

@@ -21,6 +21,7 @@ const [{ default: db }, { default: qaRouter }, { config }] = await Promise.all([
   import("./qa.routes"),
   import("../../config/env"),
 ]);
+(db as any).isSyncingFromFirestore = true;
 
 const employeeA = Number(db.prepare(`
   INSERT INTO users (username, password, name, role, account_type)
@@ -34,6 +35,10 @@ const reviewer = Number(db.prepare(`
   INSERT INTO users (username, password, name, role, account_type)
   VALUES (?, ?, ?, ?, 'INTERNAL')
 `).run("qa-test-reviewer", "unused", "QA Test Reviewer", "prosecutor").lastInsertRowid);
+const externalReviewer = Number(db.prepare(`
+  INSERT INTO users (username, password, name, role, account_type)
+  VALUES (?, ?, ?, ?, 'CUSTOMER')
+`).run("qa-test-external-reviewer", "unused", "QA Test External Reviewer", "controller").lastInsertRowid);
 
 db.prepare(`
   INSERT INTO quality_assurance_evaluations (id, staff_user_id, staff_name, score, audited_at)
@@ -100,6 +105,23 @@ test("a forged reviewer role cannot write an evaluation", async () => {
 
   assert.equal(response.status, 403);
   assert.equal(db.prepare("SELECT id FROM quality_assurance_evaluations WHERE id = ?").get("qa-forged"), undefined);
+});
+
+test("external accounts cannot use an internal QC role to access evaluations", async () => {
+  const headers = authHeader(externalReviewer, "qa-test-external-reviewer", "controller");
+  const readResponse = await fetch(`${baseUrl}/qa-evaluations`, { headers });
+  const writeResponse = await fetch(`${baseUrl}/qa-evaluation`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "qa-external-write", staff_name: "QA Test Employee A", score: "A" }),
+  });
+
+  assert.equal(readResponse.status, 403);
+  assert.equal(writeResponse.status, 403);
+  assert.equal(
+    db.prepare("SELECT id FROM quality_assurance_evaluations WHERE id = ?").get("qa-external-write"),
+    undefined,
+  );
 });
 
 test("a QC reviewer can write evaluations linked to a unique employee ID", async () => {

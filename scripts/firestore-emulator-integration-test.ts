@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 await import("./firestore-rules-emulator-test.mjs");
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "anh-duong-firestore-test-"));
 process.env.SQLITE_DB_PATH = path.join(tempDir, "lawfirm.db");
 process.env.SQLITE_DATA_DIR = path.join(tempDir, "data");
+process.env.ADMIN_INITIAL_PASSWORD = randomBytes(32).toString("hex");
 process.env.GCLOUD_PROJECT = "demo-anh-duong-rbac";
 process.env.FIRESTORE_INITIAL_LOCAL_UPLOAD = "false";
 process.env.FIRESTORE_STARTUP_SYNC_DIRECTION = "firestore_to_sqlite";

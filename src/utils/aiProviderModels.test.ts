@@ -7,7 +7,7 @@ test("provider defaults prefill a compatible endpoint and model", () => {
     apiUrl: "https://api.openai.com/v1",
     defaultModel: "gpt-4o"
   });
-  assert.equal(getAiProviderDefaults("ollama").defaultModel, "qwen2.5-coder:32b");
+  assert.equal(getAiProviderDefaults("ollama").defaultModel, "qwen2.5-coder:7b");
 });
 
 test("provider model suggestions include useful options and preserve custom model IDs", () => {

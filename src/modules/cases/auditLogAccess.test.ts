@@ -99,12 +99,13 @@ async function postAs(user: { token: string }, route: string, body: unknown) {
   });
 }
 
-test("only internal audit viewers are authorized for the audit log room", () => {
+test("authenticated accounts are authorized for the audit log room", () => {
   assert.equal(canViewAuditLogs({ role: "admin", account_type: "INTERNAL" }), true);
   assert.equal(canViewAuditLogs({ role: "controller", account_type: "INTERNAL" }), true);
-  assert.equal(canViewAuditLogs({ role: "client", account_type: "CUSTOMER" }), false);
-  assert.equal(canViewAuditLogs({ role: "admin", account_type: "CUSTOMER" }), false);
-  assert.equal(canViewAuditLogs({ role: "lawyer", account_type: "INTERNAL" }), false);
+  assert.equal(canViewAuditLogs({ role: "client", account_type: "CUSTOMER" }), true);
+  assert.equal(canViewAuditLogs({ role: "admin", account_type: "CUSTOMER" }), true);
+  assert.equal(canViewAuditLogs({ role: "lawyer", account_type: "INTERNAL" }), true);
+  assert.equal(canViewAuditLogs(null), false);
 });
 
 test("system monitoring privilege is based on role, not editable identity text", () => {
@@ -130,15 +131,29 @@ test("privileged role access requires an internal account and current database r
   assert.equal((await requestAs(downgraded, "test-privileged/status")).status, 403);
 });
 
-test("customer accounts cannot read organization-wide audit or activity logs", async () => {
+test("all authenticated accounts can read organization-wide audit and activity logs", async () => {
   for (const route of ["audit-logs", "activity-logs", "system/activity-logs"]) {
     const response = await requestAs(customer, route);
-    assert.equal(response.status, 403, `${route} must deny customer accounts`);
+    assert.equal(response.status, 200, `${route} must allow authenticated customer accounts`);
   }
 });
 
-test("internal audit viewers retain access to audit logs", async () => {
-  for (const user of [admin, controller]) {
+test("activity-log API does not expose an IP address as an entity ID", async () => {
+  db.prepare(`
+    INSERT INTO activity_logs (username, action_type, module_name, description, ip_address)
+    VALUES (?, ?, ?, ?, ?)
+  `).run("activity-log-mapping-test", "UPDATE", "KHÁCH HÀNG", "UPDATE /api/clients/:id", "192.0.2.10");
+
+  const response = await requestAs(admin, "system/activity-logs");
+  assert.equal(response.status, 200);
+  const body = await response.json() as { success: boolean; data: Array<{ entityId: string; details: { ipAddress: string } }> };
+  assert.equal(body.success, true);
+  assert.equal(body.data[0].entityId, "");
+  assert.equal(body.data[0].details.ipAddress, "192.0.2.10");
+});
+
+test("all authenticated internal roles retain access to audit logs", async () => {
+  for (const user of [admin, controller, createUser("audit-access-lawyer", "lawyer", "INTERNAL")]) {
     for (const route of ["audit-logs", "activity-logs", "system/activity-logs"]) {
       const response = await requestAs(user, route);
       assert.equal(response.status, 200, `${route} must remain available to internal audit viewers`);
@@ -171,7 +186,7 @@ test("changing an account's type revokes its active session", async () => {
   const staleClaimsResponse = await fetch(`${baseUrl}/api/audit-logs`, {
     headers: { authorization: `Bearer ${staleClaimsToken}` },
   });
-  assert.equal(staleClaimsResponse.status, 403);
+  assert.equal(staleClaimsResponse.status, 200);
 });
 
 test("only current internal accounts can write audit logs and actor identity comes from the database", async () => {
@@ -190,7 +205,7 @@ test("only current internal accounts can write audit logs and actor identity com
   assert.equal(staleClaimsResponse.status, 403);
 });
 
-test("customer accounts cannot access privileged system monitoring data", async () => {
+test("system monitoring stays role-gated while authenticated users can view audit logs", async () => {
   const customerResponse = await requestAs(customer, "test-system-monitoring/status");
   assert.equal(customerResponse.status, 403);
 
@@ -201,10 +216,10 @@ test("customer accounts cannot access privileged system monitoring data", async 
   assert.equal(adminResponse.status, 200);
 
   const staffAuditResponse = await requestAs(createUser("audit-access-audit-staff", "staff", "INTERNAL"), "test-audit-view/status");
-  assert.equal(staffAuditResponse.status, 403);
+  assert.equal(staffAuditResponse.status, 200);
 });
 
-test("audit socket notifications use the restricted room and contain only the log id", () => {
+test("audit socket notifications use the authenticated audit room and contain only the log id", () => {
   const emissions: Array<{ room: string; event: string; payload: Record<string, unknown> }> = [];
   TrashService.setSocketServer({
     to(room: string) {

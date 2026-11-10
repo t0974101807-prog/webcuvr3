@@ -17,6 +17,7 @@ services:
       UPLOAD_DIR: /app/uploads
       NAS_STORAGE_DIR: /app/uploads/nas_storage
       PROMETHEUS_METRICS_TOKEN_FILE: /run/secrets/prometheus_metrics_token
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
     volumes:
       - ${LEGALOS_STATE_DIR:?Run scripts/legalos-vps.sh init first}/data:/app/data
       - ${LEGALOS_STATE_DIR:?Run scripts/legalos-vps.sh init first}/uploads:/app/uploads
@@ -40,6 +41,23 @@ services:
       timeout: 5s
       retries: 5
       start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
+
+  ollama:
+    profiles:
+      - local-ai
+    image: ollama/ollama:0.12.6
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - legalos
+    security_opt:
+      - no-new-privileges:true
     logging:
       driver: json-file
       options:
@@ -110,6 +128,7 @@ volumes:
   caddy_data:
   caddy_config:
   prometheus_data:
+  ollama_data:
 
 secrets:
   prometheus_metrics_token:

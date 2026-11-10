@@ -2,8 +2,7 @@ import { Router } from "express";
 import { auth, getAccountType, requirePermission as requireSystemPermission } from "../../middleware/auth";
 import db from "../../db/database";
 import { ATTENDANCE_DEVICE_TYPES } from "../iot/attendanceDeviceTypes";
-import { GoogleGenAI } from "@google/genai";
-import { getConfiguredGeminiProvider } from "../ai/ai.routes";
+import { generateConfiguredAiContent } from "../ai/ai.routes";
 import { v4 as uuidv4 } from "uuid";
 import { encodeCursor, decodeCursor } from "../../utils/cursor";
 import { normalizeBranchName } from "../../utils/branch";
@@ -21,8 +20,11 @@ import { canCreateElevatedHrRole, canViewPayroll, isAllowedHrCreatedRole } from 
 const router = Router();
 const requireHrManage = (req: any, res: any, next: any) => {
   auth(req, res, () => {
+    if (getAccountType(req.user || req.session?.user) !== "INTERNAL") {
+      return res.status(403).json({ success: false, error: 'Chỉ tài khoản nội bộ được quản lý nghiệp vụ nhân sự.' });
+    }
     const role = mapRoleToDb(req.user?.role || req.session?.user?.role || '');
-    if (role === 'admin' || role === 'director') return next();
+    if (role === 'admin') return next();
     const permissions = db.prepare('SELECT manageHR, manageUsers FROM role_permissions WHERE role = ?').get(role) as any;
     if (permissions?.manageHR || permissions?.manageUsers) return next();
     return res.status(403).json({ success: false, error: 'Bạn không có quyền quản lý nghiệp vụ nhân sự.' });
@@ -33,6 +35,9 @@ const requirePermission = (permissionKey: string) =>
 
 const requireEmployeeDirectoryRead = (req: any, res: any, next: any) => {
   auth(req, res, () => {
+    if (getAccountType(req.user || req.session?.user) !== "INTERNAL") {
+      return res.status(403).json({ success: false, error: 'Chỉ tài khoản nội bộ được xem danh sách nhân sự.' });
+    }
     const role = mapRoleToDb(req.user?.role || req.session?.user?.role || '');
     const permissions = db.prepare('SELECT manageHR, manageUsers, manageFinance FROM role_permissions WHERE role = ?').get(role) as any;
     if (permissions?.manageHR || permissions?.manageUsers || canViewPayroll(role, permissions)) return next();
@@ -42,6 +47,9 @@ const requireEmployeeDirectoryRead = (req: any, res: any, next: any) => {
 
 const requireHrRead = (req: any, res: any, next: any) => {
   auth(req, res, () => {
+    if (getAccountType(req.user || req.session?.user) !== "INTERNAL") {
+      return res.status(403).json({ success: false, error: 'Chỉ tài khoản nội bộ được xem dữ liệu nhân sự.' });
+    }
     const role = mapRoleToDb(req.user?.role || req.session?.user?.role || '');
     const permissions = db.prepare('SELECT manageHR, manageUsers FROM role_permissions WHERE role = ?').get(role) as any;
     const canViewAll = Boolean(permissions?.manageHR || permissions?.manageUsers) || ['admin', 'director', 'deputyDirector', 'controller', 'accountant', 'prosecutor'].includes(role);
@@ -57,6 +65,9 @@ const requireHrRead = (req: any, res: any, next: any) => {
 };
 const requirePayrollRead = (req: any, res: any, next: any) => {
   auth(req, res, () => {
+    if (getAccountType(req.user || req.session?.user) !== "INTERNAL") {
+      return res.status(403).json({ success: false, error: 'Chỉ tài khoản nội bộ được xem bảng lương.' });
+    }
     const role = mapRoleToDb(req.user?.role || req.session?.user?.role || '');
     const permissions = db.prepare('SELECT manageUsers, manageFinance FROM role_permissions WHERE role = ?').get(role) as any;
     if (!canViewPayroll(role, permissions)) {
@@ -77,7 +88,7 @@ const requirePayrollRead = (req: any, res: any, next: any) => {
 };
 
 function canManageHrData(user: any): boolean {
-  if (!user?.role) return false;
+  if (!user?.role || getAccountType(user) !== "INTERNAL") return false;
   const mappedRole = mapRoleToDb(user.role);
   const permissions = db.prepare("SELECT manageUsers FROM role_permissions WHERE role = ?").get(mappedRole) as any;
   return !!permissions?.manageUsers;
@@ -94,13 +105,6 @@ const requireInternalEmployee = (req: any, res: any, next: any) => {
   }
   next();
 };
-
-// Helper for AI initialization
-function getAiClient() {
-  const apiKey = getConfiguredGeminiProvider()?.api_key || process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
-  return new GoogleGenAI({ apiKey });
-}
 
 // Socket broadcast middleware for HRM events
 router.use((req: any, res: any, next: any) => {
@@ -125,7 +129,7 @@ router.use((req: any, res: any, next: any) => {
 router.get("/dashboard", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
     const today = new Date().toISOString().split("T")[0];
-    const totalEmployees = (db.prepare("SELECT COUNT(*) as c FROM users WHERE LOWER(COALESCE(role, '')) NOT IN ('client', 'customer', 'khách hàng', 'khach hang')").get() as any)?.c || 0;
+    const totalEmployees = SharedDirectoryService.listStaff().length;
     const presentToday = (db.prepare("SELECT COUNT(DISTINCT employee_id) as c FROM hr_attendance WHERE date = ? AND status = 'Present'").get(today) as any)?.c || 0;
     const lateToday = (db.prepare("SELECT COUNT(DISTINCT employee_id) as c FROM hr_attendance WHERE date = ? AND late_minutes > 0").get(today) as any)?.c || 0;
     const earlyLeaveToday = (db.prepare("SELECT COUNT(DISTINCT employee_id) as c FROM hr_attendance WHERE date = ? AND early_leave > 0").get(today) as any)?.c || 0;
@@ -144,15 +148,15 @@ router.get("/dashboard", requirePermission("manageUsers"), (req: any, res: any) 
     const currentMonth = (new Date().getMonth() + 1).toString().padStart(2, '0');
     const birthdayEmployees = db.prepare("SELECT id, name, dob, title, branch FROM users WHERE dob LIKE ? OR dob LIKE ?").all(`%/${currentMonth}/%`, `%- ${currentMonth}-%`);
 
-    // Timekeeper devices are sourced from the registered IoT inventory.
-    db.prepare(`
-      UPDATE iot_devices
-      SET status = 'offline'
-      WHERE last_seen IS NULL OR datetime(last_seen) < datetime('now', '-5 minutes')
-    `).run();
+    // Report stale devices as offline without mutating inventory during a read.
     const timekeeperTypePlaceholders = ATTENDANCE_DEVICE_TYPES.map(() => "?").join(", ");
     const timekeepers = (db.prepare(`
-      SELECT id, name, device_type, status, last_seen, ip_address
+      SELECT id, name, device_type,
+             CASE
+               WHEN last_seen IS NULL OR datetime(last_seen) < datetime('now', '-5 minutes') THEN 'offline'
+               ELSE status
+             END AS status,
+             last_seen, ip_address
       FROM iot_devices
       WHERE device_type IN (${timekeeperTypePlaceholders})
       ORDER BY name ASC
@@ -519,7 +523,7 @@ router.post("/attendance/check-in-out", requirePermission("manageUsers"), (req: 
     const requestedEmployeeId = employee_id === undefined || employee_id === null ? String(currentUserId) : String(employee_id);
     const mappedRole = mapRoleToDb(currentUser.role);
     const permissions = db.prepare("SELECT manageUsers FROM role_permissions WHERE role = ?").get(mappedRole) as any;
-    const canManageAttendanceForOthers = !!permissions?.manageUsers || ['admin', 'director'].includes(mappedRole);
+    const canManageAttendanceForOthers = !!permissions?.manageUsers || mappedRole === 'admin';
     if (requestedEmployeeId !== String(currentUserId) && !canManageAttendanceForOthers) {
       return res.status(403).json({ success: false, error: "Chỉ được chấm công cho tài khoản đang đăng nhập." });
     }
@@ -550,9 +554,11 @@ router.post("/attendance/check-in-out", requirePermission("manageUsers"), (req: 
         return res.status(400).json({ success: false, error: "Tọa độ GPS hợp lệ là bắt buộc cho phương thức GPS." });
       }
     }
-    const employee = db.prepare("SELECT id FROM users WHERE id = ?").get(empIdStr);
-    if (!employee) {
-      return res.status(404).json({ success: false, error: "Không tìm thấy nhân viên." });
+    const employee = db.prepare("SELECT id, role, account_type FROM users WHERE id = ?").get(empIdStr) as
+      | { id: number; role?: string; account_type?: string }
+      | undefined;
+    if (!employee || getAccountType(employee) !== "INTERNAL") {
+      return res.status(404).json({ success: false, error: "Không tìm thấy nhân viên nội bộ." });
     }
     const existing = db.prepare("SELECT * FROM hr_attendance WHERE employee_id = ? AND date = ?").get(empIdStr, today) as any;
     const action = resolveAttendanceAction(existing, type);
@@ -685,13 +691,15 @@ router.post("/leave", auth, requireInternalEmployee, (req: any, res: any) => {
     }
     const role = mapRoleToDb(req.user?.role || "");
     const permissions = db.prepare("SELECT manageHR, manageUsers FROM role_permissions WHERE role = ?").get(role) as { manageHR?: number; manageUsers?: number } | undefined;
-    const canSubmitForOthers = ["admin", "director"].includes(role) || Boolean(permissions?.manageHR || permissions?.manageUsers);
+    const canSubmitForOthers = role === "admin" || Boolean(permissions?.manageHR || permissions?.manageUsers);
     if (requestedEmployeeId !== currentEmployeeId && !canSubmitForOthers) {
       return res.status(403).json({ success: false, error: "Bạn chỉ có thể gửi đơn nghỉ phép cho chính mình." });
     }
-    const employee = db.prepare("SELECT id FROM users WHERE CAST(id AS TEXT) = ?").get(requestedEmployeeId);
-    if (!employee) {
-      return res.status(404).json({ success: false, error: "Không tìm thấy nhân sự được chọn." });
+    const employee = db.prepare("SELECT id, role, account_type FROM users WHERE CAST(id AS TEXT) = ?").get(requestedEmployeeId) as
+      | { id: number; role?: string; account_type?: string }
+      | undefined;
+    if (!employee || getAccountType(employee) !== "INTERNAL") {
+      return res.status(404).json({ success: false, error: "Không tìm thấy nhân sự nội bộ được chọn." });
     }
     if (typeof attachment === "string" && attachment.length > 1_000_000) {
       return res.status(400).json({ success: false, error: "Tệp đính kèm vượt quá dung lượng cho phép." });
@@ -890,7 +898,7 @@ router.get("/kpi", requireHrRead, (req: any, res: any) => {
 
     const scope = req.hrCanViewAll ? "" : " AND p.employee_id = @employee_id";
     const kpis = db.prepare(`
-      SELECT p.*, u.name as employee_name, u.title, u.role
+      SELECT p.*, u.name as employee_name, u.title, u.role, u.practice_areas
       FROM hr_performances p
       JOIN users u ON p.employee_id = CAST(u.id AS TEXT)
       WHERE p.month = @month AND p.year = @year AND LOWER(COALESCE(u.role, '')) <> 'admin' AND LOWER(COALESCE(u.username, '')) <> 'admin'${scope}
@@ -1241,20 +1249,13 @@ router.post("/ai-assistant", auth, requirePermission("manageUsers"), async (req:
       });
     }
 
-    // Default Gemini AI response
-    const ai = getAiClient();
-    if (ai) {
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents: `Bạn là trợ lý AI HR Trí tuệ nhân tạo của Legal OS (Hãng luật Ánh Dương). Hãy trả lời chuyên nghiệp, chính xác về tư vấn quy định nội quy, tính lương, KPI, phép năm, đánh giá hiệu suất nhân sự cho câu hỏi sau: "${question}"`
-      });
-      return res.json({ success: true, answer: response.text });
-    }
-
-    res.json({
-      success: true,
-      answer: `Hệ thống AI HR Assistant đã ghi nhận câu hỏi: "${question}". Theo quy định Luật Lao động 2019 và Nội quy Hãng luật Ánh Dương: Thời giờ làm việc tiêu chuẩn là 8 giờ/ngày (44 giờ/tuần). Mọi đăng ký phép năm, nghỉ bù hoặc tăng ca OT cần nộp trước 24h trên portal ESS.`
-    });
+    const response = await generateConfiguredAiContent(
+      `Câu hỏi: "${question}"`,
+      {
+        systemInstruction: "Bạn là trợ lý AI nhân sự của Legal OS (Hãng luật Ánh Dương). Hãy trả lời chuyên nghiệp, chính xác về nội quy, tính lương, KPI, phép năm và đánh giá hiệu suất. Không khẳng định quy định pháp luật nếu không có căn cứ chắc chắn.",
+      },
+    );
+    return res.json({ success: true, answer: response.text });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }

@@ -1,5 +1,5 @@
 services:
-  nginx:
+  caddy:
     deploy:
       resources:
         limits:

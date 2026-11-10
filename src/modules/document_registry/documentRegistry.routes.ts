@@ -3,7 +3,6 @@ import multer from "multer";
 import {
   auth,
   checkResourceAccess,
-  getDataScope,
   getAccountType,
 } from "../../middleware/auth";
 import db from "../../db/database";
@@ -55,7 +54,7 @@ function requireRegistryPermission(action: keyof typeof permissionColumns | Arra
       const actions = Array.isArray(action) ? action : [action];
       const permissionKeys = actions.map(item => permissionColumns[item]);
       const permissions = db.prepare(`SELECT ${[...permissionKeys, "viewAllRecords"].join(", ")} FROM role_permissions WHERE role = ?`).get(role) as any;
-      const privileged = role === "admin" || role === "director";
+      const privileged = role === "admin";
       if (!privileged && !permissionKeys.some(permissionKey => permissions?.[permissionKey])) {
         return res.status(403).json({ success: false, error: "Bạn không có quyền thực hiện thao tác này." });
       }
@@ -86,11 +85,7 @@ function canReadDocument(user: RegistryUser, role: string, permissions: any, doc
     return hasCase(String(document.caseId))
       && checkResourceAccess(user, "record", String(document.caseId));
   }
-  if (role === "admin" || role === "director" || permissions?.viewAllRecords) return true;
-  const scope = getDataScope(user);
-  if (scope === "BRANCH") {
-    return Boolean(user.branch && document.branch && user.branch === document.branch);
-  }
+  if (role === "admin" || permissions?.viewAllRecords) return true;
   return Number(document.createdById) === user.id || Number(document.responsibleUserId) === user.id;
 }
 

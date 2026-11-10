@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Loader2, Printer, Save } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertCircle, CheckCircle2, Loader2, Plus, Printer, Save } from "lucide-react";
 import DateInput from "./DateInput";
 import { fetchApi } from "../utils/api";
 import type {
@@ -27,6 +27,8 @@ export default function CompanyCultureManager() {
   const [selectedFormCode, setSelectedFormCode] = useState("BM-01");
   const [changeReason, setChangeReason] = useState("");
   const [history, setHistory] = useState<CompanyCultureRevision[]>([]);
+  const [newSectionId, setNewSectionId] = useState("");
+  const newSectionRef = useRef<HTMLDetailsElement | null>(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
@@ -52,10 +54,47 @@ export default function CompanyCultureManager() {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    if (newSectionId && newSectionRef.current) newSectionRef.current.open = true;
+  }, [newSectionId]);
+
   const updateCulture = (update: (current: CompanyCultureData) => CompanyCultureData) => {
     setCulture(current => current ? update(current) : current);
     setError("");
     setSuccess("");
+  };
+
+  const addCompanyHistory = () => {
+    if (!culture || culture.sections.length >= 30) return;
+
+    const createdAt = Date.now();
+    let newId = `company-history-${createdAt}`;
+    let idSuffix = 1;
+    while (culture.sections.some(section => section.id === newId)) {
+      newId = `company-history-${createdAt}-${idSuffix++}`;
+    }
+
+    const baseSlug = "lich-su-hinh-thanh-va-phat-trien";
+    let newSlug = baseSlug;
+    let slugSuffix = 2;
+    while (culture.sections.some(section => section.slug === newSlug)) {
+      newSlug = `${baseSlug}-${slugSuffix++}`;
+    }
+
+    setNewSectionId(newId);
+    updateCulture(current => ({
+      ...current,
+      sections: [...current.sections, {
+        id: newId,
+        slug: newSlug,
+        title: "Lịch sử hình thành và phát triển",
+        summary: "Bổ sung khái quát quá trình hình thành và phát triển của công ty.",
+        content: "Cập nhật các mốc thời gian, sự kiện và dấu ấn phát triển đã được công ty xác nhận.",
+        highlight: "",
+        published: false,
+        order: Math.min(999, Math.max(0, ...current.sections.map(section => section.order)) + 1),
+      }],
+    }));
   };
 
   const saveCulture = async () => {
@@ -168,12 +207,27 @@ export default function CompanyCultureManager() {
       </section>
 
       <section className="space-y-3">
-        <div>
-          <h3 className="text-lg font-bold text-slate-900">12 nội dung dành cho website</h3>
-          <p className="text-sm text-slate-600">Chỉ các mục được bật “Xuất bản” mới xuất hiện trên website và ấn phẩm. Chỉ đưa thông tin giới thiệu khái quát; không nhập quy trình, chính sách nhân sự, dữ liệu khách hàng hoặc nội dung nội bộ.</p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-bold text-slate-900">Nội dung công khai ({culture.sections.length}/30)</h3>
+            <p className="text-sm text-slate-600">Chỉ các mục được bật “Xuất bản” mới xuất hiện trên website và ấn phẩm. Chỉ đưa thông tin giới thiệu khái quát; không nhập quy trình, chính sách nhân sự, dữ liệu khách hàng hoặc nội dung nội bộ.</p>
+          </div>
+          <button
+            type="button"
+            onClick={addCompanyHistory}
+            disabled={culture.sections.length >= 30}
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-[var(--color-primary)] px-3.5 py-2.5 text-sm font-semibold text-[var(--color-primary)] transition-colors hover:bg-[var(--color-primary)]/5 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Plus size={16} />
+            Thêm lịch sử hình thành và phát triển
+          </button>
         </div>
         {culture.sections.map((section, index) => (
-          <details key={section.id} className="group rounded-xl border border-slate-200 bg-white">
+          <details
+            key={section.id}
+            ref={section.id === newSectionId ? newSectionRef : undefined}
+            className="group rounded-xl border border-slate-200 bg-white"
+          >
             <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 p-4">
               <span className="font-semibold text-slate-900">{String(index + 1).padStart(2, "0")} · {section.title || "Mục chưa có tiêu đề"}</span>
               <span className={`rounded-full px-3 py-1 text-xs font-bold ${section.published ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>

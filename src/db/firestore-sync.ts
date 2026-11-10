@@ -8,6 +8,7 @@ import {
   getFirestoreStartupSyncTables,
 } from "./firestoreSyncPolicy";
 import { applyFirestoreRecordChange } from "./recordFirestoreSync";
+import { revokeDeletedUserSessions, revokeUserSessionsIfAuthorizationChanges } from "./userAuthorizationSync";
 import { debugLog } from "../utils/logger";
 import { 
   getLitigationDb, 
@@ -56,6 +57,9 @@ const TABLES_TO_SYNC = [
   "contact_settings",
   "attendance",
   "report_unlock_requests",
+  "system_events",
+  "event_work_reports",
+  "event_report_unlock_requests",
   "land_prices",
   "subdivision_limits",
   "land_documents",
@@ -245,6 +249,9 @@ export async function syncFromFirestore(): Promise<{ status: "synced" } | { stat
                   if (typeof value === "object") return JSON.stringify(value);
                   return value;
                 });
+                if (tableName === "users") {
+                  revokeUserSessionsIfAuthorizationChanges(targetDb, data.id, data);
+                }
                 const insertQuery = `INSERT OR REPLACE INTO ${tableName} (${columns}) VALUES (${placeholders})`;
                 targetDb.prepare(insertQuery).run(...values);
               }
@@ -677,6 +684,9 @@ export function startRealTimeSync(notifyChange?: FirestoreRealtimeChangeNotifier
 
               const queryStr = `INSERT OR REPLACE INTO ${quoteIdentifier(tableName)} (${columns}) VALUES (${placeholders})`;
               try {
+                if (tableName === "users") {
+                  revokeUserSessionsIfAuthorizationChanges(targetDb, data.id ?? docId, data);
+                }
                 targetDb.prepare(queryStr).run(...values);
                 debugLog(`[RealTimeSync] Synced addition/modification for ${tableName}/${docId}`);
                 if (!initialSnapshot) notifyRealtimeChange(tableName, "upsert");
@@ -690,6 +700,7 @@ export function startRealTimeSync(notifyChange?: FirestoreRealtimeChangeNotifier
               const quoteIdentifier = (identifier: string) => `"${identifier.replace(/"/g, '""')}"`;
               const idColumn = tableName === "role_permissions" ? "role" : "id";
               const deleteQuery = `DELETE FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(idColumn)} = ?`;
+              if (tableName === "users") revokeDeletedUserSessions(targetDb, docId);
               const result = targetDb.prepare(deleteQuery).run(docId);
               debugLog(`[RealTimeSync] Synced removal of ${tableName}/${docId}`);
               if (!initialSnapshot && result.changes > 0) notifyRealtimeChange(tableName, "delete");

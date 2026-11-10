@@ -11,8 +11,15 @@ test("notification audience supports global, role, account, and case targeting",
   assert.equal(canViewNotification(employee, { sendTo: "specific", selectedCases: '["CASE-1"]' }), true);
 });
 
-test("notification audience does not expose targeted notices to unrelated users", () => {
-  assert.equal(canViewNotification(employee, { sendTo: "specific", selectedUsers: '["admin"]' }), false);
-  assert.equal(canViewNotification(employee, { sendTo: "controller", selectedUsers: "[]", selectedCases: "[]" }), false);
+test("authenticated users can view notices regardless of configured audience", () => {
+  assert.equal(canViewNotification(employee, { sendTo: "specific", selectedUsers: '["admin"]' }), true);
+  assert.equal(canViewNotification(employee, { sendTo: "controller", selectedUsers: "[]", selectedCases: "[]" }), true);
   assert.equal(canViewNotification(null, { sendTo: "all" }), false);
+});
+
+test("authenticated external accounts can view notices targeting internal roles", () => {
+  const externalAdmin = { id: 13, username: "portal-admin", name: "Portal Admin", role: "admin", account_type: "CUSTOMER" };
+  const adminNotice = { sendTo: "admin", selectedUsers: "[]", selectedCases: "[]" };
+
+  assert.equal(canViewNotification(externalAdmin, adminNotice), true);
 });

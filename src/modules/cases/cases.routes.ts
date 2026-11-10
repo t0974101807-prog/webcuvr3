@@ -14,7 +14,6 @@ import {
   persistCaseCodeIfColumnExists,
   withLitigationCodeAllocation
 } from "./litigationCode";
-import { createActivityLog } from "../../services/activityLog.service";
 import { SharedDirectoryService } from "../../application/services/sharedDirectory.service";
 import { matchesClientRecord } from "../../utils/clientRecordLink";
 import { canViewNotification } from "./notificationAudience";
@@ -26,7 +25,12 @@ import { resolveEventCaseLink } from "../../utils/eventCaseLink";
 import { createUniqueSystemId, isCanonicalSystemId, normalizeRecordIdentity } from "../../utils/recordIdentity";
 import { normalizeBranchName } from "../../utils/branch";
 import { summarizeAccessibleUnreadMessages } from "./unreadMessages";
-import { requireAuditLogAccess } from "./auditLogAccess";
+import { requireAuditLogAccess, requireInternalAccountAccess } from "./auditLogAccess";
+import {
+  getEventWorkReportAvailableAt,
+  getEventWorkReportDueAt,
+  isEventWorkReportLate,
+} from "./eventWorkReportDeadline";
 
 function encodeCursor(obj: any): string {
   return Buffer.from(JSON.stringify(obj)).toString("base64")
@@ -63,7 +67,28 @@ function filterRecordsForUser(records: any[], currentUser: any) {
   );
 }
 
-router.get("/internal-messages/:id", auth, requireResourceAccess("chat", "id"), (req: any, res: any) => {
+function requireCaseCreationPermission(req: any, res: any, next: any) {
+  const user = req.user || req.session?.user;
+  const mappedRole = mapRoleToDb(user?.role);
+  try {
+    const permissions = db.prepare(
+      "SELECT editAllRecords, editPersonalRecords FROM role_permissions WHERE role = ?",
+    ).get(mappedRole) as { editAllRecords?: number; editPersonalRecords?: number } | undefined;
+    if (permissions?.editAllRecords || permissions?.editPersonalRecords) {
+      req.caseCreationPermissions = {
+        canEditAll: Boolean(permissions.editAllRecords),
+        canEditPersonal: Boolean(permissions.editPersonalRecords),
+      };
+      return next();
+    }
+    return res.status(403).json({ error: "Bạn không có quyền tạo hồ sơ vụ án mới." });
+  } catch (error) {
+    console.error("[Authorization] Failed to verify case creation permission:", error);
+    return res.status(503).json({ error: "Không thể xác minh quyền tạo hồ sơ." });
+  }
+}
+
+router.get("/internal-messages/:id", requireInternalAccountAccess, requireResourceAccess("chat", "id"), (req: any, res: any) => {
   try {
     const messages = db.prepare('SELECT * FROM record_messages WHERE record_id = ? ORDER BY created_at ASC').all(req.params.id);
     res.json(messages);
@@ -72,7 +97,7 @@ router.get("/internal-messages/:id", auth, requireResourceAccess("chat", "id"), 
   }
 });
 
-router.get("/internal-unread", auth, (req: any, res: any) => {
+router.get("/internal-unread", requireInternalAccountAccess, (req: any, res: any) => {
   try {
     const userName = req.user.name || req.user.username;
     
@@ -90,13 +115,19 @@ router.get("/internal-unread", auth, (req: any, res: any) => {
 
 router.get("/unread-chats", auth, (req: any, res: any) => {
   try {
-    const userRole = req.user.role;
-    const userName = req.user.name;
+    const user = req.user || req.session?.user;
+    if (getAccountType(user) !== "INTERNAL") {
+      return res.status(403).json({ error: "Chỉ tài khoản nội bộ được xem thống kê tin nhắn." });
+    }
+    const userRole = user.role;
+    const userName = user.name || user.username;
 
     // We can gather visitor_ids that this user is responsible for.
     let unreadCount = 0;
 
-    if (["admin", "director"].includes(mapRoleToDb(userRole))) {
+    const mappedRole = mapRoleToDb(userRole);
+    const permissions = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = ?").get(mappedRole) as { viewAllRecords?: number } | undefined;
+    if (mappedRole === "admin" || permissions?.viewAllRecords) {
       const q = db.prepare('SELECT COUNT(*) as count FROM live_messages WHERE sender_type = ? AND is_read = 0').get('visitor') as {count: number};
       unreadCount = q.count;
     } else {
@@ -149,7 +180,8 @@ const createCaseHandler = async (req: any, res: any) => {
   }
   const p = db.prepare(`SELECT editAllRecords, editPersonalRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
   const canEditAll = !!p?.editAllRecords;
-  const canCreate = !!p?.editAllRecords || !!p?.editPersonalRecords;
+  const canEditPersonal = !!p?.editPersonalRecords;
+  const canCreate = canEditAll || canEditPersonal;
   if (!canCreate) {
     return res.status(403).json({ error: "Bạn không có quyền tạo hồ sơ vụ án mới" });
   }
@@ -160,6 +192,11 @@ const createCaseHandler = async (req: any, res: any) => {
   const caseFee = Number(fee || revenue || 0);
   const allRecords = SystemDataAccess.getAllRecords();
   const existingRecord = requestedId ? SystemDataAccess.getRecordById(requestedId) : null;
+  const existing = requestedId ? db.prepare("SELECT id FROM cases WHERE id = ?").get(requestedId) : null;
+  if ((existing || existingRecord) && !canEditAll
+    && (!canEditPersonal || !existingRecord || !isAssignedToUser(existingRecord, userName))) {
+    return res.status(403).json({ error: "Bạn không có quyền cập nhật hồ sơ này." });
+  }
   const otherRecords = allRecords.filter((record: any) => String(record.id) !== requestedId);
   const requestedSystemId = String(req.body.systemId || "").trim();
   if (isCanonicalSystemId(requestedSystemId) && otherRecords.some((record: any) =>
@@ -173,7 +210,6 @@ const createCaseHandler = async (req: any, res: any) => {
     : isCanonicalSystemId(requestedSystemId)
       ? requestedSystemId
       : createUniqueSystemId(otherRecords);
-  const existing = requestedId ? db.prepare("SELECT id FROM cases WHERE id = ?").get(requestedId) : null;
   const id = requestedId && (existing || existingRecord) ? requestedId : systemId;
 
   if (existing) {
@@ -232,8 +268,8 @@ const createCaseHandler = async (req: any, res: any) => {
   res.json({ success: true, id, data: { id, name: caseName } });
 };
 
-router.post("/case", auth, createCaseHandler);
-router.post("/cases", auth, createCaseHandler);
+router.post("/case", requireInternalAccountAccess, requireCaseCreationPermission, createCaseHandler);
+router.post("/cases", requireInternalAccountAccess, requireCaseCreationPermission, createCaseHandler);
 
 router.get("/cases", auth, (req: any, res: any) => {
   try {
@@ -251,7 +287,7 @@ router.get("/cases", auth, (req: any, res: any) => {
     );
 
     const mappedUserRole = mapRoleToDb(userRole);
-    const isAdminGroup = ['admin', 'director', 'deputyDirector', 'controller'].includes(mappedUserRole);
+    const isAdminGroup = mappedUserRole === 'admin';
     const permissions = db.prepare(
       "SELECT viewAllRecords, viewPersonalRecords FROM role_permissions WHERE role = ?",
     ).get(mappedUserRole) as { viewAllRecords?: number; viewPersonalRecords?: number } | undefined;
@@ -278,7 +314,7 @@ router.get("/cases", auth, (req: any, res: any) => {
     } else if (
       !isAdminGroup
       && !permissions?.viewAllRecords
-      && !["admin", "director"].includes(mappedUserRole)
+      && mappedUserRole !== "admin"
     ) {
       if (permissions?.viewPersonalRecords) {
         const assignedRecords = SystemDataAccess.getAllRecords().filter((record: any) =>
@@ -377,7 +413,7 @@ router.get("/erp-records", auth, (req: any, res: any) => {
     const isInternalUser = getAccountType(currentUser) === "INTERNAL";
     const mappedRole = mapRoleToDb(userRole);
     const p = db.prepare(`SELECT viewAllRecords FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-    const canViewAll = p?.viewAllRecords || mappedRole === 'admin' || mappedRole === 'director';
+    const canViewAll = p?.viewAllRecords || mappedRole === 'admin';
 
     const includeTrashed = req.query.includeTrashed === 'true' || req.query.status === 'TRASHED';
 
@@ -492,7 +528,7 @@ router.get("/erp-records/detail", auth, (req: any, res: any) => {
   }
 });
 
-router.post("/erp-records", auth, async (req: any, res: any) => {
+router.post("/erp-records", requireInternalAccountAccess, async (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user;
     const userRole = currentUser?.role;
@@ -748,7 +784,7 @@ router.post("/erp-records", auth, async (req: any, res: any) => {
   }
 });
 
-router.delete("/erp-records/:id", auth, async (req: any, res: any) => {
+router.delete("/erp-records/:id", requireInternalAccountAccess, async (req: any, res: any) => {
   try {
     const userRole = req.user?.role || req.session?.user?.role;
     const userName = req.user?.name || req.user?.username || req.session?.user?.name || req.session?.user?.username || "Người dùng";
@@ -840,8 +876,8 @@ const deleteCaseHandler = async (req: any, res: any) => {
   }
 };
 
-router.delete("/cases/:id", auth, deleteCaseHandler);
-router.delete("/case/:id", auth, deleteCaseHandler);
+router.delete("/cases/:id", auth, requirePermission("deleteRecords"), deleteCaseHandler);
+router.delete("/case/:id", auth, requirePermission("deleteRecords"), deleteCaseHandler);
 
 // --- RECYCLE BIN & RESTORE ENDPOINTS ---
 const getTrashHandler = async (req: any, res: any) => {
@@ -1029,7 +1065,7 @@ const permanentDeleteCaseHandler = async (req: any, res: any) => {
   }
 };
 
-router.delete("/trash/delete-permanent", auth, async (req: any, res: any) => {
+router.delete("/trash/delete-permanent", auth, requirePermission("deleteRecords"), async (req: any, res: any) => {
   try {
     const { ids } = req.body;
     if (!Array.isArray(ids) || ids.length === 0) {
@@ -1085,10 +1121,10 @@ router.delete("/trash/empty-bin", auth, requirePermission("deleteRecords"), asyn
   }
 });
 
-router.delete("/recycle-bin/:id", auth, permanentDeleteCaseHandler);
-router.delete("/trash/:id", auth, permanentDeleteCaseHandler);
+router.delete("/recycle-bin/:id", auth, requirePermission("deleteRecords"), permanentDeleteCaseHandler);
+router.delete("/trash/:id", auth, requirePermission("deleteRecords"), permanentDeleteCaseHandler);
 
-router.delete("/recycle-bin", auth, async (req: any, res: any) => {
+router.delete("/recycle-bin", auth, requirePermission("deleteRecords"), async (req: any, res: any) => {
   try {
     const userRole = req.user?.role || req.session?.user?.role;
     const userName = req.user?.name || req.user?.username || req.session?.user?.name || req.session?.user?.username || "Quản trị viên";
@@ -1238,11 +1274,43 @@ router.get("/activity-logs", requireAuditLogAccess, (req: any, res: any) => {
 // --- REAL-TIME EVENTS ENDPOINTS ---
 router.get("/events", auth, (req: any, res: any) => {
   try {
-    const rows = db.prepare("SELECT * FROM system_events ORDER BY id DESC").all();
+    const user = req.user || req.session?.user;
+    if (getAccountType(user) !== "INTERNAL") {
+      return res.status(403).json({ error: "Chỉ tài khoản nội bộ được xem lịch làm việc." });
+    }
+    const userId = Number(user?.id);
+    const rows = db.prepare(`
+      SELECT e.*,
+        r.report AS workReport,
+        r.submitted_at AS workReportSubmittedAt,
+        r.schedule_start_at AS workReportScheduleStartAt,
+        q.status AS reportUnlockStatus,
+        q.reason AS reportUnlockReason,
+        q.schedule_start_at AS reportUnlockScheduleStartAt
+      FROM system_events e
+      LEFT JOIN event_work_reports r ON r.id = (
+        SELECT report.id FROM event_work_reports report
+        WHERE report.event_id = e.id AND report.user_id = ?
+        ORDER BY report.submitted_at DESC LIMIT 1
+      )
+      LEFT JOIN event_report_unlock_requests q ON q.id = (
+        SELECT request.id FROM event_report_unlock_requests request
+        WHERE request.event_id = e.id AND request.user_id = ?
+        ORDER BY request.id DESC LIMIT 1
+      )
+      ORDER BY e.id DESC
+    `).all(userId, userId);
     const formatted = rows.map((r: any) => ({
       ...r,
       allDay: Boolean(r.allDay),
-      participants: (() => { try { return JSON.parse(r.participants || "[]"); } catch { return []; } })()
+      participants: (() => { try { return JSON.parse(r.participants || "[]"); } catch { return []; } })(),
+      workReportAvailableAt: getEventWorkReportAvailableAt(r),
+      workReportDueAt: getEventWorkReportDueAt(r),
+      workReport: r.workReportScheduleStartAt === getEventWorkReportAvailableAt(r) ? r.workReport : null,
+      workReportSubmittedAt: r.workReportScheduleStartAt === getEventWorkReportAvailableAt(r) ? r.workReportSubmittedAt : null,
+      reportUnlockStatus: r.reportUnlockScheduleStartAt === getEventWorkReportAvailableAt(r) ? r.reportUnlockStatus : null,
+      reportUnlockReason: r.reportUnlockScheduleStartAt === getEventWorkReportAvailableAt(r) ? r.reportUnlockReason : null,
+      canReport: isEventReportParticipant(user, r),
     }));
     res.json(formatted);
   } catch (err: any) {
@@ -1250,10 +1318,218 @@ router.get("/events", auth, (req: any, res: any) => {
   }
 });
 
+function isEventReportParticipant(user: any, event: any): boolean {
+  const userId = Number(user?.id);
+  if (!Number.isSafeInteger(userId) || userId <= 0 || getAccountType(user) !== "INTERNAL") return false;
+  if (String(event.created_by_id || "") === String(userId)) return true;
+  const userNames = [user?.name, user?.username].map((name) => String(name || "").trim().toLowerCase()).filter(Boolean);
+  const participants = Array.isArray(event.participants)
+    ? event.participants
+    : (() => {
+      try {
+        return JSON.parse(String(event.participants || "[]"));
+      } catch {
+        return [];
+      }
+    })();
+  const isLegacyCreator = !String(event.created_by_id || "")
+    && userNames.includes(String(event.created_by || "").trim().toLowerCase());
+  return isLegacyCreator || (Array.isArray(participants) && participants.some((name: unknown) =>
+    userNames.includes(String(name || "").trim().toLowerCase())
+  ));
+}
+
+function getEventForWorkReport(eventId: string, user: any) {
+  const event = db.prepare("SELECT * FROM system_events WHERE id = ?").get(eventId) as Record<string, unknown> | undefined;
+  if (!event) return { event: null, status: 404 };
+  if (!isEventReportParticipant(user, event)) return { event: null, status: 403 };
+  return { event, status: 200 };
+}
+
+router.post("/events/:id/work-report", auth, (req: any, res: any) => {
+  const user = req.user || req.session?.user;
+  const report = typeof req.body?.report === "string" ? req.body.report.trim() : "";
+  if (!report || report.length > 10_000) {
+    return res.status(422).json({ error: "Báo cáo kết quả phải có nội dung và không quá 10.000 ký tự." });
+  }
+  const eventId = String(req.params.id || "");
+  const access = getEventForWorkReport(eventId, user);
+  if (!access.event) return res.status(access.status).json({ error: access.status === 404 ? "Không tìm thấy lịch làm việc." : "Bạn không được phân công trong lịch này." });
+  const dueAt = getEventWorkReportDueAt(access.event);
+  if (!dueAt) return res.status(422).json({ error: "Lịch làm việc không có ngày hoặc giờ hợp lệ để xác định hạn báo cáo." });
+  const availableAt = getEventWorkReportAvailableAt(access.event);
+  if (!availableAt || new Date() < new Date(availableAt)) {
+    return res.status(409).json({ error: "Chưa đến giờ lịch làm việc; chưa thể gửi kết quả.", availableAt });
+  }
+
+  const userId = Number(user.id);
+  const approvedRequest = db.prepare(`
+    SELECT id FROM event_report_unlock_requests
+    WHERE event_id = ? AND user_id = ? AND schedule_start_at = ? AND status = 'approved'
+    ORDER BY id DESC LIMIT 1
+  `).get(eventId, userId, availableAt) as { id: number } | undefined;
+  if (isEventWorkReportLate(dueAt) && !approvedRequest) {
+    return res.status(423).json({
+      code: "REPORT_DEADLINE_PASSED",
+      error: "Đã quá hạn báo cáo. Vui lòng gửi giải trình và chờ kiểm soát viên hoặc kiểm soát chất lượng phê duyệt.",
+      dueAt,
+    });
+  }
+
+  try {
+    const submittedAt = new Date().toISOString();
+    db.transaction(() => {
+      db.prepare(`
+        INSERT INTO event_work_reports (id, event_id, user_id, schedule_start_at, report, submitted_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(event_id, user_id, schedule_start_at) DO UPDATE SET report = excluded.report, submitted_at = excluded.submitted_at
+      `).run(`${eventId}:${userId}:${availableAt}`, eventId, userId, availableAt, report, submittedAt);
+      if (approvedRequest) {
+        db.prepare("UPDATE event_report_unlock_requests SET status = 'used' WHERE id = ?").run(approvedRequest.id);
+      }
+    })();
+    req.app.get("io")?.emit("events_updated", { action: "work_report_updated", id: eventId });
+    return res.json({ success: true, report, submittedAt, dueAt, unlockUsed: Boolean(approvedRequest) });
+  } catch (error) {
+    console.error("Unable to save scheduled work report:", error);
+    return res.status(500).json({ error: "Không thể lưu báo cáo kết quả làm việc." });
+  }
+});
+
+router.post("/events/:id/work-report-unlock-requests", auth, (req: any, res: any) => {
+  const user = req.user || req.session?.user;
+  const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+  if (reason.length < 10 || reason.length > 4000) {
+    return res.status(422).json({ error: "Lý do giải trình phải từ 10 đến 4.000 ký tự." });
+  }
+  const eventId = String(req.params.id || "");
+  const access = getEventForWorkReport(eventId, user);
+  if (!access.event) return res.status(access.status).json({ error: access.status === 404 ? "Không tìm thấy lịch làm việc." : "Bạn không được phân công trong lịch này." });
+  const dueAt = getEventWorkReportDueAt(access.event);
+  if (!dueAt) return res.status(422).json({ error: "Lịch làm việc không có ngày hoặc giờ hợp lệ để xác định hạn báo cáo." });
+  const availableAt = getEventWorkReportAvailableAt(access.event);
+  if (!availableAt) return res.status(422).json({ error: "Không thể xác định thời điểm của lịch làm việc." });
+  if (!isEventWorkReportLate(dueAt)) {
+    return res.status(409).json({ error: "Chưa quá hạn báo cáo; bạn có thể cập nhật kết quả trực tiếp.", dueAt });
+  }
+
+  const userId = Number(user.id);
+  const existing = db.prepare(`
+    SELECT id, status FROM event_report_unlock_requests
+    WHERE event_id = ? AND user_id = ? AND schedule_start_at = ? AND status IN ('pending', 'approved')
+    ORDER BY id DESC LIMIT 1
+  `).get(eventId, userId, availableAt) as { id: number; status: string } | undefined;
+  if (existing) {
+    return res.status(409).json({ error: "Đã có yêu cầu giải trình đang chờ hoặc được duyệt cho lịch này.", request: existing });
+  }
+  try {
+    const result = db.prepare(`
+      INSERT INTO event_report_unlock_requests (event_id, user_id, schedule_start_at, reason, requested_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(eventId, userId, availableAt, reason, new Date().toISOString());
+    req.app.get("io")?.emit("event_report_unlock_requests_updated");
+    req.app.get("io")?.emit("events_updated", { action: "work_report_unlock_requested", id: eventId });
+    return res.json({ success: true, id: result.lastInsertRowid });
+  } catch (error) {
+    console.error("Unable to create scheduled report unlock request:", error);
+    return res.status(500).json({ error: "Không thể gửi yêu cầu giải trình." });
+  }
+});
+
+function canReviewEventReports(user: any): boolean {
+  return getAccountType(user) === "INTERNAL"
+    && ["admin", "director", "deputyDirector", "controller", "prosecutor"].includes(mapRoleToDb(user?.role));
+}
+
+router.get("/event-report-unlock-requests", auth, (req: any, res: any) => {
+  const user = req.user || req.session?.user;
+  if (!canReviewEventReports(user)) return res.status(403).json({ error: "Chỉ kiểm soát viên hoặc kiểm soát chất lượng được xem yêu cầu." });
+  try {
+    const rows = db.prepare(`
+      SELECT request.id, request.event_id AS eventId, request.user_id AS userId,
+        request.reason, request.status, request.requested_at AS requestedAt,
+      request.schedule_start_at AS scheduleStartAt,
+      event.title AS eventTitle, event.startDate, event.startTime, event.allDay, event.case_id AS caseId,
+        COALESCE(staff.name, staff.username) AS staffName,
+        request.review_feedback AS reviewFeedback
+      FROM event_report_unlock_requests request
+      JOIN system_events event ON event.id = request.event_id
+      JOIN users staff ON staff.id = request.user_id
+      WHERE request.status = 'pending'
+      ORDER BY request.requested_at
+    `).all();
+    return res.json(rows
+      .filter((row: any) => row.scheduleStartAt === getEventWorkReportAvailableAt(row))
+      .map((row: any) => ({ ...row, dueAt: getEventWorkReportDueAt(row) })));
+  } catch (error) {
+    console.error("Unable to list scheduled report unlock requests:", error);
+    return res.status(500).json({ error: "Không thể tải yêu cầu giải trình." });
+  }
+});
+
+router.post("/event-report-unlock-requests/:id/decision", auth, (req: any, res: any) => {
+  const user = req.user || req.session?.user;
+  if (!canReviewEventReports(user)) return res.status(403).json({ error: "Chỉ kiểm soát viên hoặc kiểm soát chất lượng được duyệt yêu cầu." });
+  const decision = req.body?.decision === "approved" || req.body?.decision === "rejected" ? req.body.decision : "";
+  if (!decision) return res.status(422).json({ error: "Quyết định phải là approved hoặc rejected." });
+  const requestId = Number(req.params.id);
+  if (!Number.isSafeInteger(requestId) || requestId <= 0) return res.status(422).json({ error: "Mã yêu cầu không hợp lệ." });
+
+  try {
+    const request = db.prepare(`
+      SELECT request.event_id AS eventId, request.schedule_start_at AS scheduleStartAt,
+        event.startDate, event.startTime, event.allDay, event.date
+      FROM event_report_unlock_requests request
+      JOIN system_events event ON event.id = request.event_id
+      WHERE request.id = ? AND request.status = 'pending'
+    `).get(requestId) as {
+      eventId: string;
+      scheduleStartAt: string;
+      startDate: string;
+      startTime: string;
+      allDay: number;
+      date: string;
+    } | undefined;
+    if (!request) return res.status(409).json({ error: "Yêu cầu không còn chờ phê duyệt." });
+    if (request.scheduleStartAt !== getEventWorkReportAvailableAt(request)) {
+      db.prepare("UPDATE event_report_unlock_requests SET status = 'superseded' WHERE id = ?").run(requestId);
+      return res.status(409).json({ error: "Lịch làm việc đã thay đổi; cần gửi lại giải trình cho lịch mới." });
+    }
+    const reviewerName = String(user?.name || user?.username || "Kiểm soát");
+    const result = db.prepare(`
+      UPDATE event_report_unlock_requests
+      SET status = ?, reviewed_by_id = ?, reviewed_by_name = ?, reviewed_at = ?, review_feedback = ?
+      WHERE id = ? AND status = 'pending'
+    `).run(
+      decision,
+      Number(user.id),
+      reviewerName,
+      new Date().toISOString(),
+      typeof req.body?.feedback === "string" ? req.body.feedback.trim().slice(0, 4000) : "",
+      requestId,
+    );
+    if (result.changes === 0) return res.status(409).json({ error: "Yêu cầu không còn chờ phê duyệt." });
+    req.app.get("io")?.emit("event_report_unlock_requests_updated");
+    req.app.get("io")?.emit("events_updated", { action: "work_report_unlock_decided" });
+    return res.json({ success: true, id: requestId, status: decision });
+  } catch (error) {
+    console.error("Unable to decide scheduled report unlock request:", error);
+    return res.status(500).json({ error: "Không thể cập nhật quyết định giải trình." });
+  }
+});
+
 router.post("/events", requirePermission("manageEvents"), (req: any, res: any) => {
   try {
     const event = req.body;
     const id = String(event.id || Date.now() + Math.random());
+    const previousEvent = db.prepare("SELECT * FROM system_events WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+    const nextScheduleStartAt = getEventWorkReportAvailableAt(event);
+    if (!nextScheduleStartAt || !getEventWorkReportDueAt(event)) {
+      return res.status(422).json({ success: false, error: "Lịch làm việc cần có ngày và giờ hợp lệ để xác định hạn báo cáo." });
+    }
+    const scheduleChanged = Boolean(
+      previousEvent && getEventWorkReportAvailableAt(previousEvent) !== nextScheduleStartAt,
+    );
     const caseLink = resolveEventCaseLink(SystemDataAccess.getAllRecords(), event);
     if (caseLink.status === "ambiguous") {
       return res.status(409).json({ success: false, error: "Mã hồ sơ trùng khớp nhiều vụ việc; vui lòng chọn lại hồ sơ." });
@@ -1267,7 +1543,8 @@ router.post("/events", requirePermission("manageEvents"), (req: any, res: any) =
       ? event.participants.map((participant: unknown) => String(participant).trim()).filter(Boolean).slice(0, 100)
       : [];
 
-    db.prepare(`
+    db.transaction(() => {
+      db.prepare(`
       INSERT INTO system_events (id, title, date, startDate, start, startTime, end, endTime, type, location, priority, allDay, reminder, notes, color, icon, created_by, created_by_id, participants, case_id, case_code, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
@@ -1276,7 +1553,7 @@ router.post("/events", requirePermission("manageEvents"), (req: any, res: any) =
         allDay=excluded.allDay, reminder=excluded.reminder, notes=excluded.notes, color=excluded.color, icon=excluded.icon,
         created_by=excluded.created_by, created_by_id=COALESCE(system_events.created_by_id, excluded.created_by_id),
         participants=excluded.participants, case_id=excluded.case_id, case_code=excluded.case_code, updated_at=excluded.updated_at
-    `).run(
+      `).run(
       id,
       event.title || "Sự kiện",
       event.date || new Date().toISOString().split("T")[0],
@@ -1299,7 +1576,14 @@ router.post("/events", requirePermission("manageEvents"), (req: any, res: any) =
       caseLink.status === "linked" && caseLink.caseId ? caseLink.caseId : null,
       caseLink.status === "linked" && caseLink.caseCode ? caseLink.caseCode : null,
       new Date().toISOString()
-    );
+      );
+      if (scheduleChanged) {
+        db.prepare(`
+          UPDATE event_report_unlock_requests SET status = 'superseded'
+          WHERE event_id = ? AND status IN ('pending', 'approved')
+        `).run(id);
+      }
+    })();
 
     const io = req.app.get("io");
     if (io) io.emit("events_updated", { action: "upsert", id });
@@ -1328,9 +1612,6 @@ router.delete("/events/:id", requirePermission("manageEvents"), (req: any, res: 
 router.get("/notifications", auth, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
-    const role = mapRoleToDb(user?.role);
-    const permissions = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = ?").get(role) as { viewAllRecords?: number } | undefined;
-    const canViewAll = Boolean(permissions?.viewAllRecords) || ["admin", "director"].includes(role);
     const rows = db.prepare(`
       SELECT n.*, state.read_at AS user_read_at, state.dismissed_at AS user_dismissed_at
       FROM system_notifications n
@@ -1338,7 +1619,7 @@ router.get("/notifications", auth, (req: any, res: any) => {
         ON state.item_type = 'notification' AND state.item_id = n.id AND state.user_id = ?
       ORDER BY n.created_at DESC LIMIT 100
     `).all(String(user?.id || "")) as any[];
-    const formatted = rows.filter((row) => !row.user_dismissed_at && canViewNotification(user, row, canViewAll)).map((r: any) => ({
+    const formatted = rows.filter((row) => !row.user_dismissed_at && canViewNotification(user, row)).map((r: any) => ({
       ...r,
       read: Boolean(r.user_read_at || r.read),
       selectedUsers: r.selectedUsers ? JSON.parse(r.selectedUsers) : [],
@@ -1390,20 +1671,7 @@ router.post("/notifications", requirePermission("manageEvents"), (req: any, res:
     );
 
     const io = req.app.get("io");
-    if (io) {
-      const selectedUsers = Array.isArray(notif.selectedUsers) ? notif.selectedUsers.map(String) : [];
-      if (String(notif.sendTo || "all").toLowerCase() === "specific" && selectedUsers.length > 0) {
-        const findUser = db.prepare("SELECT id FROM users WHERE CAST(id AS TEXT) = ? OR username = ? OR name = ? COLLATE NOCASE");
-        for (const recipient of selectedUsers) {
-          const target = findUser.get(recipient, recipient, recipient) as { id: number } | undefined;
-          if (target) io.to(`chat_user_${target.id}`).emit("notifications_updated", { action: "upsert", id });
-        }
-        const sender = user?.id ? String(user.id) : "";
-        if (sender) io.to(`chat_user_${sender}`).emit("notifications_updated", { action: "upsert", id });
-      } else {
-        io.emit("notifications_updated", { action: "upsert", id });
-      }
-    }
+    if (io) io.to("authenticated_users").emit("notifications_updated", { action: "upsert", id });
 
     res.json({ success: true, id });
   } catch (err: any) {
@@ -1414,11 +1682,8 @@ router.post("/notifications", requirePermission("manageEvents"), (req: any, res:
 const markNotificationsReadForUser = (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
-    const role = mapRoleToDb(user?.role);
-    const permissions = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = ?").get(role) as { viewAllRecords?: number } | undefined;
-    const canViewAll = Boolean(permissions?.viewAllRecords) || ["admin", "director"].includes(role);
     const rows = db.prepare("SELECT * FROM system_notifications").all() as any[];
-    const visibleIds = rows.filter((row) => canViewNotification(user, row, canViewAll)).map((row) => String(row.id));
+    const visibleIds = rows.filter((row) => canViewNotification(user, row)).map((row) => String(row.id));
     const markRead = db.prepare(`
       INSERT INTO system_notification_user_state (item_type, item_id, user_id, read_at, dismissed_at)
       VALUES ('notification', ?, ?, ?, NULL)
@@ -1430,7 +1695,7 @@ const markNotificationsReadForUser = (req: any, res: any) => {
     });
     markAllRead();
     const io = req.app.get("io");
-    if (io) io.emit("notifications_updated", { action: "read_all", userId: String(user.id) });
+    if (io) io.to("authenticated_users").emit("notifications_updated", { action: "read_all", userId: String(user.id) });
     res.json({ success: true, ids: visibleIds });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1440,12 +1705,9 @@ const markNotificationsReadForUser = (req: any, res: any) => {
 router.put("/notifications/:id/read", auth, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
-    const role = mapRoleToDb(user?.role);
-    const permissions = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = ?").get(role) as { viewAllRecords?: number } | undefined;
-    const canViewAll = Boolean(permissions?.viewAllRecords) || ["admin", "director"].includes(role);
     const notification = db.prepare("SELECT * FROM system_notifications WHERE id = ?").get(req.params.id) as any;
     if (!notification) return res.status(404).json({ error: "Notification not found" });
-    if (!canViewNotification(user, notification, canViewAll)) return res.status(403).json({ error: "Access denied" });
+    if (!canViewNotification(user, notification)) return res.status(403).json({ error: "Access denied" });
     db.prepare(`
       INSERT INTO system_notification_user_state (item_type, item_id, user_id, read_at, dismissed_at)
       VALUES ('notification', ?, ?, ?, NULL)
@@ -1460,12 +1722,9 @@ router.put("/notifications/:id/read", auth, (req: any, res: any) => {
 router.delete("/notifications/:id", auth, (req: any, res: any) => {
   try {
     const user = req.user || req.session?.user;
-    const role = mapRoleToDb(user?.role);
-    const permissions = db.prepare("SELECT viewAllRecords FROM role_permissions WHERE role = ?").get(role) as { viewAllRecords?: number } | undefined;
-    const canViewAll = Boolean(permissions?.viewAllRecords) || ["admin", "director"].includes(role);
     const notification = db.prepare("SELECT * FROM system_notifications WHERE id = ?").get(req.params.id) as any;
     if (!notification) return res.status(404).json({ error: "Notification not found" });
-    if (!canViewNotification(user, notification, canViewAll)) return res.status(403).json({ error: "Access denied" });
+    if (!canViewNotification(user, notification)) return res.status(403).json({ error: "Access denied" });
     db.prepare(`
       INSERT INTO system_notification_user_state (item_type, item_id, user_id, dismissed_at)
       VALUES ('notification', ?, ?, ?)
@@ -1598,12 +1857,15 @@ router.get("/cases/generate-universal-code", auth, (req: any, res: any) => {
  * POST /api/cases/save-profile
  * Lưu trữ hồ sơ vụ việc đồng bộ trên cả SQLite lẫn cơ cấu ERP trung tâm
  */
-router.post("/cases/save-profile", auth, async (req: any, res: any) => {
+router.post("/cases/save-profile", requireInternalAccountAccess, requireCaseCreationPermission, async (req: any, res: any) => {
   try {
     const { caseType, branchId, staffId, managerId, courtAddress, note } = req.body;
 
     if (!caseType || !branchId || !staffId) {
       return res.status(400).json({ success: false, message: "Thiếu thông tin bắt buộc để lập hồ sơ." });
+    }
+    if (!req.caseCreationPermissions?.canEditAll && Number(staffId) !== Number(req.user?.id || req.session?.user?.id)) {
+      return res.status(403).json({ success: false, message: "Bạn chỉ có thể tạo hồ sơ được giao cho chính mình." });
     }
 
     const branchName = SharedDirectoryService.getOfficeName(branchId) || "Chi nhánh Hà Nội";
@@ -1659,16 +1921,6 @@ router.post("/cases/save-profile", auth, async (req: any, res: any) => {
     );
     const { code: generatedCode, result: { recordId } } = allocation;
 
-    // 3. Ghi log hoạt động hệ thống
-    const currentUser = req.user || req.session?.user;
-    await createActivityLog({
-      username: currentUser?.username || "admin",
-      actionType: "CREATE",
-      moduleName: "HỒ SƠ VỤ VIỆC & TỐ TỤNG",
-      description: `Đã tạo hồ sơ vụ việc ${generatedCode} mới thông qua biểu mẫu lưu trữ`,
-      ipAddress: req.ip || "127.0.0.1"
-    });
-
     res.json({
       success: true,
       message: "Hồ sơ vụ việc đã được đồng bộ và lưu trữ thành công trên toàn hệ thống.",
@@ -1696,12 +1948,12 @@ router.get("/system/activity-logs", requireAuditLogAccess, (req: any, res: any) 
       performedBy: log.username,
       action: log.action_type,
       entityType: log.module_name,
-      entityId: log.ip_address || "127.0.0.1",
+      entityId: "",
       performedAt: log.created_at,
       time: log.created_at,
       reason: log.description,
       result: "SUCCESS",
-      details: {}
+      details: { ipAddress: log.ip_address }
     }));
     res.json({ success: true, data: mapped });
   } catch (err: any) {

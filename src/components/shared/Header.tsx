@@ -30,8 +30,8 @@ export const Header: React.FC<HeaderProps> = ({
   language,
 }) => {
   return (
-    <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-      <div className="flex items-start gap-3">
+    <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm flex min-w-0 flex-col gap-4 md:flex-row md:flex-wrap md:items-center md:justify-between">
+      <div className="flex min-w-[220px] flex-1 items-start gap-3">
         {IconComponent && (
           <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700/50 text-[var(--color-primary)] dark:text-[var(--color-accent)] shrink-0 mt-0.5">
             <IconComponent size={20} />
@@ -53,7 +53,7 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
       
       {actions.length > 0 && (
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-3">
           {actions.map((act, index) => {
             const ActIcon = act.icon;
             const isPrimary = act.variant === "primary" || !act.variant;

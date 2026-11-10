@@ -83,6 +83,37 @@ test("an expired API session clears cached identity and notifies the app", async
   assert.equal(dispatchedEvents[0]?.type, "legalos:auth-session-expired");
 });
 
+test("a protected API 401 with a route-specific message clears cached identity", async () => {
+  const values = new Map([
+    ["token", "expired-token"],
+    ["current_user", JSON.stringify({ id: 7, name: "Cached user" })],
+  ]);
+  const dispatchedEvents: Event[] = [];
+
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => values.get(key) ?? null,
+      removeItem: (key: string) => values.delete(key),
+    },
+  });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { dispatchEvent: (event: Event) => dispatchedEvents.push(event) },
+  });
+  globalThis.fetch = async () => new Response(
+    JSON.stringify({ error: "Unauthorized" }),
+    { status: 401, headers: { "Content-Type": "application/json" } }
+  );
+
+  const response = await fetchApi("/api/contact/channels");
+
+  assert.equal(response.status, 401);
+  assert.equal(values.has("token"), false);
+  assert.equal(values.has("current_user"), false);
+  assert.equal(dispatchedEvents[0]?.type, "legalos:auth-session-expired");
+});
+
 test("a rejected login does not clear an existing session", async () => {
   const values = new Map([
     ["token", "valid-token"],
@@ -107,6 +138,37 @@ test("a rejected login does not clear an existing session", async () => {
   );
 
   const response = await fetchApi("/api/login", { method: "POST" });
+
+  assert.equal(response.status, 401);
+  assert.equal(values.get("token"), "valid-token");
+  assert.equal(values.has("current_user"), true);
+  assert.equal(dispatchedEvents.length, 0);
+});
+
+test("a failed device verification does not clear an existing session", async () => {
+  const values = new Map([
+    ["token", "valid-token"],
+    ["current_user", JSON.stringify({ id: 7, name: "Current user" })],
+  ]);
+  const dispatchedEvents: Event[] = [];
+
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => values.get(key) ?? null,
+      removeItem: (key: string) => values.delete(key),
+    },
+  });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { dispatchEvent: (event: Event) => dispatchedEvents.push(event) },
+  });
+  globalThis.fetch = async () => new Response(
+    JSON.stringify({ success: false, message: "Yêu cầu xác minh không hợp lệ hoặc đã hết hạn." }),
+    { status: 401, headers: { "Content-Type": "application/json" } }
+  );
+
+  const response = await fetchApi("/api/auth/verify-device", { method: "POST" });
 
   assert.equal(response.status, 401);
   assert.equal(values.get("token"), "valid-token");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
@@ -13,13 +13,18 @@ process.env.NODE_ENV = "test";
 process.env.SQLITE_DATA_DIR = isolatedRoot;
 process.env.SQLITE_DB_PATH = path.join(isolatedRoot, "lawfirm.db");
 process.env.GEMINI_API_KEY = "";
+process.env.AI_ENABLED = "true";
+process.env.AI_SECRETS_ENCRYPTION_KEY = "c".repeat(64);
 process.env.ADMIN_INITIAL_PASSWORD = randomBytes(32).toString("hex");
+const uploadDirectory = path.join(isolatedRoot, "uploads");
+process.env.UPLOAD_DIR = uploadDirectory;
 
-const [{ default: db }, { default: documentsRouter }, { AuthService }, { SystemDataAccess }] = await Promise.all([
+const [{ default: db }, { default: documentsRouter }, { AuthService }, { SystemDataAccess }, { encryptSecret }] = await Promise.all([
   import("../../db/database"),
   import("./documents.routes"),
   import("../auth/auth.service"),
   import("../../system/data-access/SystemDataAccess"),
+  import("../../services/secretEncryption"),
 ]);
 
 const documentTestUserId = Number(db.prepare(`
@@ -30,6 +35,10 @@ const documentAdminUserId = Number(db.prepare(`
   INSERT INTO users (username, password, name, role, account_type)
   VALUES (?, ?, ?, ?, 'INTERNAL')
 `).run("document-route-admin", "unused", "Document Route Admin", "admin").lastInsertRowid);
+const externalAdminUserId = Number(db.prepare(`
+  INSERT INTO users (username, password, name, role, account_type)
+  VALUES (?, ?, ?, ?, 'CUSTOMER')
+`).run("document-route-external-admin", "unused", "External Admin", "admin").lastInsertRowid);
 db.prepare(`
   INSERT OR REPLACE INTO role_permissions (role, viewAllRecords)
   VALUES ('consultant', 0)
@@ -61,6 +70,18 @@ db.prepare("INSERT INTO files (id, case_id, filename, path, is_deleted) VALUES (
   .run("active-file", "private-case-a", "active.txt", activeDocumentPath);
 db.prepare("INSERT INTO case_text (file_id, content) VALUES (?, ?)")
   .run("active-file", "Active extracted text");
+db.prepare(`
+  INSERT INTO ai_providers
+    (name, provider_type, api_key, api_url, default_model, task_assignment, temperature, max_tokens, is_active, created_at)
+  VALUES (?, ?, ?, ?, ?, 'all', 0.2, 128, 1, ?)
+`).run(
+  "Configured Document AI",
+  "custom",
+  encryptSecret("document-provider-test-key"),
+  "https://document-ai.test/v1",
+  "document-model-1",
+  new Date().toISOString(),
+);
 
 const app = express();
 app.use(express.json());
@@ -72,9 +93,11 @@ assert.ok(address && typeof address !== "string");
 const baseUrl = `http://127.0.0.1:${address.port}`;
 
 function authHeader(role = "consultant") {
-  const userId = role === "admin" ? documentAdminUserId : documentTestUserId;
-  const username = role === "admin" ? "document-route-admin" : "document-ai-test-user";
-  const name = role === "admin" ? "Document Route Admin" : "Document AI Test User";
+  const isExternalAdmin = role === "external-admin";
+  const isAdmin = role === "admin" || isExternalAdmin;
+  const userId = isExternalAdmin ? externalAdminUserId : isAdmin ? documentAdminUserId : documentTestUserId;
+  const username = isExternalAdmin ? "document-route-external-admin" : isAdmin ? "document-route-admin" : "document-ai-test-user";
+  const name = isExternalAdmin ? "External Admin" : isAdmin ? "Document Route Admin" : "Document AI Test User";
   const sessionId = `document-ai-test-session-${userId}`;
   if (!AuthService.isLoginSessionActive(userId, sessionId)) {
     assert.equal(AuthService.claimLoginSession(userId, sessionId, Date.now() + 60 * 60 * 1000), true);
@@ -83,7 +106,8 @@ function authHeader(role = "consultant") {
     id: userId,
     username,
     name,
-    role,
+    role: isExternalAdmin ? "admin" : role,
+    ...(isExternalAdmin ? { account_type: "CUSTOMER" } : {}),
   }, sessionId);
   return { Authorization: `Bearer ${token}` };
 }
@@ -105,6 +129,20 @@ test("AI summary rejects a missing case ID instead of querying every stored docu
   assert.deepEqual(await response.json(), { error: "Mã hồ sơ không hợp lệ." });
 });
 
+test("external admin-role accounts cannot upload system files", async () => {
+  const form = new FormData();
+  form.set("file", new Blob(["external upload sentinel"], { type: "application/pdf" }), "external.pdf");
+
+  const response = await fetch(`${baseUrl}/upload`, {
+    method: "POST",
+    headers: authHeader("external-admin"),
+    body: form,
+  });
+
+  assert.equal(response.status, 403);
+  assert.equal(existsSync(uploadDirectory), false);
+});
+
 test("AI summary denies a case outside the authenticated user's access scope", async () => {
   const response = await fetch(`${baseUrl}/ai/summary`, {
     method: "POST",
@@ -115,6 +153,37 @@ test("AI summary denies a case outside the authenticated user's access scope", a
 
   assert.equal(response.status, 403, JSON.stringify(result));
   assert.deepEqual(result, { error: "Bạn không có quyền truy cập hồ sơ này." });
+});
+
+test("authorized document AI summary uses the active configured provider", async () => {
+  const originalFetch = globalThis.fetch;
+  let providerRequestUrl = "";
+  let providerRequestBody: any;
+  globalThis.fetch = async (input, init) => {
+    if (String(input).startsWith(baseUrl)) return originalFetch(input, init);
+    providerRequestUrl = String(input);
+    providerRequestBody = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "Tóm tắt từ provider đã cấu hình." } }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const response = await originalFetch(`${baseUrl}/ai/summary`, {
+      method: "POST",
+      headers: { ...authHeader("admin"), "Content-Type": "application/json" },
+      body: JSON.stringify({ caseId: "private-case-a" }),
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { summary: "Tóm tắt từ provider đã cấu hình." });
+    assert.equal(providerRequestUrl, "https://document-ai.test/v1/chat/completions");
+    assert.equal(providerRequestBody.model, "document-model-1");
+    assert.match(providerRequestBody.messages[0].content, /không thêm dữ kiện ngoài hồ sơ/);
+    assert.match(providerRequestBody.messages[1].content, /Active extracted text/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("case document search index includes extracted text added after database startup", () => {

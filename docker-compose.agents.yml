@@ -1,0 +1,115 @@
+networks:
+  agents_isolated:
+    driver: bridge
+
+services:
+  backend:
+    environment:
+      AGENT_RUNTIME_API_URL: ${AGENT_RUNTIME_API_URL:-http://agent-runtime:8000}
+      AGENT_RUNTIME_API_KEY: ${AGENT_RUNTIME_API_KEY:-}
+
+  n8n:
+    profiles:
+      - n8n
+    image: n8nio/n8n:2.46.6@sha256:8602f5dfacbe2c931eeafd010de0e68182310e9f309921e780ab69182e92b3ae
+    container_name: legal-os-n8n
+    restart: unless-stopped
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-}
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      N8N_EDITOR_BASE_URL: http://localhost:5678/
+      GENERIC_TIMEZONE: ${TZ:-Asia/Ho_Chi_Minh}
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+    ports:
+      - "127.0.0.1:5678:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      - agents_isolated
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5678/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
+
+  autogpt:
+    profiles:
+      - autogpt
+    image: significantgravitas/autogpt:v0.10.0@sha256:d15bcad3f541fee3a72c0e51c3248cc2ac12d28ebf078be1db83d833f2f0b8d7
+    container_name: legal-os-autogpt
+    restart: unless-stopped
+    environment:
+      AUTOGPT_PUBLIC_URL: ${AUTOGPT_PUBLIC_URL:-http://localhost:3010}
+    ports:
+      - "127.0.0.1:3010:3000"
+    volumes:
+      - autogpt_data:/data
+    networks:
+      - agents_isolated
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
+
+  agent-runtime:
+    profiles:
+      - framework-agents
+    build:
+      context: ./deploy/agents/runtime
+      dockerfile: Dockerfile
+    image: legal-os-agent-runtime:1
+    container_name: legal-os-agent-runtime
+    restart: unless-stopped
+    environment:
+      AGENT_RUNTIME_API_KEY: ${AGENT_RUNTIME_API_KEY:-}
+      OPENAI_API_KEY: ${AGENT_RUNTIME_OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${AGENT_RUNTIME_OPENAI_BASE_URL:-}
+      OPENAI_MODEL: ${AGENT_RUNTIME_MODEL:-gpt-4o-mini}
+      LOG_LEVEL: ${AGENT_RUNTIME_LOG_LEVEL:-WARNING}
+      CREWAI_DISABLE_TELEMETRY: "true"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      DO_NOT_TRACK: "1"
+      LANGCHAIN_TRACING_V2: "false"
+    expose:
+      - "8000"
+    networks:
+      - legal_os_backend
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/agent/.cache
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
+
+volumes:
+  n8n_data:
+    driver: local
+  autogpt_data:
+    driver: local

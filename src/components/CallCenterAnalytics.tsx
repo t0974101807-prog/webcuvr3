@@ -576,7 +576,7 @@ function CallCenterAnalyticsForUserScope({ user }: { user: any }) {
   };
 
   return (
-    <div id="call_center_analytics_root" className="min-h-screen bg-neutral-50 p-6 font-sans text-neutral-800">
+    <div id="call_center_analytics_root" className="w-full min-w-0 py-4 font-sans text-neutral-800">
       {/* Upper Status Bar & Gateway Diagnostic indicator */}
       <div className="mb-6 flex flex-col justify-between gap-4 border-b border-neutral-200 pb-4 sm:flex-row sm:items-center">
         <div>

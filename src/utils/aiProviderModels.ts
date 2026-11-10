@@ -21,7 +21,7 @@ export const AI_PROVIDER_DEFAULTS = {
   },
   ollama: {
     apiUrl: "http://localhost:11434/v1",
-    defaultModel: "qwen2.5-coder:32b"
+    defaultModel: "qwen2.5-coder:7b"
   },
   custom: {
     apiUrl: "",
@@ -72,7 +72,8 @@ const MODEL_OPTIONS: Record<ConfigurableAiProviderType, string[]> = {
     "deepseek/deepseek-r1"
   ],
   ollama: [
-    "qwen2.5-coder:32b",
+    "qwen2.5-coder:7b",
+    "qwen2.5-coder:3b",
     "qwen2.5:14b",
     "llama3.3:70b",
     "deepseek-r1:14b",

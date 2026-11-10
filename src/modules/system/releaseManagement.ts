@@ -4,7 +4,106 @@ export interface GitHubRelease {
   body: string;
   htmlUrl: string;
   publishedAt: string | null;
+  draft: boolean;
   prerelease: boolean;
+}
+
+export type FeatureRequestStatus = "proposed" | "accepted" | "in_progress" | "shipped" | "declined";
+export type FeatureRequestPriority = "low" | "normal" | "high" | "urgent";
+
+export interface FeatureRequestInput {
+  title: string;
+  description: string;
+  priority: FeatureRequestPriority;
+  plannedVersion: string;
+}
+
+export interface ReleaseInput {
+  tagName: string;
+  name: string;
+  body: string;
+  draft: boolean;
+  prerelease: boolean;
+}
+
+function inputRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Request data must be an object.");
+  }
+  return value as Record<string, unknown>;
+}
+
+function boundedText(value: unknown, field: string, maxLength: number, required = false): string {
+  if (typeof value !== "string") {
+    if (!required && (value === undefined || value === null)) return "";
+    throw new Error(`${field} must be text.`);
+  }
+  const normalized = value.trim();
+  if ((required && !normalized) || normalized.length > maxLength) {
+    throw new Error(`${field} must be ${required ? "non-empty and " : ""}at most ${maxLength} characters.`);
+  }
+  return normalized;
+}
+
+export function validateFeatureRequestInput(value: unknown): FeatureRequestInput {
+  const input = inputRecord(value);
+  const title = boundedText(input.title, "Title", 160, true);
+  const description = boundedText(input.description, "Description", 5000, true);
+  const priority = input.priority ?? "normal";
+  if (!["low", "normal", "high", "urgent"].includes(String(priority))) {
+    throw new Error("Priority is invalid.");
+  }
+  const plannedVersion = boundedText(input.plannedVersion, "Planned version", 40);
+  if (plannedVersion && !/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(plannedVersion)) {
+    throw new Error("Planned version must use semantic version format, for example v1.2.0.");
+  }
+  return { title, description, priority: priority as FeatureRequestPriority, plannedVersion };
+}
+
+export function validateFeatureRequestUpdate(value: unknown): {
+  status: FeatureRequestStatus;
+  plannedVersion: string;
+  reviewNote: string;
+} {
+  const input = inputRecord(value);
+  const status = input.status;
+  if (!["proposed", "accepted", "in_progress", "shipped", "declined"].includes(String(status))) {
+    throw new Error("Feature request status is invalid.");
+  }
+  const plannedVersion = boundedText(input.plannedVersion, "Planned version", 40);
+  if (plannedVersion && !/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(plannedVersion)) {
+    throw new Error("Planned version must use semantic version format, for example v1.2.0.");
+  }
+  return {
+    status: status as FeatureRequestStatus,
+    plannedVersion,
+    reviewNote: boundedText(input.reviewNote, "Review note", 1000),
+  };
+}
+
+export function validateReleaseInput(value: unknown): ReleaseInput {
+  const input = inputRecord(value);
+  const tagName = boundedText(input.tagName, "Tag", 100, true);
+  if (!/^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tagName)) {
+    throw new Error("Tag must use semantic version format, for example v1.2.0.");
+  }
+  const name = boundedText(input.name, "Release title", 200, true);
+  const body = boundedText(input.body, "Release notes", 20_000);
+  if (typeof input.draft !== "boolean" || typeof input.prerelease !== "boolean") {
+    throw new Error("Draft and prerelease flags must be booleans.");
+  }
+  return { tagName, name, body, draft: input.draft, prerelease: input.prerelease };
+}
+
+export function validateDeploymentInput(value: unknown): { environment: "staging" | "production"; imageDigest: string } {
+  const input = inputRecord(value);
+  if (input.environment !== "staging" && input.environment !== "production") {
+    throw new Error("Deployment environment must be staging or production.");
+  }
+  if (typeof input.imageDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(input.imageDigest.trim())) {
+    throw new Error("Image digest must be a lowercase sha256 digest.");
+  }
+  return { environment: input.environment, imageDigest: input.imageDigest.trim() };
 }
 
 export function validateGitHubRepository(value: string): string {
@@ -48,13 +147,13 @@ export function parseGitHubReleases(payload: unknown, repository: string): GitHu
       throw new Error("GitHub release URL is outside the configured repository.");
     }
 
-    if (item.draft) return [];
     return [{
       tagName: item.tag_name.slice(0, 100),
       name: (typeof item.name === "string" && item.name.trim() ? item.name : item.tag_name).slice(0, 200),
       body: typeof item.body === "string" ? item.body.slice(0, 20_000) : "",
       htmlUrl: releaseUrl.toString(),
       publishedAt: typeof item.published_at === "string" ? item.published_at : null,
+      draft: item.draft,
       prerelease: item.prerelease,
     }];
   });

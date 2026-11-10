@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { BookOpen, Download, Loader2, Printer } from "lucide-react";
+import { Download, Loader2, Printer } from "lucide-react";
 import { fetchApi } from "../utils/api";
 import type { PublicCompanyCulture } from "../utils/companyCulture";
 
@@ -113,7 +113,6 @@ export default function CompanyCulturePage() {
             <Printer size={18} /> In / lưu PDF A4
           </button>
         </div>
-        <p className="mb-8 flex items-start gap-2 text-sm leading-6 text-slate-600"><BookOpen className="mt-0.5 shrink-0 text-amber-700" size={18} />Ấn phẩm chỉ dùng các nội dung công khai đã được xuất bản. Quy chế và thông tin nội bộ không được đưa vào các tài liệu này.</p>
       </div>
 
       {isLoading && <div className="culture-no-print flex justify-center py-20 text-slate-600"><Loader2 className="animate-spin" /> <span className="ml-2">Đang tải văn hóa doanh nghiệp...</span></div>}

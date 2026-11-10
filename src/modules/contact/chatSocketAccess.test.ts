@@ -28,6 +28,15 @@ test("public chat channels require a valid user and exclude deleted channels", (
   assert.equal(canAccessChatChannel({ id: 7 }, { ...publicChannel, is_deleted: 1 }, true), false);
 });
 
+test("case-linked channels require access to their linked case even when public", () => {
+  const caseChannel = { id: 12, is_private: 0, created_by: 3, is_deleted: 0, case_id: "case-private" };
+  const user = { id: 7, role: "lawyer" };
+
+  assert.equal(canAccessChatChannel(user, caseChannel, false), false);
+  assert.equal(canAccessChatChannel(user, caseChannel, false, () => false), false);
+  assert.equal(canAccessChatChannel(user, caseChannel, false, () => true), true);
+});
+
 test("chat messages are visible only to channel members or direct participants", () => {
   const channel = { id: 12, is_private: 1, created_by: 3, is_deleted: 0 };
   const channelMessage = { channel_id: 12, sender_id: 3 };

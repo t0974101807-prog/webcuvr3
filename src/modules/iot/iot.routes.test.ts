@@ -98,11 +98,11 @@ after(async () => {
   await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 });
 
-test("MCP diagnostics and permission mappings are restricted to authorized internal operators", async () => {
+test("MCP diagnostics and permission mappings are restricted while audit logs allow authenticated accounts", async () => {
   db.prepare("INSERT INTO device_logs (device_id, log_level, message) VALUES (?, ?, ?)")
     .run(deviceId, "INFO", "dummy diagnostic log");
 
-  for (const route of [`/mcp/device-logs/${deviceId}`, "/mcp/permissions", "/mcp/audit-logs"]) {
+  for (const route of [`/mcp/device-logs/${deviceId}`, "/mcp/permissions"]) {
     const customerResponse = await fetch(`${baseUrl}${route}`, {
       headers: { authorization: "Bearer " + clientToken },
     });
@@ -112,6 +112,40 @@ test("MCP diagnostics and permission mappings are restricted to authorized inter
       headers: { authorization: "Bearer " + trackingAdminToken },
     });
     assert.equal(operatorResponse.status, 200, `${route} must remain available to authorized operators`);
+  }
+
+  const customerAuditResponse = await fetch(`${baseUrl}/mcp/audit-logs`, {
+    headers: { authorization: "Bearer " + clientToken },
+  });
+  assert.equal(customerAuditResponse.status, 200, "authenticated customers must be able to read audit logs");
+
+  const operatorAuditResponse = await fetch(`${baseUrl}/mcp/audit-logs`, {
+    headers: { authorization: "Bearer " + trackingAdminToken },
+  });
+  assert.equal(operatorAuditResponse.status, 200, "authorized operators must retain audit log access");
+});
+
+test("IoT monitoring and attendance logs are unavailable to customer accounts", async () => {
+  const internalReadRoutes = [
+    "/devices",
+    "/weather",
+    "/attendance-events",
+    "/rules",
+    "/alerts",
+    "/mqtt/status",
+    "/mcp/tools",
+  ];
+
+  for (const route of internalReadRoutes) {
+    const customerResponse = await fetch(`${baseUrl}${route}`, {
+      headers: { authorization: `Bearer ${clientToken}` },
+    });
+    const operatorResponse = await fetch(`${baseUrl}${route}`, {
+      headers: { authorization: `Bearer ${trackingAdminToken}` },
+    });
+
+    assert.equal(customerResponse.status, 403, `${route} must deny customer accounts`);
+    assert.equal(operatorResponse.status, 200, `${route} must remain available to authorized internal operators`);
   }
 });
 

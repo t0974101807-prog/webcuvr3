@@ -26,6 +26,8 @@ test("allows localhost browser origins on any development port", () => {
     "http://127.0.0.1:4319",
     "http://[::1]:4319",
     "http://test.localhost:4319",
+    "https://localhost:4319",
+    "https://127.0.0.1:4319",
   ]) {
     assert.equal(isAllowedCorsOrigin(origin, config.CORS_ORIGINS, true), true, origin);
   }

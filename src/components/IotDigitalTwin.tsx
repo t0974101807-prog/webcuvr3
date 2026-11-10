@@ -198,6 +198,8 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices }) => {
               <button
                 key={pin.id}
                 onClick={() => setSelectedPin(isSelected ? null : pin.id)}
+                aria-label={`Xem thiết bị ${currentDev.name} (${currentDev.status || "offline"})`}
+                aria-pressed={isSelected}
                 onMouseDown={(e) => {
                   e.stopPropagation();
                   setDraggedPinId(pin.id);
@@ -281,7 +283,7 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices }) => {
           ) : (
             <div className="flex flex-col items-center justify-center h-full text-center text-slate-500 space-y-2">
               <Map className="w-8 h-8 opacity-20" />
-              <p className="text-xs">Chưa có thiết bị được đăng ký. Thiết bị sẽ xuất hiện trên bản đồ sau khi được thêm vào hệ thống.</p>
+              <p className="text-xs">Chọn một thiết bị trên bản đồ để xem thông tin và trạng thái kết nối.</p>
             </div>
           )}
         </div>

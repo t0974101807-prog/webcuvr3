@@ -94,10 +94,10 @@ export default function MemoryMonitorView({ language }: MemoryMonitorViewProps) 
     vi: {
       title: "Hệ thống Giám sát Bộ nhớ & Chống OOM-Kill",
       subtitle: "Giám sát thời gian thực, bảo vệ tiến trình, cảnh báo rò rỉ bộ nhớ và khôi phục sự cố tự động",
-      normal: "Bình thường",
-      warning: "Cảnh báo",
-      critical: "Nguy cấp",
-      oom_risk: "Rủi ro OOM",
+      normal: "Tiến trình bình thường",
+      warning: "Cảnh báo tiến trình",
+      critical: "Tiến trình nguy cấp",
+      oom_risk: "Tiến trình có nguy cơ OOM",
       nodeHeap: "Vùng nhớ Heap Node.js",
       heapUsed: "Heap đã dùng",
       heapTotal: "Tổng vùng nhớ Heap",
@@ -105,8 +105,9 @@ export default function MemoryMonitorView({ language }: MemoryMonitorViewProps) 
       arrayBuffers: "Array Buffers",
       containerMemory: "Bộ nhớ Container (cgroup)",
       processMemory: "RSS tiến trình Node.js",
-      hostMemory: "RAM toàn hệ thống",
-      availableMemory: "Còn khả dụng",
+      hostMemory: "RAM hệ thống chưa trống theo OS",
+      availableMemory: "RAM OS báo còn trống",
+      hostMemoryNote: "Số liệu này tính tổng RAM trừ RAM OS báo còn trống; có thể tính cả bộ nhớ đệm có thể thu hồi. Trạng thái OOM dựa trên giới hạn tiến trình/container.",
       memoryLimit: "Giới hạn bộ nhớ",
       memoryPercent: "Phần trăm bộ nhớ",
       status: "Trạng thái",
@@ -131,10 +132,10 @@ export default function MemoryMonitorView({ language }: MemoryMonitorViewProps) 
     en: {
       title: "Memory System & OOM-Kill Monitor",
       subtitle: "Real-time tracking, leak detection, crash monitoring, and proactive workload protection",
-      normal: "Normal",
-      warning: "Warning",
-      critical: "Critical",
-      oom_risk: "OOM Risk",
+      normal: "Process normal",
+      warning: "Process warning",
+      critical: "Process critical",
+      oom_risk: "Process OOM risk",
       nodeHeap: "Node.js Heap Allocation",
       heapUsed: "Heap Used",
       heapTotal: "Heap Total",
@@ -142,8 +143,9 @@ export default function MemoryMonitorView({ language }: MemoryMonitorViewProps) 
       arrayBuffers: "Array Buffers",
       containerMemory: "Container Memory (cgroup)",
       processMemory: "Node.js Process RSS",
-      hostMemory: "Host System RAM",
-      availableMemory: "Available",
+      hostMemory: "OS-reported non-free host RAM",
+      availableMemory: "OS-reported free RAM",
+      hostMemoryNote: "Calculated as total RAM minus OS-reported free RAM; reclaimable cache may be included. OOM status is based on process/container limits.",
       memoryLimit: "Memory Limit",
       memoryPercent: "Memory Percentage",
       status: "Status",
@@ -319,7 +321,7 @@ export default function MemoryMonitorView({ language }: MemoryMonitorViewProps) 
   }
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="w-full min-w-0 space-y-5">
       
       {/* Header Banner */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-100 pb-6">
@@ -382,6 +384,7 @@ export default function MemoryMonitorView({ language }: MemoryMonitorViewProps) 
             <p className="text-3xl font-black text-slate-800 tracking-tight">{telemetry?.system?.usedPercent == null ? "--" : `${telemetry.system.usedPercent.toFixed(1)}%`}</p>
             <p className="text-xs text-slate-600 mt-1">{formatBytes(telemetry?.system?.used ?? 0)} / {formatBytes(telemetry?.system?.total ?? 0)}</p>
             <p className="text-xs text-slate-500">{t.availableMemory}: {formatBytes(telemetry?.system?.free ?? 0)}</p>
+            <p className="text-[10px] leading-4 text-slate-400">{t.hostMemoryNote}</p>
           </div>
           <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
             <div className="h-full bg-blue-600 transition-all duration-500" style={{ width: `${Math.min(telemetry?.system?.usedPercent || 0, 100)}%` }} />

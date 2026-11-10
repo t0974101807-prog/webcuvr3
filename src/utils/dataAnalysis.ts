@@ -10,6 +10,26 @@ export interface AnalysisTable {
   rows: Array<Record<string, AnalysisCell>>;
 }
 
+export interface NumericSummary {
+  count: number;
+  missing: number;
+  mean: number;
+  median: number;
+  minimum: number;
+  maximum: number;
+  standardDeviation: number;
+}
+
+export interface BoxPlotSummary {
+  minimum: number;
+  firstQuartile: number;
+  median: number;
+  thirdQuartile: number;
+  maximum: number;
+}
+
+export type GroupAggregation = "count" | "sum" | "average";
+
 export interface SpectrumPoint {
   frequency: number;
   magnitude: number;
@@ -59,14 +79,173 @@ export function normalizeWorksheetRows(input: readonly unknown[][]): AnalysisTab
 
 export function numericValues(rows: AnalysisTable["rows"], key: string): number[] {
   return rows.flatMap((row) => {
-    const value = row[key];
-    if (typeof value === "number" && Number.isFinite(value)) return [value];
-    if (typeof value === "string" && value.trim()) {
-      const parsed = Number(value);
-      if (Number.isFinite(parsed)) return [parsed];
-    }
-    return [];
+    const value = numericCellValue(row[key]);
+    return value === undefined ? [] : [value];
   });
+}
+
+function numericCellValue(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+export function summarizeNumericColumn(rows: AnalysisTable["rows"], key: string): NumericSummary | null {
+  const values = numericValues(rows, key);
+  if (!values.length) return null;
+
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2
+    ? sorted[middle]
+    : (sorted[middle - 1] + sorted[middle]) / 2;
+  const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+  const variance = values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length;
+
+  return {
+    count: values.length,
+    missing: rows.length - values.length,
+    mean,
+    median,
+    minimum: sorted[0],
+    maximum: sorted[sorted.length - 1],
+    standardDeviation: Math.sqrt(variance),
+  };
+}
+
+export function calculateBoxPlot(values: readonly number[]): BoxPlotSummary | null {
+  const sorted = values.filter(Number.isFinite).sort((left, right) => left - right);
+  if (!sorted.length) return null;
+
+  const medianOf = (items: readonly number[]) => {
+    const middle = Math.floor(items.length / 2);
+    return items.length % 2
+      ? items[middle]
+      : (items[middle - 1] + items[middle]) / 2;
+  };
+  const middle = Math.floor(sorted.length / 2);
+  const lowerHalf = sorted.slice(0, middle);
+  const upperHalf = sorted.slice(Math.ceil(sorted.length / 2));
+
+  return {
+    minimum: sorted[0],
+    firstQuartile: lowerHalf.length ? medianOf(lowerHalf) : sorted[0],
+    median: medianOf(sorted),
+    thirdQuartile: upperHalf.length ? medianOf(upperHalf) : sorted[0],
+    maximum: sorted[sorted.length - 1],
+  };
+}
+
+export function chooseDefaultCategoryColumn(table: AnalysisTable): AnalysisColumn | undefined {
+  return table.columns.find((column) => {
+    if (numericValues(table.rows, column.key).length) return false;
+    const categories = new Set(
+      table.rows.map((row) => row[column.key]).filter((value): value is string | number => value !== null),
+    );
+    return categories.size >= 2 && categories.size <= 50;
+  });
+}
+
+export function aggregateRowsByCategory(
+  rows: AnalysisTable["rows"],
+  categoryKey: string,
+  valueKey: string,
+  aggregation: GroupAggregation,
+  maxCategories = 50,
+): Array<{ category: string; value: number; count: number }> {
+  if (!Number.isInteger(maxCategories) || maxCategories < 2) {
+    throw new Error("Số nhóm tối đa phải lớn hơn hoặc bằng 2.");
+  }
+  const groups = new Map<string, { sum: number; count: number }>();
+  for (const row of rows) {
+    const rawCategory = row[categoryKey];
+    if (rawCategory === null || rawCategory === undefined || !String(rawCategory).trim()) continue;
+    const category = String(rawCategory);
+    const group = groups.get(category) || { sum: 0, count: 0 };
+    const value = numericCellValue(row[valueKey]);
+    if (aggregation === "count") {
+      group.count += 1;
+    } else if (value !== undefined) {
+      group.sum += value;
+      group.count += 1;
+    }
+    groups.set(category, group);
+  }
+
+  const sortedGroups = Array.from(groups, ([category, group]) => ({
+    category,
+    count: group.count,
+    value: aggregation === "count"
+      ? group.count
+      : aggregation === "average"
+        ? group.count ? group.sum / group.count : 0
+        : group.sum,
+  })).filter((group) => aggregation === "count" || group.count > 0)
+    .sort((left, right) => right.value - left.value || left.category.localeCompare(right.category));
+  if (sortedGroups.length <= maxCategories) return sortedGroups;
+
+  const visibleGroups = sortedGroups.slice(0, maxCategories - 1);
+  const remaining = sortedGroups.slice(maxCategories - 1);
+  const count = remaining.reduce((sum, group) => sum + group.count, 0);
+  const value = aggregation === "average"
+    ? remaining.reduce((sum, group) => sum + group.value * group.count, 0) / count
+    : remaining.reduce((sum, group) => sum + group.value, 0);
+  visibleGroups.push({ category: "Khác (các nhóm còn lại)", value, count });
+  return visibleGroups;
+}
+
+export function downsampleChartRows<T extends Record<string, unknown>>(
+  rows: readonly T[],
+  valueKey: string,
+  maxPoints = 1200,
+): T[] {
+  if (!Number.isInteger(maxPoints) || maxPoints < 2) {
+    throw new Error("Giới hạn điểm biểu đồ phải tối thiểu là 2.");
+  }
+  if (rows.length <= maxPoints) return [...rows];
+  if (maxPoints === 2) return [rows[0], rows[rows.length - 1]];
+  if (maxPoints === 3) {
+    let maximumIndex = -1;
+    for (let index = 2; index < rows.length - 1; index += 1) {
+      const value = numericCellValue(rows[index][valueKey]);
+      if (value !== undefined
+        && (maximumIndex === -1 || value > Number(rows[maximumIndex][valueKey]))) {
+        maximumIndex = index;
+      }
+    }
+    if (maximumIndex === -1) maximumIndex = Math.floor(rows.length / 2);
+    return [rows[0], rows[maximumIndex], rows[rows.length - 1]];
+  }
+
+  const bucketCount = Math.max(1, Math.floor((maxPoints - 2) / 2));
+  const interiorLength = rows.length - 2;
+  const selected = new Set<number>([0, rows.length - 1]);
+  for (let bucket = 0; bucket < bucketCount; bucket += 1) {
+    const start = 1 + Math.floor((bucket * interiorLength) / bucketCount);
+    const end = 1 + Math.floor(((bucket + 1) * interiorLength) / bucketCount);
+    let minimumIndex = -1;
+    let maximumIndex = -1;
+    for (let index = start; index < end; index += 1) {
+      const value = numericCellValue(rows[index][valueKey]);
+      if (value === undefined) continue;
+      if (minimumIndex === -1) minimumIndex = index;
+      if (maximumIndex === -1) maximumIndex = index;
+      if (value < Number(rows[minimumIndex][valueKey])) minimumIndex = index;
+      if (value > Number(rows[maximumIndex][valueKey])) maximumIndex = index;
+    }
+    if (minimumIndex === -1) {
+      const firstBucketRow = start - 1;
+      selected.add(firstBucketRow);
+      continue;
+    }
+    selected.add(minimumIndex);
+    selected.add(maximumIndex);
+  }
+
+  return Array.from(selected).sort((left, right) => left - right).map((index) => rows[index]);
 }
 
 export function chooseDefaultAnalysisColumns(table: AnalysisTable): { x: string; y: string } {

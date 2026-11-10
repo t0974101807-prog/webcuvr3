@@ -52,6 +52,7 @@ function createUser(username: string, role: string, accountType: string, name = 
 
 const customerA = createUser("access-test-customer-a", "client", "CUSTOMER", "Shared Access Test Client", "0900000011");
 const customerB = createUser("access-test-customer-b", "client", "CUSTOMER", "Shared Access Test Client", "0900000022");
+const externalAdmin = createUser("access-test-external-admin", "admin", "CUSTOMER");
 const admin = createUser("access-test-admin", "admin", "INTERNAL");
 
 db.prepare("INSERT INTO employees (id, name, position, salary, dependents) VALUES (?, ?, ?, ?, ?)")
@@ -101,12 +102,18 @@ after(async () => {
   rmSync(isolatedRoot, { recursive: true, force: true });
 });
 
-test("employee salary data is unavailable to authenticated customer accounts", async () => {
+test("authenticated accounts can read the employee directory and salary fields", async () => {
+  const anonymousResponse = await fetch(`${baseUrl}/api/employees`);
+  assert.equal(anonymousResponse.status, 401);
+
   const response = await fetch(`${baseUrl}/api/employees`, {
     headers: { Authorization: `Bearer ${customerA.token}` },
   });
 
-  assert.equal(response.status, 403);
+  assert.equal(response.status, 200);
+  const employees = await response.json() as Array<{ id: string; salary: number }>;
+  assert.equal(employees.length, 1);
+  assert.equal(employees[0].salary, 42_000_000);
 });
 
 test("authorized user managers retain employee salary access", async () => {
@@ -118,6 +125,18 @@ test("authorized user managers retain employee salary access", async () => {
   assert.equal(response.status, 200);
   assert.equal(employees.length, 1);
   assert.equal(employees[0].salary, 42_000_000);
+});
+
+test("external admin-role accounts cannot read other users' private profiles", async () => {
+  const denied = await fetch(`${baseUrl}/api/users/${customerB.id}`, {
+    headers: { Authorization: `Bearer ${externalAdmin.token}` },
+  });
+  assert.equal(denied.status, 403);
+
+  const ownProfile = await fetch(`${baseUrl}/api/users/${customerA.id}`, {
+    headers: { Authorization: `Bearer ${customerA.token}` },
+  });
+  assert.equal(ownProfile.status, 200);
 });
 
 test("changing a user's role revokes their active session and old token", async () => {
@@ -173,7 +192,7 @@ test("global ERP search follows account-scoped record authorization", () => {
     phone: "0900000011",
     role: customerA.role,
     account_type: "CUSTOMER",
-  }, true);
+  });
 
   assert.deepEqual(scopedRecords.map((record: { id: string }) => record.id), ["access-test-erp-a"]);
   assert.equal(JSON.stringify(scopedRecords).includes("CUSTOMER_B_PRIVATE_ERP_SENTINEL"), false);

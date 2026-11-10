@@ -130,6 +130,7 @@ import { getCaseProgressSummary } from "../cases/caseProgress";
 import CaseReceiptModal from "../../components/CaseReceiptModal";
 import type { CaseReceiptDraft } from "../../utils/caseReceipt";
 import { resolveRecordIdentityForSave } from "../../utils/recordIdentity";
+import CaseCollaborationPanel from "./CaseCollaborationPanel";
 import {
   ERPRecordHeader,
   ERPRecordFilters,
@@ -2841,6 +2842,8 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
                 );
               })()}
             </div>
+
+            <CaseCollaborationPanel record={viewingRecord} language={language} />
 
             <div>
               <div className="flex items-center justify-between mb-3">

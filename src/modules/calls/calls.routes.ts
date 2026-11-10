@@ -1,14 +1,14 @@
 import { Router } from "express";
-import { GoogleGenAI } from "@google/genai";
 import db from "../../db/database";
-import { auth } from "../../middleware/auth";
+import { requireInternalAccountAccess } from "../cases/auditLogAccess";
 import { mapRoleToDb } from "../../utils/role";
 import { TrashService } from "../../services/trash.service";
-import { assertAiAvailable, recordAiFailure, recordAiSuccess } from "../ai/ai.gateway";
-import { getConfiguredGeminiProvider } from "../ai/ai.routes";
+import { assertAiAvailable } from "../ai/ai.gateway";
+import { generateConfiguredAiContent } from "../ai/ai.routes";
 import {
   buildCallAccessScope,
   buildCallAiSummaryPrompt,
+  CALL_MANAGEMENT_ROLES,
   calculateInboundAnswerRate,
   createCallAnalyticsAggregate,
   toSafeAiMetrics
@@ -17,19 +17,10 @@ import {
 const router = Router();
 
 // Whitelist of management roles with access to supervisor analytics & complete call logs
-const MANAGEMENT_ROLES = [
-  "admin",
-  "director",
-  "deputyDirector",
-  "manager",
-  "head_of_department",
-  "prosecutor"
-];
-
 const isManagementRole = (role: string | undefined): boolean => {
   if (!role) return false;
   const mapped = mapRoleToDb(role);
-  return MANAGEMENT_ROLES.includes(mapped);
+  return CALL_MANAGEMENT_ROLES.has(mapped);
 };
 
 // Mask phone numbers for confidentiality
@@ -124,7 +115,7 @@ function calculatePeakConcurrent(calls: any[]): number {
 }
 
 // GET /api/calls - Fetch call logs with cursor pagination and search filters
-router.get("/", auth, (req: any, res: any) => {
+router.get("/", requireInternalAccountAccess, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user;
     if (!currentUser) {
@@ -251,7 +242,7 @@ router.get("/", auth, (req: any, res: any) => {
 });
 
 // GET /api/calls/stats - Core summary statistics computed from database
-router.get("/stats", auth, (req: any, res: any) => {
+router.get("/stats", requireInternalAccountAccess, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user;
     if (!currentUser) {
@@ -362,7 +353,7 @@ router.get("/stats", auth, (req: any, res: any) => {
 });
 
 // GET /api/calls/realtime - Active and concurrent call state
-router.get("/realtime", auth, (req: any, res: any) => {
+router.get("/realtime", requireInternalAccountAccess, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user;
     if (!currentUser) {
@@ -401,7 +392,7 @@ router.get("/realtime", auth, (req: any, res: any) => {
 });
 
 // GET /api/calls/analytics - Time-series charts, office/staff rankings, and conversion funnels
-router.get("/analytics", auth, (req: any, res: any) => {
+router.get("/analytics", requireInternalAccountAccess, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user;
     if (!currentUser) return res.status(401).json({ error: "Chưa đăng nhập." });
@@ -514,7 +505,7 @@ router.get("/analytics", auth, (req: any, res: any) => {
 });
 
 // POST /api/calls/ai-summary - Aggregate-only performance, quality, and compliance analysis
-router.post("/ai-summary", auth, async (req: any, res: any) => {
+router.post("/ai-summary", requireInternalAccountAccess, async (req: any, res: any) => {
   const currentUser = req.user || req.session?.user;
   if (!currentUser) return res.status(401).json({ error: "Chưa đăng nhập." });
 
@@ -561,36 +552,22 @@ router.post("/ai-summary", auth, async (req: any, res: any) => {
     const callInputs = db.prepare(query).all(...params) as any[];
     const metrics = toSafeAiMetrics(createCallAnalyticsAggregate(callInputs));
 
-    let provider;
     try {
       assertAiAvailable();
-      provider = getConfiguredGeminiProvider();
     } catch {
       return res.status(503).json({
         error: "Aggregate AI analysis is unavailable because the AI service is disabled or temporarily degraded."
       });
     }
 
-    if (!provider?.api_key) {
-      return res.status(503).json({
-        error: "Aggregate AI analysis is unavailable: no configured Gemini provider is active."
-      });
-    }
-
     try {
-      const ai = new GoogleGenAI({ apiKey: provider.api_key });
-      const response = await ai.models.generateContent({
-        model: provider.default_model || "gemini-2.5-flash",
-        contents: buildCallAiSummaryPrompt(metrics)
-      });
-      const summary = response.text?.trim();
-      if (!summary) throw new Error("Empty AI response");
-      recordAiSuccess();
-      return res.json({ summary, metrics });
-    } catch {
-      recordAiFailure();
+      const response = await generateConfiguredAiContent(buildCallAiSummaryPrompt(metrics));
+      return res.json({ summary: response.text.trim(), metrics });
+    } catch (error) {
       return res.status(502).json({
-        error: "The configured Gemini provider could not complete the aggregate analysis. Check provider availability and try again."
+        error: error instanceof Error
+          ? error.message
+          : "The configured AI provider could not complete the aggregate analysis. Check provider availability and try again."
       });
     }
   } catch {
@@ -599,7 +576,7 @@ router.post("/ai-summary", auth, async (req: any, res: any) => {
 });
 
 // GET /api/calls/employees - Employee Call Performance list
-router.get("/employees", auth, (req: any, res: any) => {
+router.get("/employees", requireInternalAccountAccess, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user;
     if (!currentUser) return res.status(401).json({ error: "Chưa đăng nhập." });
@@ -661,7 +638,7 @@ router.get("/employees", auth, (req: any, res: any) => {
 });
 
 // GET /api/calls/offices - Office performance compilation
-router.get("/offices", auth, (req: any, res: any) => {
+router.get("/offices", requireInternalAccountAccess, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user;
     if (!currentUser) return res.status(401).json({ error: "Chưa đăng nhập." });
@@ -730,7 +707,7 @@ router.get("/offices", auth, (req: any, res: any) => {
 });
 
 // GET /api/calls/customers - Customer interactions log
-router.get("/customers", auth, (req: any, res: any) => {
+router.get("/customers", requireInternalAccountAccess, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user;
     if (!currentUser) return res.status(401).json({ error: "Chưa đăng nhập." });
@@ -792,7 +769,7 @@ router.get("/customers", auth, (req: any, res: any) => {
 });
 
 // GET /api/calls/:id - Retrieve singular call detail
-router.get("/:id", auth, (req: any, res: any) => {
+router.get("/:id", requireInternalAccountAccess, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user;
     if (!currentUser) return res.status(401).json({ error: "Chưa đăng nhập." });
@@ -828,7 +805,7 @@ router.get("/:id", auth, (req: any, res: any) => {
 });
 
 // POST /api/calls/event - Save Real-time Call Event Log
-router.post("/event", auth, (req: any, res: any) => {
+router.post("/event", requireInternalAccountAccess, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user;
     const employee_id = currentUser?.name || currentUser?.username || "";
@@ -963,7 +940,7 @@ router.post("/event", auth, (req: any, res: any) => {
 });
 
 // POST /api/calls - Register completed call logs
-router.post("/", auth, (req: any, res: any) => {
+router.post("/", requireInternalAccountAccess, (req: any, res: any) => {
   try {
     const {
       id = `call_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -1058,7 +1035,7 @@ router.post("/", auth, (req: any, res: any) => {
 });
 
 // PUT /api/calls/:id - Update call notes, QC rankings, and metadata
-router.put("/:id", auth, (req: any, res: any) => {
+router.put("/:id", requireInternalAccountAccess, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user;
     const { id } = req.params;
@@ -1119,7 +1096,7 @@ router.put("/:id", auth, (req: any, res: any) => {
 });
 
 // DELETE /api/calls/:id - Hard delete log entry (Management only)
-router.delete("/:id", auth, (req: any, res: any) => {
+router.delete("/:id", requireInternalAccountAccess, (req: any, res: any) => {
   try {
     const currentUser = req.user || req.session?.user;
     const userRole = currentUser?.role;

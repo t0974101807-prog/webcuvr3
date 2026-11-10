@@ -52,7 +52,7 @@ import {
 } from "./erp/ERPModuleRegistry";
 import { io } from "socket.io-client";
 import { motion, AnimatePresence } from "motion/react";
-import type { DashboardRecordSummary } from "../modules/system/dashboardStats";
+import type { DashboardFinanceSummary, DashboardRecordSummary } from "../modules/system/dashboardStats";
 import {
   Users,
   Shuffle,
@@ -220,6 +220,7 @@ import {
   WorkflowModule,
 } from "./modules/ERPModuleRegistry";
 import { ReportsView } from "./modules/ReportsView";
+import { CRMBoard } from "./modules/CRMBoard";
 export { translateRole } from "./erp/erpUserFormatters";
 import { calculateFullPayroll, calculatePayrollTaxes } from "./erp/payrollCalculations";
 import {
@@ -613,7 +614,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
 
   const [records, setRecords] = useState<any[]>([]);
   const [dashboardRecords, setDashboardRecords] = useState<any[]>([]);
-  const [dashboardCounts, setDashboardCounts] = useState<{ records: number; clients: number; personnel: number; auditLogs: number; recordStats?: DashboardRecordSummary } | null>(null);
+  const [dashboardCounts, setDashboardCounts] = useState<{ records: number; clients: number; personnel: number; auditLogs: number; recordStats?: DashboardRecordSummary; financialStats?: DashboardFinanceSummary } | null>(null);
   const [offices, setOffices] = useState<any[]>([]);
   const [isInitialLoadDone, setIsInitialLoadDone] = useState(false);
 
@@ -1249,6 +1250,86 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
   }, [events]);
 
   const [myPermissions, setMyPermissions] = useState<any>(null);
+  const canViewLegalRecords =
+    myPermissions?.viewPersonalRecords ||
+    myPermissions?.viewAllRecords ||
+    ["admin", "director", "deputyDirector", "head_of_department", "manager", "prosecutor", "lawyer", "specialist", "legal_associate", "traineeLawyer", "intern", "uploader", "user"].includes(mapRoleToDb(user?.role));
+  const legalCaseNavItems: {
+    key: string;
+    sortLabel: string;
+    icon: React.ReactNode;
+    active: boolean;
+    onClick: () => void;
+  }[] = [];
+
+  if (canViewLegalRecords) {
+    for (const mod of allowedModules) {
+      let label = mod;
+      let icon: React.ReactNode = <FolderOpen />;
+      if (mod === "tranh_tung") {
+        label = language === "vi" ? "Tố tụng" : "Litigation";
+        icon = <Gavel />;
+      } else if (mod === "tu_van") {
+        label = language === "vi" ? "Tư vấn pháp lý" : "Legal Consultancy";
+        icon = <FolderOpen />;
+      } else if (mod === "dai_dien_ngoai_to_tung") {
+        label = language === "vi" ? "Đại diện ngoài tố tụng" : "Out-of-court Rep";
+        icon = <Users />;
+      } else if (mod === "noi_bo") {
+        label = language === "vi" ? "Pháp chế và nội bộ" : "In-house Legal";
+        icon = <Shield />;
+      } else if (mod === "trong_tai_hoa_giai") {
+        label = language === "vi" ? "Trọng tài và hòa giải" : "Arbitration / Med";
+        icon = <Scale />;
+      } else if (mod === "ban_giam_doc") {
+        label = language === "vi" ? "Ban Giám đốc" : "Board of Directors";
+        icon = <Briefcase />;
+      }
+
+      legalCaseNavItems.push({
+        key: mod,
+        sortLabel: label,
+        icon,
+        active: activeModule === mod && (activeTab === "records" || activeTab === "specialized_records"),
+        onClick: () => {
+          setActiveModule(mod);
+          setActiveTab(mod === "tranh_tung" ? "records" : "specialized_records");
+        },
+      });
+    }
+
+    legalCaseNavItems.push({
+      key: "global_search",
+      sortLabel: language === "vi" ? "Tìm kiếm Toàn cục" : "Global Search",
+      icon: <Search />,
+      active: activeTab === "global_search",
+      onClick: () => setActiveTab("global_search"),
+    });
+  }
+
+  if (["admin", "director", "deputyDirector", "manager", "head_of_department", "controller"].includes(mapRoleToDb(user?.role))) {
+    legalCaseNavItems.push({
+      key: "case_assignment",
+      sortLabel: language === "vi" ? "Phân chia hồ sơ" : "Round-robin case assignment",
+      icon: <Shuffle />,
+      active: activeTab === "case_assignment",
+      onClick: () => setActiveTab("case_assignment"),
+    });
+  }
+
+  const legalCaseNavOrder = [
+    "tranh_tung",
+    "tu_van",
+    "dai_dien_ngoai_to_tung",
+    "noi_bo",
+    "trong_tai_hoa_giai",
+    "case_assignment",
+    "global_search",
+    "ban_giam_doc",
+  ];
+  legalCaseNavItems.sort(
+    (left, right) => legalCaseNavOrder.indexOf(left.key) - legalCaseNavOrder.indexOf(right.key),
+  );
 
   useEffect(() => {
     api.req("/api/users/employees").then(setUsers).catch(console.error);
@@ -1620,6 +1701,14 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
     }
   }, [notifications, records, unreadLiveMessages, totalUnreadInternal]);
 
+  const workspaceFullscreenAction = (
+    <ERPWorkspaceFullscreenToolbar
+      isFullscreen={isTabFS}
+      language={language}
+      onToggle={() => setIsTabFS((current) => !current)}
+    />
+  );
+
   return (
     <div className="flex h-screen bg-slate-50 font-sans text-slate-900 overflow-hidden">
       {/* Sidebar */}
@@ -1637,7 +1726,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
         'fixed inset-y-0 left-0 z-50 w-64 bg-[var(--color-primary)] text-white flex flex-col flex-shrink-0 transform transition-transform duration-300 ease-in-out',
         isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full',
         'lg:translate-x-0 lg:static lg:inset-auto lg:left-auto lg:right-auto'
-      ].join(' ')}>
+      ].join(' ')} onClick={() => setIsMobileMenuOpen(false)}>
         <div className="p-6 flex items-center gap-3 border-b border-white/5 bg-black/10">
           <div className="w-10 h-10 bg-gradient-to-tr from-[var(--color-accent)] to-amber-300 rounded-xl flex items-center justify-center shadow-[0_4px_12px_rgba(212,175,55,0.25)] border border-white/10 transition-transform duration-300 hover:rotate-3">
             <Gavel size={20} className="text-[var(--color-primary)] font-bold" />
@@ -1697,97 +1786,21 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               onClick={() => setActiveTab("reports")}
             />
           )}
-          <NavItem
-            icon={<Database />}
-            label={
-              <span className="flex items-center justify-between w-full">
-                <span>{language === "vi" ? "Đồng bộ Đám mây" : "Cloud Sync Status"}</span>
-                <span className="bg-slate-800 text-slate-300 border border-slate-600/40 text-[9px] font-bold px-1.5 py-0.5 rounded-md font-mono shrink-0 ml-2 uppercase">
-                  SQLite
-                </span>
-              </span>
-            }
-            active={activeTab === "sync_management"}
-            onClick={() => setActiveTab("sync_management")}
-          />
-          {["admin", "director", "deputyDirector", "manager", "head_of_department", "prosecutor", "lawyer", "legal_assistant", "staff"].includes(mapRoleToDb(user?.role)) && (
-            <NavItem
-              icon={<Trash2 />}
-              label={language === "vi" ? "Thùng rác Hệ thống" : "Recycle Bin"}
-              active={activeTab === "recycle_bin"}
-              onClick={() => setActiveTab("recycle_bin")}
-            />
-          )}
-
           {/* 2. LEGAL CASES */}
           <div className="pt-4 pb-1 px-3">
             <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
               2. {language === "vi" ? "HỒ SƠ VỤ VIỆC & TỐ TỤNG" : "LEGAL CASES"}
             </p>
           </div>
-          {(myPermissions?.viewPersonalRecords || myPermissions?.viewAllRecords || ["admin", "director", "deputyDirector", "head_of_department", "manager", "prosecutor", "lawyer", "specialist", "legal_associate", "traineeLawyer", "intern", "uploader", "user"].includes(mapRoleToDb(user?.role))) && (
-            <>
-              {allowedModules.map((mod) => {
-                let label = "";
-                let icon: React.ReactNode = null;
-                if (mod === "tranh_tung") {
-                  label = language === "vi" ? "Tranh tụng" : "Litigation";
-                  icon = <Gavel />;
-                } else if (mod === "tu_van") {
-                  label = language === "vi" ? "Tư vấn Pháp luật" : "Legal Consultancy";
-                  icon = <FolderOpen />;
-                } else if (mod === "dai_dien_ngoai_to_tung") {
-                  label = language === "vi" ? "Đại diện Ngoài tố tụng" : "Out-of-court Rep";
-                  icon = <Users />;
-                } else if (mod === "noi_bo") {
-                  label = language === "vi" ? "Pháp chế & Nội bộ" : "In-house Legal";
-                  icon = <Shield />;
-                } else if (mod === "trong_tai_hoa_giai") {
-                  label = language === "vi" ? "Trọng tài & Hòa giải" : "Arbitration / Med";
-                  icon = <Scale />;
-                } else if (mod === "ban_giam_doc") {
-                  label = language === "vi" ? "Ban Giám đốc" : "Board of Directors";
-                  icon = <Briefcase />;
-                } else {
-                  // Fallback for custom or unknown practice areas
-                  label = mod;
-                  icon = <FolderOpen />;
-                }
-
-                return (
-                  <NavItem
-                    key={mod}
-                    icon={icon}
-                    label={label}
-                    active={activeModule === mod && (activeTab === "records" || activeTab === "specialized_records")}
-                    onClick={() => {
-                      setActiveModule(mod);
-                      if (mod === "tranh_tung") {
-                        setActiveTab("records");
-                      } else {
-                        setActiveTab("specialized_records");
-                      }
-                    }}
-                  />
-                );
-              })}
-              <NavItem
-                icon={<Search />}
-                label={language === "vi" ? "Tìm kiếm Toàn cục" : "Global Search"}
-                active={activeTab === "global_search"}
-                onClick={() => setActiveTab("global_search")}
-              />
-            </>
-          )}
-
-          {["admin", "director", "deputyDirector", "manager", "head_of_department", "controller"].includes(mapRoleToDb(user?.role)) && (
+          {legalCaseNavItems.map((item) => (
             <NavItem
-              icon={<Shuffle />}
-              label={language === "vi" ? "Vòng quay phân chia hồ sơ" : "Round-robin case assignment"}
-              active={activeTab === "case_assignment"}
-              onClick={() => setActiveTab("case_assignment")}
+              key={item.key}
+              icon={item.icon}
+              label={item.sortLabel}
+              active={item.active}
+              onClick={item.onClick}
             />
-          )}
+          ))}
 
           {/* 3. CONSULTATION CENTER */}
           {(["consultant", "lawyer", "specialist", "head_of_department", "manager", "prosecutor", "director", "deputyDirector", "admin", "legal_associate"].includes(mapRoleToDb(user?.role)) || myPermissions?.viewAllRecords) && (
@@ -1798,10 +1811,10 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                 </p>
               </div>
               <NavItem
-                icon={<Phone />}
-                label={language === "vi" ? "Tổng đài & Tư vấn Hotline" : "Consultation Center"}
-                active={activeTab === "consultation_center"}
-                onClick={() => setActiveTab("consultation_center")}
+                icon={<MessageSquare />}
+                label={language === "vi" ? "Kênh Chat" : "Chat Channel"}
+                active={activeTab === "kenh_chat"}
+                onClick={() => setActiveTab("kenh_chat")}
               />
               <NavItem
                 icon={<BarChart3 />}
@@ -1810,10 +1823,16 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                 onClick={() => setActiveTab("call_center_analytics")}
               />
               <NavItem
-                icon={<MessageSquare />}
-                label={language === "vi" ? "Kênh Chat" : "Chat Channel"}
-                active={activeTab === "kenh_chat"}
-                onClick={() => setActiveTab("kenh_chat")}
+                icon={<Phone />}
+                label={language === "vi" ? "Tổng đài & Tư vấn" : "Consultation Center"}
+                active={activeTab === "consultation_center"}
+                onClick={() => setActiveTab("consultation_center")}
+              />
+              <NavItem
+                icon={<Users />}
+                label={language === "vi" ? "CRM Khách hàng" : "Client CRM"}
+                active={activeTab === "crm"}
+                onClick={() => setActiveTab("crm")}
               />
             </>
           )}
@@ -1824,38 +1843,50 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               4. {language === "vi" ? "TRUNG TÂM TÀI LIỆU" : "DOCUMENT CENTER"}
             </p>
           </div>
-          <NavItem
-            icon={<BookOpen />}
-            label={language === "vi" ? "Văn bản Pháp luật & Án lệ" : "Legal Documents"}
-            active={activeTab === "legal_docs"}
-            onClick={() => setActiveTab("legal_docs")}
-          />
-          {(myPermissions?.readDocumentRegistry || ["admin", "director"].includes(mapRoleToDb(user?.role))) && (
-            <NavItem
-              icon={<FileCheck />}
-              label={language === "vi" ? "Sổ đăng ký văn bản" : "Document Registry"}
-              active={activeTab === "document_registry"}
-              onClick={() => setActiveTab("document_registry")}
-            />
-          )}
-          <NavItem
-            icon={<Scale />}
-            label={language === "vi" ? "Công cụ & Biểu mẫu Legal" : "Legal Tools & Templates"}
-            active={activeTab === "legal_tools"}
-            onClick={() => setActiveTab("legal_tools")}
-          />
-          <NavItem
-            icon={<QrCode />}
-            label={language === "vi" ? "Tra cứu Hồ sơ QR" : "QR Profile Search"}
-            active={activeTab === "qr_profiles"}
-            onClick={() => setActiveTab("qr_profiles")}
-          />
-          <NavItem
-            icon={<Camera />}
-            label={language === "vi" ? "Quét & Số hóa Paperless" : "Paperless Scan & Digitize"}
-            active={activeTab === "document_scanner"}
-            onClick={() => setActiveTab("document_scanner")}
-          />
+          {[
+            {
+              tab: "legal_tools",
+              icon: <Scale />,
+              label: language === "vi" ? "Công cụ & Biểu mẫu" : "Legal Tools & Templates",
+            },
+            {
+              tab: "data_analysis",
+              icon: <BarChart3 />,
+              label: language === "vi" ? "Phân tích dữ liệu" : "Data Analysis",
+            },
+            {
+              tab: "document_scanner",
+              icon: <Camera />,
+              label: language === "vi" ? "Quét & Số hóa Paperless" : "Paperless Scan & Digitize",
+            },
+            ...(myPermissions?.readDocumentRegistry || ["admin", "director"].includes(mapRoleToDb(user?.role))
+              ? [{
+                  tab: "document_registry",
+                  icon: <FileCheck />,
+                  label: language === "vi" ? "Sổ đăng ký văn bản" : "Document Registry",
+                }]
+              : []),
+            {
+              tab: "qr_profiles",
+              icon: <QrCode />,
+              label: language === "vi" ? "Tra cứu Hồ sơ QR" : "QR Profile Search",
+            },
+            {
+              tab: "legal_docs",
+              icon: <BookOpen />,
+              label: language === "vi" ? "Văn bản Pháp luật" : "Legal Documents",
+            },
+          ]
+            .sort((left, right) => left.label.localeCompare(right.label, language === "vi" ? "vi" : "en"))
+            .map(({ tab, icon, label }) => (
+              <NavItem
+                key={tab}
+                icon={icon}
+                label={label}
+                active={activeTab === tab}
+                onClick={() => setActiveTab(tab)}
+              />
+            ))}
 
           {/* 5. WORKFLOW & SCHEDULE */}
           <div className="pt-4 pb-1 px-3">
@@ -1865,7 +1896,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
           </div>
           <NavItem
             icon={<Calendar />}
-            label={language === "vi" ? "Lịch Công tác & Tòa án" : "Court & Work Calendar"}
+            label={language === "vi" ? "Lịch" : "Calendar"}
             active={activeTab === "calendar"}
             onClick={() => setActiveTab("calendar")}
           />
@@ -1889,10 +1920,13 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
             </p>
           </div>
           <NavItem
-            icon={<MessageSquare />}
-            label={language === "vi" ? "Trợ lý AI & Rà soát Hợp đồng" : "Legal AI Assistant"}
-            active={activeTab === "ai"}
-            onClick={() => setActiveTab("ai")}
+            icon={<Camera />}
+            label={language === "vi" ? "Họp Trực Tuyến (Live Meeting)" : "Online Video Meeting"}
+            active={activeTab === "video_meeting"}
+            onClick={() => {
+              setActiveTab("video_meeting");
+              setShowVideoMeetingModal(true);
+            }}
           />
           <NavItem
             icon={<Sparkles />}
@@ -1901,13 +1935,10 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
             onClick={() => setActiveTab("ai_training")}
           />
           <NavItem
-            icon={<Camera />}
-            label={language === "vi" ? "Họp Trực Tuyến (Live Meeting)" : "Online Video Meeting"}
-            active={activeTab === "video_meeting"}
-            onClick={() => {
-              setActiveTab("video_meeting");
-              setShowVideoMeetingModal(true);
-            }}
+            icon={<MessageSquare />}
+            label={language === "vi" ? "Trợ lý AI" : "Legal AI Assistant"}
+            active={activeTab === "ai"}
+            onClick={() => setActiveTab("ai")}
           />
 
           {/* 7. FINANCE & PAYROLL */}
@@ -1918,20 +1949,20 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                   7. {language === "vi" ? "TÀI CHÍNH & KẾ TOÁN" : "FINANCE & PAYROLL"}
                 </p>
               </div>
-              {(myPermissions?.manageFinance || ["director", "admin"].includes(mapRoleToDb(user?.role))) && (
-                <NavItem
-                  icon={<TrendingUp />}
-                  label={language === "vi" ? "Quản lý Tài chính & Sổ quỹ" : "Finance Management"}
-                  active={activeTab === "finance"}
-                  onClick={() => setActiveTab("finance")}
-                />
-              )}
               {(myPermissions?.viewPersonalRecords || myPermissions?.manageFinance || ["director", "admin"].includes(mapRoleToDb(user?.role))) && (
                 <NavItem
                   icon={<DollarSign />}
-                  label={language === "vi" ? "Bảng lương & Thưởng" : "Payroll & Bonus"}
+                  label={language === "vi" ? "Bảng lương" : "Payroll"}
                   active={activeTab === "payroll"}
                   onClick={() => setActiveTab("payroll")}
+                />
+              )}
+              {(myPermissions?.manageFinance || ["director", "admin"].includes(mapRoleToDb(user?.role))) && (
+                <NavItem
+                  icon={<TrendingUp />}
+                  label={language === "vi" ? "Quản lý Tài chính" : "Finance Management"}
+                  active={activeTab === "finance"}
+                  onClick={() => setActiveTab("finance")}
                 />
               )}
             </>
@@ -1951,73 +1982,110 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                 active={activeTab === "employees"}
                 onClick={() => setActiveTab("employees")}
               />
-              {mapRoleToDb(user?.role) !== "hr_admin" && (
-                <NavItem
-                  icon={<Cpu />}
-                  label={language === "vi" ? "IoT & Arduino Smart Gateway" : "IoT & Arduino Gateway"}
-                  active={activeTab === "iot_gateway"}
-                  onClick={() => setActiveTab("iot_gateway")}
-                />
-              )}
             </>
           )}
 
-          {/* 9. SYSTEM ADMINISTRATION */}
+          {/* 9. INFRASTRUCTURE & DATA */}
+          <div className="pt-4 pb-1 px-3">
+            <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
+              9. {language === "vi" ? "HẠ TẦNG & DỮ LIỆU" : "INFRASTRUCTURE & DATA"}
+            </p>
+          </div>
+          <NavItem
+            icon={<Database />}
+            label={
+              <span className="flex items-center justify-between w-full">
+                <span>{language === "vi" ? "Đồng bộ Đám mây" : "Cloud Sync Status"}</span>
+                <span className="bg-slate-800 text-slate-300 border border-slate-600/40 text-[9px] font-bold px-1.5 py-0.5 rounded-md font-mono shrink-0 ml-2 uppercase">
+                  SQLite
+                </span>
+              </span>
+            }
+            active={activeTab === "sync_management"}
+            onClick={() => setActiveTab("sync_management")}
+          />
+          {(myPermissions?.manageUsers || myPermissions?.manageHR || ["admin", "director", "deputyDirector", "controller", "head_of_department", "manager"].includes(mapRoleToDb(user?.role))) && mapRoleToDb(user?.role) !== "hr_admin" && (
+            <NavItem
+              icon={<Cpu />}
+              label={language === "vi" ? "Smart IoT" : "Smart IoT"}
+              active={activeTab === "iot_gateway"}
+              onClick={() => setActiveTab("iot_gateway")}
+            />
+          )}
+          {["admin", "director", "deputyDirector", "manager", "head_of_department", "prosecutor", "lawyer", "legal_assistant", "staff"].includes(mapRoleToDb(user?.role)) && (
+            <NavItem
+              icon={<Trash2 />}
+              label={language === "vi" ? "Thùng rác Hệ thống" : "Recycle Bin"}
+              active={activeTab === "recycle_bin"}
+              onClick={() => setActiveTab("recycle_bin")}
+            />
+          )}
+
+          {/* 10. SYSTEM ADMINISTRATION */}
           {(myPermissions?.manageWeb || ["admin", "director", "deputyDirector", "editor"].includes(mapRoleToDb(user?.role))) && (
             <>
               <div className="pt-4 pb-1 px-3">
                 <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
-                  9. {language === "vi" ? "QUẢN TRỊ HỆ THỐNG" : "SYSTEM ADMINISTRATION"}
+                  10. {language === "vi" ? "QUẢN TRỊ HỆ THỐNG" : "SYSTEM ADMINISTRATION"}
                 </p>
               </div>
-              {(myPermissions?.manageWeb || ["admin", "director", "deputyDirector", "editor", "uploader"].includes(mapRoleToDb(user?.role))) && (
-                <NavItem
-                  icon={<FileType />}
-                  label={language === "vi" ? "Cấu hình Loại hồ sơ" : "Record Types Config"}
-                  active={activeTab === "record_types"}
-                  onClick={() => setActiveTab("record_types")}
-                />
-              )}
-              {(["admin", "director", "deputyDirector"].includes(mapRoleToDb(user?.role))) && (
-                <NavItem
-                  icon={<Bot />}
-                  label={language === "vi" ? "Tạo Gmail Hàng loạt" : "Gmail Creator Pro"}
-                  active={activeTab === "company_settings"}
-                  onClick={() => setActiveTab("company_settings")}
-                />
-              )}
-              {(["admin", "director", "deputyDirector"].includes(mapRoleToDb(user?.role))) && (
-                <NavItem
-                  icon={<History />}
-                  label={language === "vi" ? "Nhật ký Hoạt động (Activity Logs)" : "Activity Logs"}
-                  active={activeTab === "activity_logs"}
-                  onClick={() => setActiveTab("activity_logs")}
-                />
-              )}
-              {(["admin", "director", "deputyDirector"].includes(mapRoleToDb(user?.role))) && (
-                <NavItem
-                  icon={<Shield />}
-                  label={language === "vi" ? "Bảo mật & Nhật ký Audit" : "Security & Audit Logs"}
-                  active={activeTab === "security"}
-                  onClick={() => setActiveTab("security")}
-                />
-              )}
-              {(["admin", "director", "deputyDirector"].includes(mapRoleToDb(user?.role))) && (
-                <NavItem
-                  icon={<Cpu />}
-                  label={language === "vi" ? "Giám sát Bộ nhớ & OOM" : "Memory & OOM Monitor"}
-                  active={activeTab === "memory_monitor"}
-                  onClick={() => setActiveTab("memory_monitor")}
-                />
-              )}
-              {(["admin", "director", "deputyDirector", "controller"].includes(mapRoleToDb(user?.role))) && (
-                <NavItem
-                  icon={<Network />}
-                  label={language === "vi" ? "Giám sát mạng LAN" : "LAN Topology Monitor"}
-                  active={activeTab === "lan_topology"}
-                  onClick={() => setActiveTab("lan_topology")}
-                />
-              )}
+              {[
+                ...(["admin", "director", "deputyDirector"].includes(mapRoleToDb(user?.role))
+                  ? [{
+                      key: "security",
+                      sortLabel: language === "vi" ? "Bảo mật & Nhật ký Audit" : "Security & Audit Logs",
+                      icon: <Shield />,
+                    }]
+                  : []),
+                ...((myPermissions?.manageWeb || ["admin", "director", "deputyDirector", "editor", "uploader"].includes(mapRoleToDb(user?.role)))
+                  ? [{
+                      key: "record_types",
+                      sortLabel: language === "vi" ? "Cấu hình Loại hồ sơ" : "Record Types Config",
+                      icon: <FileType />,
+                    }]
+                  : []),
+                ...(["admin", "director", "deputyDirector"].includes(mapRoleToDb(user?.role))
+                  ? [
+                      {
+                        key: "memory_monitor",
+                        sortLabel: language === "vi" ? "Giám sát Bộ nhớ & OOM" : "Memory & OOM Monitor",
+                        icon: <Cpu />,
+                      },
+                      {
+                        key: "lan_topology",
+                        sortLabel: language === "vi" ? "Giám sát mạng LAN" : "LAN Topology Monitor",
+                        icon: <Network />,
+                      },
+                      {
+                        key: "activity_logs",
+                        sortLabel: language === "vi" ? "Nhật ký Hoạt động" : "Activity Logs",
+                        icon: <History />,
+                      },
+                      {
+                        key: "company_settings",
+                        sortLabel: language === "vi" ? "Tạo Gmail Hàng loạt" : "Gmail Creator Pro",
+                        icon: <Bot />,
+                      },
+                    ]
+                  : []),
+                ...(["admin", "director", "deputyDirector", "controller"].includes(mapRoleToDb(user?.role)) && !["admin", "director", "deputyDirector"].includes(mapRoleToDb(user?.role))
+                  ? [{
+                      key: "lan_topology",
+                      sortLabel: language === "vi" ? "Giám sát mạng LAN" : "LAN Topology Monitor",
+                      icon: <Network />,
+                    }]
+                  : []),
+              ]
+                .sort((left, right) => left.sortLabel.localeCompare(right.sortLabel, language))
+                .map(({ key, sortLabel, icon }) => (
+                  <NavItem
+                    key={key}
+                    icon={icon}
+                    label={sortLabel}
+                    active={activeTab === key}
+                    onClick={() => setActiveTab(key)}
+                  />
+                ))}
             </>
           )}
         </div>
@@ -2058,8 +2126,8 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
       {/* Main Content */}
       <div className="flex-1 flex flex-col overflow-hidden w-full relative">
         {/* Top Header */}
-        <header className="bg-[#fffdfb]/95 border-b border-[rgba(15,47,61,0.08)] flex items-center justify-between px-4 md:px-8 py-3 md:py-4 sticky top-0 z-30 transition-all duration-300 backdrop-blur-xl shadow-[0_10px_30px_rgba(15,47,61,0.04)]">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-4 flex-1 min-w-0">
+        <header className="bg-[#fffdfb]/95 border-b border-[rgba(15,47,61,0.08)] flex flex-wrap items-center justify-between gap-y-2 px-4 md:px-8 py-3 md:py-4 sticky top-0 z-30 transition-all duration-300 backdrop-blur-xl shadow-[0_10px_30px_rgba(15,47,61,0.04)]">
+          <div className="flex w-full min-w-0 flex-col gap-1 sm:w-auto sm:flex-1 sm:flex-row sm:items-center sm:gap-4">
             <button
               onClick={() => setIsMobileMenuOpen(true)}
               className="lg:hidden p-2 -ml-2 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors"
@@ -2106,7 +2174,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
             )}
           </div>
 
-          <div className="flex items-center gap-3 sm:gap-4">
+          <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end sm:gap-3 md:gap-4">
             {/* Theme Mode Toggle Button */}
             <button
               onClick={() => setIsDarkMode(!isDarkMode)}
@@ -2171,13 +2239,13 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               title={language === "vi" ? "Quay lại trang chủ" : "Back to Home"}
             >
               <ArrowLeft size={16} className="transition-transform group-hover:-translate-x-0.5" />
-              <span>{language === "vi" ? "Quay lại trang chủ" : "Back to Home"}</span>
+              <span className="hidden sm:inline">{language === "vi" ? "Quay lại trang chủ" : "Back to Home"}</span>
             </button>
           </div>
         </header>
 
         {/* Scrollable Content Area */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-8 bg-slate-50/50">
+        <main className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto p-4 md:p-6 bg-slate-50/50">
           {activeUserWarnings.length > 0 && (
             <div className="mb-6 space-y-4">
               {activeUserWarnings.map((warn) => (
@@ -2215,18 +2283,11 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
             </div>
           )}
 
-          <div className={`erp-shell surface-panel surface-border ${
+          <div className={`erp-shell ${
             isTabFS
-              ? "fixed inset-0 z-[9999] w-screen h-screen overflow-y-auto p-6 md:p-8 surface-page text-primary-token flex flex-col gap-6 animate-in fade-in duration-300"
-              : "rounded-[28px] p-6 md:p-8 min-h-full relative"
+              ? "fixed inset-0 z-[9999] w-screen h-screen overflow-y-auto surface-page text-primary-token flex flex-col animate-in fade-in duration-300"
+              : "min-h-full relative"
           }`}>
-            <ERPWorkspaceFullscreenToolbar
-              isFullscreen={isTabFS}
-              language={language}
-              title={getERPTabTitle(activeTab, language)}
-              onToggle={() => setIsTabFS((current) => !current)}
-            />
-
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeTab}
@@ -2234,7 +2295,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -12 }}
                 transition={{ duration: 0.25, ease: "easeInOut" }}
-                className="w-full min-h-full"
+                className="w-full min-w-0 min-h-full rounded-2xl border border-slate-200 bg-white p-[10px] shadow-sm"
               >
                 <ModuleErrorBoundary moduleName={getERPTabTitle(activeTab, language)}>
                 {[
@@ -2246,12 +2307,24 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                   "legal_docs",
                   "document_registry",
                   "legal_tools",
+                  "data_analysis",
                   "calendar",
                   "ai_training",
                 ].includes(activeTab) && (
                   <DashboardModule
-                    title={language === "vi" ? "Tổng quan hệ thống" : "System overview"}
-                    subtitle={language === "vi" ? "Dashboard · báo cáo · điều hành" : "Dashboard · reporting · operations"}
+                    title={getERPTabTitle(activeTab, language)}
+                    subtitle={activeTab === "dashboard"
+                      ? (language === "vi" ? "Dashboard · báo cáo · điều hành" : "Dashboard · reporting · operations")
+                      : activeTab === "data_analysis"
+                        ? (language === "vi" ? "Thống kê · biểu đồ · xu hướng" : "Statistics · charts · trends")
+                        : (language === "vi" ? "Quản lý · tra cứu · nghiệp vụ" : "Management · search · operations")}
+                    actions={(
+                      <ERPWorkspaceFullscreenToolbar
+                        isFullscreen={isTabFS}
+                        language={language}
+                        onToggle={() => setIsTabFS((current) => !current)}
+                      />
+                    )}
                   >
                     <Suspense fallback={<ModuleLoadingFallback label="mô-đun tổng quan" />}>
                       <LazyERPOverviewModules
@@ -2280,6 +2353,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <WorkflowModule
                 title={language === "vi" ? "Quy trình & lịch biểu" : "Workflow & calendar"}
                 subtitle={language === "vi" ? "Sự kiện · lịch công tác · nhắc nhở" : "Events · work calendar · reminders"}
+                actions={workspaceFullscreenAction}
               >
                 <Suspense fallback={<ModuleLoadingFallback label="sự kiện & lịch công tác" />}>
                   <LazyERPEventsModule
@@ -2295,10 +2369,23 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                 </Suspense>
               </WorkflowModule>
             )}
+            {activeTab === "crm" && (
+              <CRMModule
+                title={language === "vi" ? "CRM Khách hàng & Cơ hội" : "Client CRM & Pipeline"}
+                subtitle={language === "vi" ? "Lead · tư vấn · đề xuất · nhắc việc" : "Leads · consultations · proposals · follow-ups"}
+                actions={workspaceFullscreenAction}
+              >
+                <CRMBoard
+                  language={language}
+                  canLinkEntities={Boolean(myPermissions?.viewAllRecords) || mapRoleToDb(user?.role) === "admin"}
+                />
+              </CRMModule>
+            )}
             {["payroll", "employees", "hr_overview", "hr_profiles"].includes(activeTab) && (
               <HRModule
                 title={language === "vi" ? "Nhân sự & KPI" : "Human resources"}
                 subtitle={language === "vi" ? "Nhân sự · lương · hiệu suất" : "People · payroll · KPIs"}
+                actions={workspaceFullscreenAction}
               >
                 <Suspense fallback={<ModuleLoadingFallback label="HR & payroll" />}>
                   <LazyERPHRModule
@@ -2318,6 +2405,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <FinanceModule
                 title={language === "vi" ? "Tài chính & kế toán" : "Finance & accounting"}
                 subtitle={language === "vi" ? "Doanh thu · chi phí · báo cáo" : "Revenue · expenses · reporting"}
+                actions={workspaceFullscreenAction}
               >
                 <Suspense fallback={<ModuleLoadingFallback label="tài chính" />}>
                   <LazyERPFinanceModule
@@ -2336,6 +2424,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <LegalCaseModule
                 title={language === "vi" ? "Quản lý hồ sơ pháp lý" : "Legal case management"}
                 subtitle={language === "vi" ? "Tranh tụng · lưu hồ sơ · tiến độ" : "Litigation · case tracking · progress"}
+                actions={workspaceFullscreenAction}
               >
                 <Suspense fallback={<ModuleLoadingFallback label="hồ sơ" />}>
                   <LazyERPRecordsView
@@ -2391,8 +2480,9 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
             )}
             {activeTab === "case_assignment" && (
               <LegalCaseModule
-                title={language === "vi" ? "Vòng quay phân chia hồ sơ" : "Round-robin case assignment"}
+                title={language === "vi" ? "Phân chia hồ sơ" : "Round-robin case assignment"}
                 subtitle={language === "vi" ? "Phân hồ sơ theo lĩnh vực hoặc cân bằng ngẫu nhiên" : "Assign by practice area or balanced random selection"}
+                actions={workspaceFullscreenAction}
               >
                 <Suspense fallback={<ModuleLoadingFallback label="phân chia hồ sơ" />}>
                   <CaseAssignmentTool onManageUsers={onManageUsers} />
@@ -2403,6 +2493,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <CRMModule
                 title={language === "vi" ? "Phân loại hồ sơ chuyên sâu" : "Specialized records"}
                 subtitle={language === "vi" ? "Luồng nghiệp vụ · nhánh chuyên môn" : "Practice streams · domain views"}
+                actions={workspaceFullscreenAction}
               >
                 <SpecializedRecordsView
                   language={language}
@@ -2420,6 +2511,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <CRMModule
                 title={language === "vi" ? "Hợp đồng & tài liệu" : "Contracts & documents"}
                 subtitle={language === "vi" ? "Soạn thảo · đối chiếu · lưu trữ" : "Drafting · review · archiving"}
+                actions={workspaceFullscreenAction}
               >
                 <ContractsView
                   language={language}
@@ -2440,6 +2532,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <DashboardModule
                 title={language === "vi" ? "Thống kê & phân tích" : "Statistics & analysis"}
                 subtitle={language === "vi" ? "Số liệu · xu hướng · KPI" : "Data · trends · KPI"}
+                actions={workspaceFullscreenAction}
               >
                 <StatisticsView
                   language={language}
@@ -2454,6 +2547,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <DashboardModule
                 title={language === "vi" ? "Báo cáo vận hành" : "Operational reports"}
                 subtitle={language === "vi" ? "Báo cáo · doanh thu · hiệu suất" : "Reports · revenue · performance"}
+                actions={workspaceFullscreenAction}
               >
                 <ReportsView
                   language={language}
@@ -2479,6 +2573,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <AdminModule
                 title={language === "vi" ? "Quản trị hệ thống" : "System administration"}
                 subtitle={language === "vi" ? "Thiết lập · bảo mật · giám sát" : "Configuration · security · monitoring"}
+                actions={workspaceFullscreenAction}
               >
                 <Suspense fallback={<ModuleLoadingFallback label="quản trị" />}>
                   <LazyERPAdminModule
@@ -2498,6 +2593,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <DocumentCenterModule
                 title={language === "vi" ? "Loại hồ sơ" : "Record types"}
                 subtitle={language === "vi" ? "Tùy biến thanh toán · loại dữ liệu" : "Customization · record taxonomy"}
+                actions={workspaceFullscreenAction}
               >
                 <Suspense fallback={<ModuleLoadingFallback label="loại hồ sơ" />}>
                   <LazyERPRecordTypesView
@@ -2514,6 +2610,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <WorkflowModule
                 title={language === "vi" ? "Thông báo & cảnh báo" : "Notifications & alerts"}
                 subtitle={language === "vi" ? "Nội bộ · nhắc nhở · sự kiện" : "Internal · reminders · alerts"}
+                actions={workspaceFullscreenAction}
               >
                 <Suspense fallback={<ModuleLoadingFallback label="thông báo" />}>
                   <LazyERPNotificationsView
@@ -2533,6 +2630,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <DashboardModule
                 title={language === "vi" ? "Trung tâm điều hành" : "Executive center"}
                 subtitle={language === "vi" ? "SLA · KPI · hiệu suất" : "SLA · KPI · performance"}
+                actions={workspaceFullscreenAction}
               >
                 <ExecutiveDashboard
                   language={language}
@@ -2552,6 +2650,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <DashboardModule
                 title={language === "vi" ? "Dossier Brain" : "Dossier brain"}
                 subtitle={language === "vi" ? "Phân tích hồ sơ · AI support" : "Case analysis · AI support"}
+                actions={workspaceFullscreenAction}
               >
                 <DossierBrainCenter
                   records={records}
@@ -2570,6 +2669,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <ConsultationModule
                 title={language === "vi" ? "Trung tâm tư vấn & giám sát" : "Consultation & supervision"}
                 subtitle={language === "vi" ? "Tư vấn · giám sát · hội nghị" : "Consulting · supervision · meetings"}
+                actions={workspaceFullscreenAction}
               >
                 <Suspense fallback={<ModuleLoadingFallback label="thực thi pháp lý" />}>
                   <LazyERPLegalPracticeModule
@@ -2597,6 +2697,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <DashboardModule
                 title={language === "vi" ? "Thùng rác hệ thống" : "System recycle bin"}
                 subtitle={language === "vi" ? "Khôi phục · xóa · lưu trữ" : "Restore · delete · archive"}
+                actions={workspaceFullscreenAction}
               >
                 <RecycleBinView
                   language={language}
@@ -2635,8 +2736,9 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
             )}
             {activeTab === "ai" && (
               <AIPlatformModule
-                title={language === "vi" ? "AI platform" : "AI platform"}
+                title={language === "vi" ? "Nền tảng AI" : "AI platform"}
                 subtitle={language === "vi" ? "Tư vấn pháp lý · hợp đồng · hỗ trợ" : "Legal advice · contracts · support"}
+                actions={workspaceFullscreenAction}
               >
                 <Suspense fallback={<ModuleLoadingFallback label="trợ lý AI" />}>
                   <LazyERPAIAssistant
@@ -2654,6 +2756,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                   language={language}
                   user={user}
                   users={users}
+                  actions={workspaceFullscreenAction}
                 />
               </Suspense>
             )}
@@ -2661,6 +2764,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <AIPlatformModule
                 title={language === "vi" ? "Họp trực tuyến" : "Video meeting"}
                 subtitle={language === "vi" ? "Cuộc họp · phòng họp · liên lạc" : "Meetings · rooms · communication"}
+                actions={workspaceFullscreenAction}
               >
                 <Suspense fallback={<ModuleLoadingFallback label="phòng họp trực tuyến" />}>
                   <LazyVideoMeetingWorkspace

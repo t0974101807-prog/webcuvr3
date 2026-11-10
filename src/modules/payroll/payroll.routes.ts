@@ -1,19 +1,30 @@
 import { Router } from "express";
-import { auth, requirePermission } from "../../middleware/auth";
+import { auth, getAccountType, requirePermission } from "../../middleware/auth";
 import db from "../../db/database";
 import { mapRoleToDb } from "../../utils/role";
+import { canViewPayroll } from "../../utils/hrPermissions";
 import { enrichUsersWithStaffCode } from "../../utils/staffCode";
 import { normalizeBranchName } from "../../utils/branch";
 
 const router = Router();
 const canManageFinance = requirePermission("manageFinance");
 
+function getInternalPayrollEmployee(employeeId: unknown) {
+  const id = Number(employeeId);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const employee = db.prepare("SELECT id, role, account_type, staff_code, title, branch, salary FROM users WHERE id = ?").get(id) as
+    | { id: number; role?: string; account_type?: string; staff_code?: string; title?: string; branch?: string; salary?: string | number }
+    | undefined;
+  return employee && getAccountType(employee) === "INTERNAL" ? employee : null;
+}
+
 router.get("/staff-directory", canManageFinance, (req: any, res: any) => {
   try {
     const employees = db.prepare(`
       SELECT id, username, name, role, staff_code, branch, salary
       FROM users
-      WHERE role NOT IN ('client', 'partner', 'user')
+      WHERE COALESCE(UPPER(account_type), 'INTERNAL') = 'INTERNAL'
+        AND role NOT IN ('client', 'partner', 'user')
       ORDER BY name COLLATE NOCASE ASC
     `).all();
     res.json(employees);
@@ -46,7 +57,10 @@ router.use((req: any, res: any, next: any) => {
 
 router.post("/monthly-payrolls", canManageFinance, (req: any, res: any) => {
   const { user_id, month, year, staff_code, title, branch, working_days, dependents, gross, insurance, tax, food_allowance, gas_allowance, phone_allowance, other_benefits, violations, total_salary } = req.body;
-  const userProfile = db.prepare(`SELECT branch FROM users WHERE id = ?`).get(user_id) as any;
+  const userProfile = getInternalPayrollEmployee(user_id);
+  if (!userProfile) {
+    return res.status(422).json({ success: false, error: "Chỉ có thể lập bảng lương cho nhân sự nội bộ." });
+  }
   const canonicalBranch = normalizeBranchName(userProfile?.branch || branch);
   
   // Always synchronize bonus from evaluations table (only for personnel/individual rewards)
@@ -115,8 +129,8 @@ const upsertHrPayroll = (payload: any) => {
   const userId = String(payload.employee_id);
   const month = Number(payload.month);
   const year = Number(payload.year);
-  const user = db.prepare("SELECT id, staff_code, title, branch, salary FROM users WHERE id = ?").get(userId) as any;
-  if (!user) throw new Error("Không tìm thấy nhân sự.");
+  const user = getInternalPayrollEmployee(userId);
+  if (!user) throw new Error("Không tìm thấy nhân sự nội bộ.");
 
   const gross = parseSalaryNumber(payload.base_salary ?? payload.gross ?? user.salary);
   const allowance = parseSalaryNumber(payload.allowance);
@@ -178,10 +192,13 @@ router.put("/payroll/:id", canManageFinance, (req: any, res: any) => {
 router.get("/monthly-payrolls", auth, (req: any, res: any) => {
   const { month, year } = req.query;
   const user = req.session.user;
+  if (getAccountType(user) !== "INTERNAL") {
+    return res.status(403).json({ success: false, error: "Chỉ tài khoản nội bộ được xem bảng lương." });
+  }
   
   const mappedRole = mapRoleToDb(user.role);
-  const p = db.prepare(`SELECT manageFinance FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-  const hasAccess = p?.manageFinance || mappedRole === 'admin' || mappedRole === 'director';
+  const p = db.prepare(`SELECT manageFinance, manageUsers FROM role_permissions WHERE role=?`).get(mappedRole) as any;
+  const hasAccess = canViewPayroll(mappedRole, p);
 
   let dbPayrolls: any[];
   if (hasAccess) {
@@ -203,8 +220,8 @@ router.get("/monthly-payrolls", auth, (req: any, res: any) => {
   }
   
   // Fetch all users to obtain latest profiles & computed staff codes
-  const allUsers = db.prepare(`SELECT id, name, role, title, branch, salary FROM users`).all();
-  const enrichedUsers = enrichUsersWithStaffCode(allUsers);
+  const allUsers = db.prepare(`SELECT id, name, role, title, branch, salary, account_type FROM users`).all() as Array<Record<string, any>>;
+  const enrichedUsers = enrichUsersWithStaffCode(allUsers.filter(user => getAccountType(user) === "INTERNAL"));
 
   const targetUsers = enrichedUsers.filter(u => {
     if (mapRoleToDb(u.role) === "user") return false;
@@ -302,6 +319,9 @@ router.post("/evaluations", canManageFinance, (req: any, res: any) => {
   const tType = target_type || "personnel";
   const tName = target_name || null;
   const uId = tType === "personnel" ? user_id : null;
+  if (tType === "personnel" && !getInternalPayrollEmployee(uId)) {
+    return res.status(422).json({ success: false, error: "Đánh giá nhân sự chỉ áp dụng cho tài khoản nội bộ." });
+  }
 
   if (id) {
     db.prepare(`UPDATE evaluations SET user_id=?, target_type=?, target_name=?, rating=?, bonus_amount=?, notes=? WHERE id=?`).run(
@@ -340,10 +360,18 @@ router.post("/evaluations", canManageFinance, (req: any, res: any) => {
 router.get("/evaluations", auth, (req: any, res: any) => {
   const { month, year } = req.query;
   const user = req.session.user;
+  if (getAccountType(user) !== "INTERNAL") {
+    return res.status(403).json({ success: false, error: "Chỉ tài khoản nội bộ được xem đánh giá nhân sự." });
+  }
 
   const mappedRole = mapRoleToDb(user.role);
-  const p = db.prepare(`SELECT manageFinance FROM role_permissions WHERE role=?`).get(mappedRole) as any;
-  const hasAccess = p?.manageFinance || mappedRole === 'admin' || mappedRole === 'director';
+  const p = db.prepare(`SELECT manageFinance, manageUsers FROM role_permissions WHERE role=?`).get(mappedRole) as any;
+  const hasAccess = canViewPayroll(mappedRole, p);
+  const internalUserIds = new Set(
+    (db.prepare("SELECT id, role, account_type FROM users").all() as Array<Record<string, unknown>>)
+      .filter(employee => getAccountType(employee) === "INTERNAL")
+      .map(employee => String(employee.id)),
+  );
 
   let evaluations: any[];
   if (hasAccess) {
@@ -361,10 +389,13 @@ router.get("/evaluations", auth, (req: any, res: any) => {
       WHERE e.month = ? AND e.year = ? AND (e.user_id = ? OR e.target_type != 'personnel')
     `).all(month, year, user.id);
   }
+  evaluations = evaluations.filter(evaluation =>
+    evaluation.target_type !== "personnel" || internalUserIds.has(String(evaluation.user_id)),
+  );
   
   // Fetch latest profiles and dynamic codes to keep evaluations consistent
-  const allUsers = db.prepare(`SELECT id, name, role, title, branch FROM users`).all();
-  const enrichedUsers = enrichUsersWithStaffCode(allUsers);
+  const allUsers = db.prepare(`SELECT id, name, role, title, branch, account_type FROM users`).all() as Array<Record<string, any>>;
+  const enrichedUsers = enrichUsersWithStaffCode(allUsers.filter(user => getAccountType(user) === "INTERNAL"));
 
   const targetUsers = enrichedUsers.filter(u => {
     if (mapRoleToDb(u.role) === "user") return false;
@@ -546,6 +577,9 @@ const isControllerOrAdmin = (req: any, res: any, next: any) => {
   if (!user) {
     return res.status(401).json({ success: false, error: "Unauthorized" });
   }
+  if (getAccountType(user) !== "INTERNAL") {
+    return res.status(403).json({ success: false, error: "Chỉ tài khoản nội bộ được quản lý kiểm soát chất lượng." });
+  }
   const role = mapRoleToDb(user.role);
   if (role === 'admin' || role === 'director' || role === 'controller' || role === 'prosecutor') {
     next();
@@ -557,6 +591,9 @@ const isControllerOrAdmin = (req: any, res: any, next: any) => {
 // QC Rules Routes
 router.get("/qc-rules", auth, (req: any, res: any) => {
   try {
+    if (getAccountType(req.user || req.session?.user) !== "INTERNAL") {
+      return res.status(403).json({ success: false, error: "Chỉ tài khoản nội bộ được xem quy tắc kiểm soát." });
+    }
     const rules = db.prepare("SELECT * FROM qc_rules ORDER BY code ASC").all();
     res.json(rules);
   } catch (error: any) {
@@ -601,7 +638,10 @@ router.get("/qc-records", auth, (req: any, res: any) => {
     const user = req.session.user;
     const role = mapRoleToDb(user.role);
     
-    const hasFullAccess = ['admin', 'director', 'prosecutor', 'accountant'].includes(role);
+    if (getAccountType(user) !== "INTERNAL") {
+      return res.status(403).json({ success: false, error: "Chỉ tài khoản nội bộ được xem hồ sơ kiểm soát." });
+    }
+    const hasFullAccess = ['admin', 'director', 'controller', 'prosecutor', 'accountant'].includes(role);
     
     let records: any[];
     if (hasFullAccess) {
@@ -635,6 +675,9 @@ router.post("/qc-records", auth, isControllerOrAdmin, (req: any, res: any) => {
   try {
     const { id, user_id, rule_code, month, year, note } = req.body;
     const author = req.session.user.name || req.session.user.username;
+    if (!getInternalPayrollEmployee(user_id)) {
+      return res.status(422).json({ success: false, error: "Hồ sơ kiểm soát chỉ áp dụng cho nhân sự nội bộ." });
+    }
     
     if (id) {
       db.prepare(`

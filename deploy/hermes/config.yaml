@@ -1,0 +1,12 @@
+platform_toolsets:
+  api_server: []
+
+gateway:
+  api_server:
+    enabled: true
+    host: 0.0.0.0
+    port: 8642
+    max_concurrent_runs: 3
+  platforms:
+    api_server:
+      direct_model_requests: true

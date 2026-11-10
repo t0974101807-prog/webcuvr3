@@ -2,13 +2,36 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as XLSX from "@e965/xlsx";
 import {
+  calculateBoxPlot,
   calculateHistogram,
   calculateSpectrum,
+  aggregateRowsByCategory,
+  chooseDefaultCategoryColumn,
   chooseDefaultAnalysisColumns,
+  downsampleChartRows,
   deriveUniformSampleRate,
   normalizeWorksheetRows,
   numericValues,
+  summarizeNumericColumn,
 } from "./dataAnalysis";
+
+test("calculates five-number box-plot summaries and handles empty or constant data", () => {
+  assert.deepEqual(calculateBoxPlot([1, 2, 3, 4, 5, 6, 7, 8]), {
+    minimum: 1,
+    firstQuartile: 2.5,
+    median: 4.5,
+    thirdQuartile: 6.5,
+    maximum: 8,
+  });
+  assert.deepEqual(calculateBoxPlot([4, 4, Number.NaN]), {
+    minimum: 4,
+    firstQuartile: 4,
+    median: 4,
+    thirdQuartile: 4,
+    maximum: 4,
+  });
+  assert.equal(calculateBoxPlot([]), null);
+});
 
 test("normalizes tabular rows with unique labels and keeps only usable cell values", () => {
   const table = normalizeWorksheetRows([
@@ -74,6 +97,90 @@ test("falls back to the first numeric column when no usable time column exists",
   ]);
 
   assert.deepEqual(chooseDefaultAnalysisColumns(table), { x: "", y: "column_0" });
+});
+
+test("summarizes numeric columns with valid and missing counts and population deviation", () => {
+  const table = normalizeWorksheetRows([
+    ["Amount"],
+    [1],
+    [2],
+    [3],
+    ["not a number"],
+  ]);
+
+  assert.deepEqual(summarizeNumericColumn(table.rows, "column_0"), {
+    count: 3,
+    missing: 1,
+    mean: 2,
+    median: 2,
+    minimum: 1,
+    maximum: 3,
+    standardDeviation: Math.sqrt(2 / 3),
+  });
+  assert.equal(summarizeNumericColumn(table.rows, "missing"), null);
+});
+
+test("suggests a low-cardinality category column for grouped charts", () => {
+  const table = normalizeWorksheetRows([
+    ["Status", "Revenue"],
+    ["Open", 10],
+    ["Closed", 15],
+    ["Open", 20],
+  ]);
+
+  assert.equal(chooseDefaultCategoryColumn(table)?.key, "column_0");
+});
+
+test("aggregates category counts, sums, and averages while excluding empty categories", () => {
+  const table = normalizeWorksheetRows([
+    ["Department", "Revenue"],
+    ["Legal", 10],
+    ["Legal", 30],
+    ["HR", 20],
+    [null, 100],
+  ]);
+
+  assert.deepEqual(aggregateRowsByCategory(table.rows, "column_0", "column_1", "count"), [
+    { category: "Legal", value: 2, count: 2 },
+    { category: "HR", value: 1, count: 1 },
+  ]);
+  assert.deepEqual(aggregateRowsByCategory(table.rows, "column_0", "column_1", "sum"), [
+    { category: "Legal", value: 40, count: 2 },
+    { category: "HR", value: 20, count: 1 },
+  ]);
+  assert.deepEqual(aggregateRowsByCategory(table.rows, "column_0", "column_1", "average"), [
+    { category: "HR", value: 20, count: 1 },
+    { category: "Legal", value: 20, count: 2 },
+  ]);
+});
+
+test("counts category-only datasets and combines long tails without losing totals", () => {
+  const table = normalizeWorksheetRows([
+    ["Status"],
+    ...Array.from({ length: 60 }, (_, index) => [`Status ${index + 1}`]),
+  ]);
+  const groups = aggregateRowsByCategory(table.rows, "column_0", "", "count");
+
+  assert.equal(groups.length, 50);
+  assert.equal(groups.reduce((sum, group) => sum + group.value, 0), 60);
+  assert.equal(groups.at(-1)?.category, "Khác (các nhóm còn lại)");
+  assert.equal(groups.at(-1)?.value, 11);
+});
+
+test("downsamples large chart series while retaining endpoints and bucket extrema", () => {
+  const rows = Array.from({ length: 10_000 }, (_, index) => ({
+    sample: index,
+    value: index === 5_001 ? 20_000 : index % 20,
+  }));
+  const sampled = downsampleChartRows(rows, "value");
+
+  assert.ok(sampled.length <= 1_200);
+  assert.equal(sampled[0].sample, 0);
+  assert.equal(sampled.at(-1)?.sample, 9_999);
+  assert.ok(sampled.some((row) => row.value === 20_000));
+  assert.equal(downsampleChartRows(rows, "value", 2).length, 2);
+  assert.equal(downsampleChartRows(rows, "value", 3).length, 3);
+  assert.throws(() => downsampleChartRows(rows, "value", 1), /tối thiểu là 2/);
 });
 
 test("derives a sampling rate only for strictly increasing uniform samples", () => {

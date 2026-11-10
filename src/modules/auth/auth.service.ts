@@ -67,6 +67,17 @@ export class AuthService {
     return Boolean(active);
   }
 
+  public static hasOtherActiveLoginSession(userId: number, currentSessionId?: string): boolean {
+    if (!Number.isSafeInteger(userId) || userId <= 0) return false;
+    const active = db.prepare(`
+      SELECT 1 FROM account_login_sessions
+      WHERE user_id = ? AND expires_at > ?
+        AND (? IS NULL OR session_id <> ?)
+      LIMIT 1
+    `).get(userId, Date.now(), currentSessionId || null, currentSessionId || null);
+    return Boolean(active);
+  }
+
   public static releaseLoginSession(userId: number, sessionId: string): boolean {
     if (!Number.isSafeInteger(userId) || userId <= 0 || !sessionId) return false;
     const result = db.prepare("DELETE FROM account_login_sessions WHERE user_id = ? AND session_id = ?")
@@ -123,14 +134,39 @@ export class AuthService {
   }
 
   public static recordFailedLogin(dbUser: any): void {
-    const failures = Number(dbUser?.login_failures || 0) + 1;
-    const maxFailures = AuthService.isProtectedAdmin(dbUser) ? 5 : 10;
-    const lockMinutes = AuthService.isProtectedAdmin(dbUser) ? 30 : 10;
-    const lockedUntil = failures >= maxFailures
-      ? new Date(Date.now() + lockMinutes * 60 * 1000).toISOString()
-      : null;
-    db.prepare('UPDATE users SET login_failures = ?, locked_until = ? WHERE id = ?')
-      .run(failures >= maxFailures ? 0 : failures, lockedUntil, dbUser.id);
+    const userId = Number(dbUser?.id);
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      throw new TypeError("A valid user is required to record a failed login.");
+    }
+
+    db.transaction(() => {
+      const currentUser = db.prepare(`
+        SELECT id, username, role, login_failures, locked_until
+        FROM users
+        WHERE id = ?
+      `).get(userId) as {
+        id: number;
+        username?: string;
+        role?: string;
+        login_failures?: number;
+        locked_until?: string | null;
+      } | undefined;
+      if (!currentUser) return;
+
+      const now = Date.now();
+      const lockedUntilMs = currentUser.locked_until ? Date.parse(currentUser.locked_until) : 0;
+      if (Number.isFinite(lockedUntilMs) && lockedUntilMs > now) return;
+
+      const isProtectedAdmin = AuthService.isProtectedAdmin(currentUser);
+      const failures = Math.max(0, Number(currentUser.login_failures) || 0) + 1;
+      const maxFailures = isProtectedAdmin ? 5 : 10;
+      const lockMinutes = isProtectedAdmin ? 30 : 10;
+      const lockedUntil = failures >= maxFailures
+        ? new Date(now + lockMinutes * 60 * 1000).toISOString()
+        : null;
+      db.prepare("UPDATE users SET login_failures = ?, locked_until = ? WHERE id = ?")
+        .run(failures >= maxFailures ? 0 : failures, lockedUntil, userId);
+    }).immediate();
   }
 
   public static clearFailedLogins(userId: number): void {
@@ -138,23 +174,18 @@ export class AuthService {
   }
 
   /**
-   * Finds a user by their username or phone number.
+   * Finds a user by username, phone number, or email.
    */
   public static findUserByUsernameOrPhone(username: string): any {
-    try {
-      const identifier = String(username || "").trim();
-      if (!identifier) return null;
-      const normalizedIdentifier = identifier.toLowerCase();
-      return db.prepare(`
-        SELECT * FROM users
-        WHERE LOWER(COALESCE(username, '')) = LOWER(?)
-           OR LOWER(COALESCE(phone, '')) = LOWER(?)
-           OR LOWER(COALESCE(email, '')) = LOWER(?)
-      `).get(normalizedIdentifier, normalizedIdentifier, normalizedIdentifier);
-    } catch (err) {
-      console.error("[AuthService] Error finding user:", err);
-      return null;
-    }
+    const identifier = String(username || "").trim();
+    if (!identifier) return null;
+    const normalizedIdentifier = identifier.toLowerCase();
+    return db.prepare(`
+      SELECT * FROM users
+      WHERE LOWER(COALESCE(username, '')) = LOWER(?)
+         OR LOWER(COALESCE(phone, '')) = LOWER(?)
+         OR LOWER(COALESCE(email, '')) = LOWER(?)
+    `).get(normalizedIdentifier, normalizedIdentifier, normalizedIdentifier);
   }
 
   /**
@@ -201,38 +232,80 @@ export class AuthService {
   }
 
   /**
-   * Registers a new device to the user's known devices list if it isn't already known.
+   * Checks whether a device has completed new-device verification before.
    */
-  public static handleDeviceVerification(userId: number, deviceId: string | undefined, knownDevicesStr: string | null): { isNewDevice: boolean; knownDevices: string[] } {
+  public static isKnownDevice(userId: number, deviceId: string): boolean {
+    if (!Number.isSafeInteger(userId) || userId <= 0 || !deviceId.trim()) return false;
+    const user = db.prepare("SELECT known_devices FROM users WHERE id = ?")
+      .get(userId) as { known_devices: string | null } | undefined;
+    if (!user) return false;
+
     let knownDevices: string[] = [];
     try {
-      knownDevices = knownDevicesStr ? JSON.parse(knownDevicesStr) : [];
+      knownDevices = user.known_devices ? JSON.parse(user.known_devices) : [];
       if (!Array.isArray(knownDevices)) {
         knownDevices = [];
       }
-    } catch (e) {
+    } catch {
       knownDevices = [];
     }
 
     const validKnownDevices = Array.from(new Set((knownDevices as string[])
       .map((device) => String(device).trim())
       .filter((device) => device.length > 0)));
+    return validKnownDevices.includes(deviceId.trim());
+  }
 
-    if (!deviceId) {
+  /**
+   * Registers a new device only after the caller has verified its owner.
+   */
+  public static handleDeviceVerification(
+    userId: number,
+    deviceId: string | undefined,
+    _knownDevicesStr?: string | null,
+  ): { isNewDevice: boolean; knownDevices: string[] } {
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+      throw new TypeError("A valid user is required to register a trusted device.");
+    }
+    const normalizedDeviceId = typeof deviceId === "string" ? deviceId.trim() : "";
+    if (!normalizedDeviceId) {
+      const user = db.prepare("SELECT known_devices FROM users WHERE id = ?")
+        .get(userId) as { known_devices: string | null } | undefined;
+      if (!user) throw new Error("Cannot read trusted devices for a missing user.");
+      let knownDevices: unknown = [];
+      try {
+        knownDevices = user.known_devices ? JSON.parse(user.known_devices) : [];
+      } catch {
+        knownDevices = [];
+      }
+      const validKnownDevices = Array.isArray(knownDevices)
+        ? Array.from(new Set(knownDevices.map((device) => String(device).trim()).filter(Boolean)))
+        : [];
       return { isNewDevice: false, knownDevices: validKnownDevices.slice(0, 20) };
     }
 
-    const normalizedDeviceId = String(deviceId).trim();
-    const isNewDevice = !validKnownDevices.includes(normalizedDeviceId);
-    const finalKnownDevices = Array.from(new Set(isNewDevice ? [...validKnownDevices, normalizedDeviceId] : validKnownDevices)).slice(0, 20);
+    return db.transaction(() => {
+      const user = db.prepare("SELECT known_devices FROM users WHERE id = ?")
+        .get(userId) as { known_devices: string | null } | undefined;
+      if (!user) throw new Error("Cannot register a device for a missing user.");
 
-    try {
+      let knownDevices: string[] = [];
+      try {
+        knownDevices = user.known_devices ? JSON.parse(user.known_devices) : [];
+        if (!Array.isArray(knownDevices)) knownDevices = [];
+      } catch {
+        knownDevices = [];
+      }
+      const validKnownDevices = Array.from(new Set((knownDevices as string[])
+        .map((device) => String(device).trim())
+        .filter((device) => device.length > 0)));
+      const isNewDevice = !validKnownDevices.includes(normalizedDeviceId);
+      const finalKnownDevices = Array.from(new Set(
+        isNewDevice ? [...validKnownDevices, normalizedDeviceId] : validKnownDevices,
+      )).slice(-20);
       db.prepare('UPDATE users SET known_devices = ? WHERE id = ?').run(JSON.stringify(finalKnownDevices), userId);
-    } catch (err) {
-      console.error("[AuthService] Failed to update known devices:", err);
-    }
-
-    return { isNewDevice, knownDevices: finalKnownDevices };
+      return { isNewDevice, knownDevices: finalKnownDevices };
+    }).immediate();
   }
 
   /**
@@ -283,21 +356,16 @@ export class AuthService {
     }
 
     // Update with new hashed password
-    try {
-      const hashedNewPassword = bcrypt.hashSync(newPassword, 12);
-      db.transaction(() => {
-        db.prepare('UPDATE users SET password = ?, password_reset_required = 0, known_devices = ?, login_failures = 0, locked_until = NULL WHERE id = ?').run(hashedNewPassword, '[]', userId);
-        if (preserveSessionId) {
-          db.prepare('DELETE FROM account_login_sessions WHERE user_id = ? AND session_id <> ?').run(userId, preserveSessionId);
-        } else {
-          db.prepare('DELETE FROM account_login_sessions WHERE user_id = ?').run(userId);
-        }
-      })();
-      return { success: true, message: "Đổi mật khẩu thành công" };
-    } catch (err: any) {
-      console.error("[AuthService] Error updating password in database:", err);
-      return { success: false, message: "Lỗi hệ thống khi cập nhật mật khẩu" };
-    }
+    const hashedNewPassword = bcrypt.hashSync(newPassword, 12);
+    db.transaction(() => {
+      db.prepare('UPDATE users SET password = ?, password_reset_required = 0, known_devices = ?, login_failures = 0, locked_until = NULL WHERE id = ?').run(hashedNewPassword, '[]', userId);
+      if (preserveSessionId) {
+        db.prepare('DELETE FROM account_login_sessions WHERE user_id = ? AND session_id <> ?').run(userId, preserveSessionId);
+      } else {
+        db.prepare('DELETE FROM account_login_sessions WHERE user_id = ?').run(userId);
+      }
+    })();
+    return { success: true, message: "Đổi mật khẩu thành công" };
   }
 
   /**
