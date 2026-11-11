@@ -31,7 +31,7 @@ export const api = {
         ...authHeaders,
         ...customHeaders
       },
-      credentials: "omit"
+      credentials: "include"
     };
 
     if (reqBody && method !== "GET" && method !== "HEAD") {
