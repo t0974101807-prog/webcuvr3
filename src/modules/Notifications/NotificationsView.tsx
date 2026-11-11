@@ -19,7 +19,14 @@ import {
 import { cn } from "../../components/erp/erpUiHelpers";
 import { ROLE_OPTIONS } from "../../components/erp/ERPFormControls";
 import { fetchApi } from "../../utils/api";
-import { upsertNotification } from "../../utils/notifications";
+import {
+  isDueNotification,
+  isNotificationHighPriority,
+  isNotificationUnread,
+  normalizeNotificationImportance,
+  toEventPriorityLabel,
+  upsertNotification,
+} from "../../utils/notifications";
 import { formatLocalDateISO } from "../../utils/dateFormat";
 
 export default function NotificationsView({
@@ -42,7 +49,7 @@ export default function NotificationsView({
   setEvents?: (e: any) => void;
 }) {
   const [showAddNotification, setShowAddNotification] = useState(false);
-  const [activeTab, setActiveTab] = useState<"all" | "unread" | "high">("all");
+  const [activeTab, setActiveTab] = useState<"all" | "unread" | "high" | "due">("all");
   const [operationError, setOperationError] = useState<string | null>(null);
   const [formData, setFormData] = useState<{
     titleType: string;
@@ -246,7 +253,7 @@ export default function NotificationsView({
         startDate: todayIso,
         time: timeString,
         type: formData.titleType === "meeting" ? "Lịch họp" : formData.titleType === "reminder" ? "Nhắc nhở" : "Sự kiện",
-        priority: formData.importance === "important" || formData.importance === "urgent" ? "Cao" : "Bình thường",
+        priority: toEventPriorityLabel(formData.importance),
         status: "Sắp diễn ra",
         location: "Văn phòng Luật Ánh Dương / Trực tuyến",
         client: displaySendToText,
@@ -287,13 +294,19 @@ export default function NotificationsView({
 
   const filteredNotifications = useMemo(() => {
     if (activeTab === "unread") {
-      return baseVisibleNotifications.filter((n) => !n.read);
+      return baseVisibleNotifications.filter(isNotificationUnread);
     }
     if (activeTab === "high") {
-      return baseVisibleNotifications.filter((n) => n.importance === "important" || n.importance === "urgent");
+      return baseVisibleNotifications.filter(isNotificationHighPriority);
+    }
+    if (activeTab === "due") {
+      return baseVisibleNotifications.filter(isDueNotification);
     }
     return baseVisibleNotifications;
   }, [baseVisibleNotifications, activeTab]);
+  const unreadCount = baseVisibleNotifications.filter(isNotificationUnread).length;
+  const highPriorityCount = baseVisibleNotifications.filter(isNotificationHighPriority).length;
+  const dueCount = baseVisibleNotifications.filter(isDueNotification).length;
 
   const handleMarkAllRead = async () => {
     const visibleIds = new Set(baseVisibleNotifications.map((n) => n.id));
@@ -309,7 +322,7 @@ export default function NotificationsView({
     }
   };
 
-  const handleMarkAsRead = async (id: number) => {
+  const handleMarkAsRead = async (id: string | number) => {
     try {
       setOperationError(null);
       const response = await fetchApi(`/api/notifications/${encodeURIComponent(String(id))}/read`, { method: "PUT" });
@@ -320,8 +333,11 @@ export default function NotificationsView({
     }
   };
 
-  const getCategoryIcon = (title: string) => {
+  const getCategoryIcon = (title: string, importance: unknown) => {
     const lowerTitle = (title || "").toLowerCase();
+    if (normalizeNotificationImportance(importance) === "urgent") {
+      return { icon: AlertTriangle, bgGradient: "from-rose-500 to-red-600", textClass: "text-rose-700", bgClass: "bg-rose-50" };
+    }
     if (lowerTitle.includes("họp") || lowerTitle.includes("meeting") || lowerTitle.includes("lịch")) {
       return { icon: Calendar, bgGradient: "from-blue-500 to-indigo-500", textClass: "text-blue-600", bgClass: "bg-blue-50" };
     }
@@ -337,8 +353,8 @@ export default function NotificationsView({
     return { icon: Bell, bgGradient: "from-indigo-500 to-purple-500", textClass: "text-indigo-600", bgClass: "bg-indigo-50" };
   };
 
-  const getImportanceBadge = (importance: string) => {
-    switch (importance) {
+  const getImportanceBadge = (importance: unknown) => {
+    switch (normalizeNotificationImportance(importance)) {
       case "low":
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-black tracking-wider uppercase bg-slate-50 text-slate-500 border border-slate-200">
@@ -430,7 +446,7 @@ export default function NotificationsView({
                     : "text-slate-500 hover:text-slate-800 hover:bg-white/40"
                 }`}
               >
-                {language === "vi" ? "Chưa đọc" : "Unread only"}
+                {language === "vi" ? `Chưa đọc (${unreadCount})` : `Unread (${unreadCount})`}
               </button>
               <button
                 onClick={() => setActiveTab("high")}
@@ -440,7 +456,17 @@ export default function NotificationsView({
                     : "text-slate-500 hover:text-slate-800 hover:bg-white/40"
                 }`}
               >
-                {language === "vi" ? "Quan trọng / Khẩn cấp" : "High priority"}
+                {language === "vi" ? `Quan trọng / Khẩn cấp (${highPriorityCount})` : `High priority (${highPriorityCount})`}
+              </button>
+              <button
+                onClick={() => setActiveTab("due")}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-300 ${
+                  activeTab === "due"
+                    ? "bg-white text-slate-800 shadow-sm border border-slate-200/50"
+                    : "text-slate-600 hover:text-slate-900 hover:bg-white/60"
+                }`}
+              >
+                {language === "vi" ? `Đến hạn / Nhắc việc (${dueCount})` : `Due / Reminders (${dueCount})`}
               </button>
             </div>
             
@@ -725,7 +751,8 @@ export default function NotificationsView({
             </div>
           ) : (
             filteredNotifications.map((notification) => {
-              const category = getCategoryIcon(notification.title);
+              const isUnread = isNotificationUnread(notification);
+              const category = getCategoryIcon(notification.title, notification.importance ?? notification.priority);
               const CategoryIconComponent = category.icon;
               
               const senderInitials = (notification.sender || "System")
@@ -738,10 +765,10 @@ export default function NotificationsView({
               return (
                 <div
                   key={notification.id}
-                  onClick={() => !notification.read && void handleMarkAsRead(notification.id)}
+                  onClick={() => isUnread && void handleMarkAsRead(notification.id)}
                   className={cn(
                     "group relative rounded-[24px] p-5 md:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all duration-300 border bg-white",
-                    notification.read 
+                    !isUnread
                       ? "border-slate-100 shadow-sm" 
                       : "border-amber-100 shadow-md shadow-amber-50/35 border-l-[6px] border-l-amber-500"
                   )}
@@ -749,7 +776,7 @@ export default function NotificationsView({
                   <div className="flex items-start gap-4">
                     <div className={cn(
                       "w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-md transition-transform duration-300 group-hover:scale-110",
-                      notification.read 
+                      !isUnread
                         ? "bg-slate-50 text-slate-400" 
                         : `${category.bgClass} ${category.textClass}`
                     )}>
@@ -760,21 +787,21 @@ export default function NotificationsView({
                       <div className="flex flex-wrap items-center gap-2">
                         <h5 className={cn(
                           "font-black text-base tracking-tight",
-                          notification.read ? "text-slate-600" : "text-slate-900"
+                          !isUnread ? "text-slate-700" : "text-slate-950"
                         )}>
                           {notification.title}
                         </h5>
                         
-                        {getImportanceBadge(notification.importance)}
+                        {getImportanceBadge(notification.importance ?? notification.priority)}
 
-                        {!notification.read && (
+                        {isUnread && (
                           <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
                         )}
                       </div>
 
                       <p className={cn(
                         "text-sm whitespace-pre-wrap leading-relaxed max-w-3xl",
-                        notification.read ? "text-slate-400" : "text-slate-600"
+                        !isUnread ? "text-slate-600" : "text-slate-700"
                       )}>
                         {notification.content}
                       </p>

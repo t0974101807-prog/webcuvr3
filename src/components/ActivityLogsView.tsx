@@ -620,7 +620,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
             {onClose && (
               <button
                 onClick={onClose}
-                className="p-2 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition"
+                className="p-2 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100 transition"
               >
                 <X size={18} />
               </button>
@@ -636,7 +636,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
             </span>
             <div className="flex items-center justify-between mt-1">
               <span className="text-xl font-bold text-slate-800">{metrics.total}</span>
-              <Layers size={16} className="text-slate-400" />
+              <Layers size={16} className="text-slate-500" />
             </div>
           </div>
 
@@ -677,7 +677,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           {/* Search box */}
           <div className="relative flex-1 min-w-[240px]">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
             <input
               type="text"
               value={searchQuery}
@@ -692,7 +692,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
             {searchQuery && (
               <button
                 onClick={() => setSearchQuery("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800"
               >
                 <X size={14} />
               </button>
@@ -818,19 +818,19 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
             <tbody className="divide-y divide-slate-100">
               {isLoading ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
+                  <td colSpan={7} className="py-12 text-center text-slate-600">
                     <RefreshCw size={24} className="animate-spin mx-auto mb-2 text-blue-500" />
                     <span>{isVi ? "Đang tải nhật ký hoạt động..." : "Loading activity logs..."}</span>
                   </td>
                 </tr>
               ) : displayedLogs.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-16 text-center text-slate-400">
-                    <Clock size={32} className="mx-auto mb-2 text-slate-300" />
+                  <td colSpan={7} className="py-16 text-center text-slate-600">
+                    <Clock size={32} className="mx-auto mb-2 text-slate-500" />
                     <p className="font-medium text-slate-600">
                       {isVi ? "Không tìm thấy hoạt động nào phù hợp" : "No activity logs found"}
                     </p>
-                    <p className="text-xs text-slate-400 mt-1">
+                    <p className="text-xs text-slate-600 mt-1">
                       {isVi
                         ? "Thử thay đổi bộ lọc hoặc từ khóa tìm kiếm để xem các bản ghi khác."
                         : "Try adjusting your filters or search keywords."}
@@ -859,7 +859,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
                           <span className="font-medium text-slate-700">
                             {formatDateTime(log.performedAt || log.time)}
                           </span>
-                          <span className="text-[10px] text-slate-400">
+                          <span className="text-[10px] text-slate-600">
                             {getRelativeTime(log.performedAt || log.time)}
                           </span>
                         </div>
@@ -901,7 +901,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
                             </span>
                             <button
                               onClick={(e) => handleCopyId(log.entityId, e)}
-                              className="text-slate-400 hover:text-slate-600 opacity-0 group-hover:opacity-100 transition p-1"
+                              className="text-slate-500 hover:text-slate-800 opacity-0 group-hover:opacity-100 transition p-1"
                               title={isVi ? "Sao chép mã" : "Copy ID"}
                             >
                               {copiedId === log.entityId ? (
@@ -912,7 +912,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
                             </button>
                           </div>
                         ) : (
-                          <span className="text-slate-400 italic">--</span>
+                          <span className="text-slate-600 italic">--</span>
                         )}
                       </td>
 
@@ -926,7 +926,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
                           )}
                           {client && (
                             <div className="text-[11px] text-slate-500">
-                              <span className="text-slate-400 font-normal">Khách hàng:</span>{" "}
+                              <span className="text-slate-600 font-normal">Khách hàng:</span>{" "}
                               <span className="font-medium text-slate-700">{client}</span>
                             </div>
                           )}
@@ -1016,7 +1016,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
               </div>
               <button
                 onClick={() => setSelectedLog(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition"
+                className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100 transition"
               >
                 <X size={18} />
               </button>
@@ -1130,7 +1130,7 @@ export const ActivityLogsView: React.FC<ActivityLogsViewProps> = ({
                 </button>
                 <button
                   onClick={() => setIsPrintModalOpen(false)}
-                  className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200 transition"
+                  className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-200 transition"
                 >
                   <X size={18} />
                 </button>

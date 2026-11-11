@@ -83,7 +83,10 @@ function getReviewCandidates(excludedUserId: number) {
       COALESCE(account_type, 'INTERNAL') AS accountType
     FROM users
     WHERE id != ? AND COALESCE(account_type, 'INTERNAL') = 'INTERNAL'
-      AND COALESCE(status, 'active') NOT IN ('inactive', 'disabled', 'locked')
+      AND (
+        locked_until IS NULL
+        OR (datetime(locked_until) IS NOT NULL AND datetime(locked_until) <= CURRENT_TIMESTAMP)
+      )
     ORDER BY id
   `).all(excludedUserId).map((candidate: any) => ({
     ...candidate,

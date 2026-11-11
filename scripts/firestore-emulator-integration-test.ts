@@ -86,6 +86,12 @@ try {
     id: realtimeCaseId,
     name: "Realtime emulator test"
   });
+  const echoedRealtimeChanges = db.prepare(`
+    SELECT COUNT(*) AS count
+    FROM firestore_sync_outbox
+    WHERE record_id IN (?, ?, ?)
+  `).get(caseId, `${caseId}-direct`, realtimeCaseId) as { count: number };
+  assert.equal(echoedRealtimeChanges.count, 0, "Firestore snapshot imports must not enqueue echo writes back to Firestore.");
 
   await sync.deleteFromFirestore("cases", `${caseId}-direct`);
   assert.equal((await casesCollection.doc(`${caseId}-direct`).get()).exists, false);

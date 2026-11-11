@@ -26,6 +26,7 @@ import { useFullscreen } from "../hooks/useFullscreen";
 import ErpLegalMeetingWorkspace from "./ErpLegalMeetingWorkspace";
 import { mapRoleToDb } from "../utils/role";
 import { fetchApi } from "../utils/api";
+import { toEventPriorityLabel } from "../utils/notifications";
 
 // Custom styles for PDF generation types
 declare module "jspdf" {
@@ -1113,7 +1114,7 @@ export default function ExecutiveDashboard({
             startDate: new Date().toISOString().split("T")[0],
             time: notif.time || "Đồng bộ thời gian thực",
             type: "Thông báo điều hành",
-            priority: notif.importance === "urgent" || notif.importance === "important" ? "Cao" : "Bình thường",
+            priority: toEventPriorityLabel(notif.importance),
             status: notif.read ? "Đã xem" : "Mới",
             client: notif.displaySendTo || "Hệ thống",
           });

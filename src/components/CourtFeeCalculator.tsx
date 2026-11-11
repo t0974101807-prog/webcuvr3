@@ -65,6 +65,10 @@ const docTienBangChu = (so: number) => {
     return ketqua.charAt(0).toUpperCase() + ketqua.slice(1) + ' đồng';
 }
 
+export function formatVndAmount(value: number): string {
+  return `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 }).format(value)} đ`;
+}
+
 export default function CourtFeeCalculator({ isEmbedded = false }: { isEmbedded?: boolean }) {
   const [caseType, setCaseType] = useState<CaseType>('so_tham');
   const [field, setField] = useState<CaseField>('dan_su');
@@ -167,10 +171,6 @@ export default function CourtFeeCalculator({ isEmbedded = false }: { isEmbedded?
 
     setFee(calculatedFee);
     setAdvanceFee(calculatedFee * 0.5);
-  };
-
-  const formatCurrency = (value: number) => {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'VND' }).format(value);
   };
 
   const showValueInput = caseType === 'so_tham' && 
@@ -336,7 +336,7 @@ export default function CourtFeeCalculator({ isEmbedded = false }: { isEmbedded?
                   <div className="mb-6">
                     <p className="text-sm text-gray-600 mb-1">Án phí</p>
                     <div className="text-2xl sm:text-3xl md:text-4xl font-serif font-bold text-[var(--color-primary)] break-all">
-                      {fee !== null ? formatCurrency(fee) : '---'}
+                      {fee !== null ? formatVndAmount(fee) : '---'}
                     </div>
                     {fee !== null && (
                       <p className="text-sm text-[var(--color-primary)] mt-2 font-medium italic">
@@ -349,7 +349,7 @@ export default function CourtFeeCalculator({ isEmbedded = false }: { isEmbedded?
                     <div className="pt-6 border-t border-gray-200">
                       <p className="text-sm text-gray-600 mb-1">Tạm ứng án phí (50%)</p>
                       <div className="text-xl md:text-2xl font-serif font-bold text-[var(--color-accent)] break-all">
-                        {formatCurrency(advanceFee)}
+                        {formatVndAmount(advanceFee)}
                       </div>
                       <p className="text-sm text-[var(--color-accent)] mt-2 font-medium italic">
                         {docTienBangChu(advanceFee)}

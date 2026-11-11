@@ -1,25 +1,59 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { canViewNotification } from "./notificationAudience";
+import { after, test } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import os from "node:os";
+import path from "node:path";
 
-const employee = { id: 12, username: "linh", name: "Nguyễn Linh", role: "lawyer", case_id: "CASE-1" };
+const isolatedRoot = mkdtempSync(path.join(os.tmpdir(), "notification-audience-test-"));
+process.env.NODE_ENV = "test";
+process.env.SESSION_SECRET = randomBytes(32).toString("hex");
+process.env.ADMIN_INITIAL_PASSWORD = randomBytes(32).toString("hex");
+process.env.SQLITE_DATA_DIR = isolatedRoot;
+process.env.SQLITE_DB_PATH = path.join(isolatedRoot, "lawfirm.db");
 
-test("notification audience supports global, role, account, and case targeting", () => {
-  assert.equal(canViewNotification(employee, { sendTo: "all", selectedUsers: "[]", selectedCases: "[]" }), true);
-  assert.equal(canViewNotification(employee, { sendTo: "lawyer" }), true);
+const [{ canViewNotification }, { default: db }] = await Promise.all([
+  import("./notificationAudience"),
+  import("../../db/database"),
+]);
+type AudienceUser = NonNullable<Parameters<typeof canViewNotification>[0]>;
+
+const employee = { id: 12, username: "linh", name: "Nguyễn Linh", role: "lawyer", account_type: "INTERNAL" };
+
+test("notification audience permits all internal staff and matching normalized roles", () => {
+  assert.equal(canViewNotification(employee, { sendTo: "all" }), true);
+  assert.equal(canViewNotification(employee, { sendTo: "Luật sư" }), true);
+  assert.equal(canViewNotification(employee, { sendTo: "controller" }), false);
+});
+
+test("specific notifications are limited to the selected id or username", () => {
   assert.equal(canViewNotification(employee, { sendTo: "specific", selectedUsers: '["12"]' }), true);
-  assert.equal(canViewNotification(employee, { sendTo: "specific", selectedCases: '["CASE-1"]' }), true);
+  assert.equal(canViewNotification(employee, { sendTo: "specific", selectedUsers: '["linh"]' }), true);
+  assert.equal(canViewNotification(employee, { sendTo: "specific", selectedUsers: '["admin"]' }), false);
+  assert.equal(canViewNotification(employee, { sendTo: "specific", selectedUsers: "[]" }), false);
 });
 
-test("authenticated users can view notices regardless of configured audience", () => {
-  assert.equal(canViewNotification(employee, { sendTo: "specific", selectedUsers: '["admin"]' }), true);
-  assert.equal(canViewNotification(employee, { sendTo: "controller", selectedUsers: "[]", selectedCases: "[]" }), true);
+test("case-scoped notifications require access to at least one selected case", () => {
+  const access = (_user: AudienceUser, caseId: string) => caseId === "CASE-1";
+  assert.equal(
+    canViewNotification(employee, { sendTo: "all", selectedCases: '["CASE-1","CASE-2"]' }, access),
+    true,
+  );
+  assert.equal(
+    canViewNotification(employee, { sendTo: "all", selectedCases: '["CASE-2"]' }, access),
+    false,
+  );
+});
+
+after(() => {
+  db.close();
+  rmSync(isolatedRoot, { recursive: true, force: true });
+});
+
+test("external accounts and malformed recipient lists fail closed", () => {
+  const externalAdmin = { id: 13, username: "portal-admin", role: "admin", account_type: "CUSTOMER" };
+  assert.equal(canViewNotification(externalAdmin, { sendTo: "all" }), false);
   assert.equal(canViewNotification(null, { sendTo: "all" }), false);
-});
-
-test("authenticated external accounts can view notices targeting internal roles", () => {
-  const externalAdmin = { id: 13, username: "portal-admin", name: "Portal Admin", role: "admin", account_type: "CUSTOMER" };
-  const adminNotice = { sendTo: "admin", selectedUsers: "[]", selectedCases: "[]" };
-
-  assert.equal(canViewNotification(externalAdmin, adminNotice), true);
+  assert.equal(canViewNotification(employee, { sendTo: "specific", selectedUsers: "not-json" }), false);
+  assert.equal(canViewNotification(employee, { sendTo: "all", selectedCases: "not-json" }), false);
 });

@@ -2307,14 +2307,14 @@ export default function SecurityView({
               {/* Search & Filters */}
               <div className="flex items-center gap-2 flex-wrap">
                 <div className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border ${innerBoxBg}`}>
-                  <Search size={14} className="text-slate-400" />
+                  <Search size={14} className={isDarkMode ? "text-slate-400" : "text-slate-500"} />
                   <input
                     type="text"
                     aria-label={isVi ? "Tìm kiếm nhật ký kiểm toán" : "Search audit logs"}
                     placeholder="Tìm nhật ký..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="bg-transparent text-xs text-slate-200 outline-none w-28 sm:w-36"
+                    className={`bg-transparent text-xs outline-none w-28 sm:w-36 ${isDarkMode ? "text-slate-100 placeholder:text-slate-500" : "text-slate-900 placeholder:text-slate-500"}`}
                   />
                 </div>
 
@@ -2326,7 +2326,9 @@ export default function SecurityView({
                     className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
                       selectedAuditFilter === f
                         ? 'bg-indigo-600 text-white shadow-md'
-                        : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                        : isDarkMode
+                          ? 'bg-slate-800 text-slate-300 hover:text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200 hover:text-slate-950'
                     }`}
                   >
                     {f}
@@ -2339,7 +2341,7 @@ export default function SecurityView({
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-800 text-slate-400 font-bold uppercase text-[10px]">
+                  <tr className={`border-b font-bold uppercase text-[10px] ${isDarkMode ? "border-slate-700 text-slate-300" : "border-slate-200 text-slate-600"}`}>
                     <th className="py-2.5 px-3">Thời gian</th>
                     <th className="py-2.5 px-3">Người thực hiện</th>
                     <th className="py-2.5 px-3">Hành động</th>
@@ -2347,29 +2349,35 @@ export default function SecurityView({
                     <th className="py-2.5 px-3 text-right">Trạng thái</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/60">
+                <tbody className={isDarkMode ? "divide-y divide-slate-800/60" : "divide-y divide-slate-200"}>
                   {(systemStatus?.auditLogs || [])
                     .filter((item: any) => selectedAuditFilter === "Tất cả" || (item.action || "").includes(selectedAuditFilter))
                     .filter((item: any) => !searchQuery || [item.time, item.user, item.role, item.action, item.target, item.status]
                       .some(value => String(value || "").toLowerCase().includes(searchQuery.toLowerCase())))
                     .map((row: any, idx: number) => (
-                      <tr key={idx} className="hover:bg-slate-800/40 transition-colors">
-                        <td className="py-3 px-3 font-mono text-slate-400">{row.time}</td>
+                      <tr key={idx} className={`transition-colors ${isDarkMode ? "hover:bg-slate-800/40" : "hover:bg-slate-50"}`}>
+                        <td className={`py-3 px-3 font-mono ${isDarkMode ? "text-slate-300" : "text-slate-700"}`}>{row.time}</td>
                         <td className="py-3 px-3">
-                          <span className="font-bold text-slate-200">{row.user}</span>
-                          <span className="ml-1.5 text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
+                          <span className={`font-bold ${isDarkMode ? "text-slate-100" : "text-slate-900"}`}>{row.user}</span>
+                          <span className={`ml-1.5 text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded border ${isDarkMode ? "bg-indigo-500/20 text-indigo-300 border-indigo-500/30" : "bg-indigo-50 text-indigo-800 border-indigo-200"}`}>
                             {row.role || "staff"}
                           </span>
                         </td>
-                        <td className="py-3 px-3 font-semibold text-slate-300">{row.action}</td>
-                        <td className="py-3 px-3 text-slate-400">{row.target || "Hệ thống ERP"}</td>
+                        <td className={`py-3 px-3 font-semibold ${isDarkMode ? "text-slate-200" : "text-slate-800"}`}>{row.action}</td>
+                        <td className={`py-3 px-3 ${isDarkMode ? "text-slate-300" : "text-slate-700"}`}>{row.target || "Hệ thống ERP"}</td>
                         <td className="py-3 px-3 text-right">
                           <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
                             row.status === 'Đã chặn' || row.status === 'Thất bại'
-                              ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                              ? isDarkMode
+                                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                                : 'bg-rose-50 text-rose-800 border border-rose-200'
                               : row.status === 'Thành công'
-                                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                                : 'bg-slate-500/20 text-slate-400 border border-slate-500/30'
+                                ? isDarkMode
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                  : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                : isDarkMode
+                                  ? 'bg-slate-500/20 text-slate-300 border border-slate-500/30'
+                                  : 'bg-slate-100 text-slate-700 border border-slate-300'
                           }`}>
                             {row.status || 'Chưa xác định'}
                           </span>
@@ -2377,7 +2385,7 @@ export default function SecurityView({
                       </tr>
                     ))}
                   {(!systemStatus?.auditLogs || systemStatus.auditLogs.length === 0) && (
-                    <tr><td colSpan={5} className="py-8 text-center text-slate-500">Chưa ghi nhận nhật ký thao tác.</td></tr>
+                    <tr><td colSpan={5} className={`py-8 text-center ${isDarkMode ? "text-slate-400" : "text-slate-600"}`}>Chưa ghi nhận nhật ký thao tác.</td></tr>
                   )}
                 </tbody>
               </table>

@@ -413,16 +413,22 @@ test("external admin roles cannot create, edit, or delete internal case records"
   assert.equal(profileResponse.status, 403);
 });
 
-test("all authenticated accounts can read notifications regardless of audience", async () => {
+test("notifications are limited to internal accounts and their configured audience", async () => {
   db.prepare(`
     INSERT INTO system_notifications
       (id, title, content, sendTo, selectedUsers, selectedCases, sender, created_at)
-    VALUES (?, ?, ?, ?, '[]', '[]', ?, ?)
+    VALUES (?, ?, ?, ?, '[]', '[]', ?, ?), (?, ?, ?, ?, '[]', '[]', ?, ?)
   `).run(
     "internal-admin-notification",
     "Internal notice",
     "INTERNAL_ADMIN_NOTICE_SENTINEL",
     "admin",
+    "system",
+    new Date().toISOString(),
+    "internal-all-notification",
+    "Internal announcement",
+    "INTERNAL_ALL_NOTICE_SENTINEL",
+    "all",
     "system",
     new Date().toISOString(),
   );
@@ -431,11 +437,19 @@ test("all authenticated accounts can read notifications regardless of audience",
     const response = await authenticatedRequest(externalUser, "notifications");
     const payload = await response.text();
     assert.equal(response.status, 200);
-    assert.equal(payload.includes("INTERNAL_ADMIN_NOTICE_SENTINEL"), true);
+    assert.equal(payload.includes("INTERNAL_ADMIN_NOTICE_SENTINEL"), false);
+    assert.equal(payload.includes("INTERNAL_ALL_NOTICE_SENTINEL"), false);
   }
 
+  const internalEmployeeResponse = await authenticatedRequest(internalLawyer, "notifications");
+  const internalEmployeePayload = await internalEmployeeResponse.text();
+  assert.equal(internalEmployeePayload.includes("INTERNAL_ADMIN_NOTICE_SENTINEL"), false);
+  assert.equal(internalEmployeePayload.includes("INTERNAL_ALL_NOTICE_SENTINEL"), true);
+
   const internalResponse = await authenticatedRequest(internalAdmin, "notifications");
-  assert.equal((await internalResponse.text()).includes("INTERNAL_ADMIN_NOTICE_SENTINEL"), true);
+  const internalPayload = await internalResponse.text();
+  assert.equal(internalPayload.includes("INTERNAL_ADMIN_NOTICE_SENTINEL"), true);
+  assert.equal(internalPayload.includes("INTERNAL_ALL_NOTICE_SENTINEL"), true);
 });
 
 test("personal-edit permission cannot overwrite an unassigned case through the legacy case route", async () => {

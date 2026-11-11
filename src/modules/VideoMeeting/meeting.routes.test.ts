@@ -452,6 +452,33 @@ test("adversarial review routes are registered and restricted to participants an
   );
 });
 
+test("review candidate groups use the current user schema and exclude locked internal users", async () => {
+  const lockedUser = db.prepare(`
+    INSERT INTO users (username, password, name, role, account_type, locked_until)
+    VALUES ('meeting-test-locked-reviewer', 'unused-test-hash', 'Locked reviewer', 'specialist', 'INTERNAL', ?)
+  `).run(new Date(Date.now() + 60_000).toISOString());
+  const expiredLockUser = db.prepare(`
+    INSERT INTO users (username, password, name, role, account_type, locked_until)
+    VALUES ('meeting-test-expired-lock-reviewer', 'unused-test-hash', 'Available reviewer', 'specialist', 'INTERNAL', ?)
+  `).run(new Date(Date.now() - 60_000).toISOString());
+  const response = await fetch(`${baseUrl}/api/meetings/reviews/candidate-groups`, {
+    headers: { authorization: `Bearer ${staff.token}` },
+  });
+  const body = await response.json() as {
+    groups: string[];
+    candidates: Array<{ id: number; accountType: string }>;
+  };
+
+  assert.equal(response.status, 200);
+  assert.ok(Array.isArray(body.groups));
+  assert.ok(body.candidates.some(candidate => candidate.id === admin.id));
+  assert.ok(body.candidates.some(candidate => candidate.id === attendee.id));
+  assert.ok(body.candidates.some(candidate => candidate.id === Number(expiredLockUser.lastInsertRowid)));
+  assert.ok(body.candidates.every(candidate => candidate.id !== Number(lockedUser.lastInsertRowid)));
+  assert.ok(body.candidates.every(candidate => candidate.accountType === "INTERNAL"));
+  assert.ok(body.candidates.every(candidate => candidate.id !== staff.id && candidate.id !== customer.id));
+});
+
 test("adversarial review creation cannot attach a case outside the requester's scope", async () => {
   db.prepare("UPDATE role_permissions SET viewAllRecords = 0, viewPersonalRecords = 1 WHERE role = 'specialist'").run();
   const response = await fetch(`${baseUrl}/api/meetings/reviews/prepare`, {

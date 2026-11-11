@@ -1,4 +1,5 @@
 import db from "../db/database";
+import { normalizeNotificationImportance } from "../utils/notifications";
 import { isReminderDue } from "./eventReminderSchedule";
 
 type EventRow = {
@@ -83,7 +84,7 @@ export function dispatchDueEventReminders(io: any, now = new Date()) {
             `Nhắc lịch: ${event.title || "Sự kiện"}`,
             `Sự kiện bắt đầu lúc ${eventTime} ngày ${eventDate}.`,
             now.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }),
-            ["Cao", "High"].includes(String(event.priority)) ? "important" : "normal",
+            normalizeNotificationImportance(event.priority),
             JSON.stringify([recipient.id, recipient.username].filter(Boolean)),
             recipient.name,
             now.toISOString()

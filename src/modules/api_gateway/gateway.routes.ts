@@ -407,6 +407,22 @@ router.use("/api/v1", requireRoles("admin", "director"), apiGatewayMiddleware);
 /* ========================================================================= */
 
 // CASES DOMAIN
+// Register HEAD before GET because Express lets GET handlers match HEAD requests.
+router.head("/api/v1/cases", requireGatewayCasePermission("read"), (req, res) => {
+  const ctx = (req as any).gatewayContext || { user: "Anonymous", requestId: "head_req", traceId: "head_trace", clientIp: "127.0.0.1", userAgent: "Client" };
+  try {
+    const countRow = db.prepare("SELECT COUNT(*) as count FROM cases").get() as { count: number } | undefined;
+    const total = countRow ? countRow.count : 0;
+    res.setHeader("X-Total-Count", total.toString());
+    res.setHeader("X-Result-Protocol", "REST-HEAD-v1");
+    res.setHeader("Content-Type", "application/json");
+    logGatewayAudit(ctx.user, "HEAD /api/v1/cases", "REST", 200, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, "Queried metadata (HEAD) for cases");
+    res.status(200).end();
+  } catch (err: any) {
+    res.status(500).end();
+  }
+});
+
 router.get("/api/v1/cases", requireGatewayCasePermission("read"), (req, res) => {
   const ctx = (req as any).gatewayContext;
   try {
@@ -632,22 +648,6 @@ router.delete("/api/v1/cases/:id", requireGatewayCasePermission("delete"), async
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
-  }
-});
-
-// HEAD request support for metadata
-router.head("/api/v1/cases", (req, res) => {
-  const ctx = (req as any).gatewayContext || { user: "Anonymous", requestId: "head_req", traceId: "head_trace", clientIp: "127.0.0.1", userAgent: "Client" };
-  try {
-    const countRow = db.prepare("SELECT COUNT(*) as count FROM cases").get() as { count: number } | undefined;
-    const total = countRow ? countRow.count : 0;
-    res.setHeader("X-Total-Count", total.toString());
-    res.setHeader("X-Result-Protocol", "REST-HEAD-v1");
-    res.setHeader("Content-Type", "application/json");
-    logGatewayAudit(ctx.user, "HEAD /api/v1/cases", "REST", 200, ctx.requestId, ctx.traceId, ctx.clientIp, ctx.userAgent, "Queried metadata (HEAD) for cases");
-    res.status(200).end();
-  } catch (err: any) {
-    res.status(500).end();
   }
 });
 

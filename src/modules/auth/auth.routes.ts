@@ -372,6 +372,7 @@ const handleLogoutAll = (req: any, res: any) => {
     AuthService.revokeAllLoginSessions(dbUser.id, String(dbUser.username || dbUser.id));
     AuthService.clearFailedLogins(dbUser.id);
     disconnectUserSockets(req, dbUser.id);
+
     return res.json({ success: true });
   } catch (error) {
     console.error("[Auth] Failed to revoke all account sessions:", error);

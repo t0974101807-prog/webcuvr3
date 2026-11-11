@@ -121,10 +121,27 @@ test("does not allow controller-only access to publish MQTT application events",
 });
 
 test("API Gateway case operations follow director role permissions", async () => {
+  const unauthenticatedOptions = await fetch(`${baseUrl}/api/v1/cases`, { method: "OPTIONS" });
+  assert.equal(unauthenticatedOptions.status, 401);
+
+  const allowedOptions = await fetch(`${baseUrl}/api/v1/cases`, {
+    method: "OPTIONS",
+    headers: { ...headers, Authorization: `Bearer ${directorToken}` },
+  });
+  assert.equal(allowedOptions.status, 204);
+  assert.match(allowedOptions.headers.get("allow") || "", /HEAD, OPTIONS/);
+
   const allowedByDefault = await fetch(`${baseUrl}/api/v1/cases`, {
     headers: { ...headers, Authorization: `Bearer ${directorToken}` },
   });
   assert.equal(allowedByDefault.status, 200);
+
+  const allowedHead = await fetch(`${baseUrl}/api/v1/cases`, {
+    method: "HEAD",
+    headers: { ...headers, Authorization: `Bearer ${directorToken}` },
+  });
+  assert.equal(allowedHead.status, 200);
+  assert.match(allowedHead.headers.get("x-total-count") || "", /^\d+$/);
 
   db.prepare(`
     UPDATE role_permissions
@@ -137,6 +154,13 @@ test("API Gateway case operations follow director role permissions", async () =>
     headers: { ...headers, Authorization: `Bearer ${directorToken}` },
   });
   assert.equal(deniedRead.status, 403);
+
+  const deniedHead = await fetch(`${baseUrl}/api/v1/cases`, {
+    method: "HEAD",
+    headers: { ...headers, Authorization: `Bearer ${directorToken}` },
+  });
+  assert.equal(deniedHead.status, 403);
+  assert.equal(deniedHead.headers.has("x-total-count"), false);
 
   const deniedCreate = await fetch(`${baseUrl}/api/v1/cases`, {
     method: "POST",

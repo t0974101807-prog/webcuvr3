@@ -61,6 +61,7 @@ import telephonyRoutes from "./controllers/telephony.controller";
 import meetingRoutes from "./modules/VideoMeeting/meeting.routes";
 import { startMeetingAppointmentScheduler } from "./modules/VideoMeeting/meetingAppointmentScheduler";
 import documentRegistryRoutes from "./modules/document_registry/documentRegistry.routes";
+import reportsRoutes from "./modules/reports/report.routes";
 import { setPaymentSocketServer } from "./modules/payment/payment.socket";
 import { TrashService } from "./services/trash.service";
 import { domainRecordEvents } from "./domain/events/domainRecordEvents";
@@ -469,6 +470,7 @@ app.use("/api/iot", iotRoutes);
 app.use("/api/telephony", telephonyRoutes);
 app.use("/api/meetings", meetingRoutes);
 app.use("/api/document-registry", documentRegistryRoutes);
+app.use("/api/reports", reportsRoutes);
 
 // Legal OS API Gateway Routes
 app.use(gatewayRoutes);

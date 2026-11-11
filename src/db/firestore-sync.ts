@@ -141,6 +141,16 @@ function getDbForTable(tableName: string) {
   return db;
 }
 
+function applyFirestoreSnapshotMutation<T>(mutation: () => T): T {
+  const wasSyncingFromFirestore = (db as any).isSyncingFromFirestore;
+  (db as any).isSyncingFromFirestore = true;
+  try {
+    return mutation();
+  } finally {
+    (db as any).isSyncingFromFirestore = wasSyncingFromFirestore;
+  }
+}
+
 /**
  * Synchronizes the SQLite database with data from Firestore on startup.
  */
@@ -687,7 +697,7 @@ export function startRealTimeSync(notifyChange?: FirestoreRealtimeChangeNotifier
                 if (tableName === "users") {
                   revokeUserSessionsIfAuthorizationChanges(targetDb, data.id ?? docId, data);
                 }
-                targetDb.prepare(queryStr).run(...values);
+                applyFirestoreSnapshotMutation(() => targetDb.prepare(queryStr).run(...values));
                 debugLog(`[RealTimeSync] Synced addition/modification for ${tableName}/${docId}`);
                 if (!initialSnapshot) notifyRealtimeChange(tableName, "upsert");
               } catch (err: any) {
@@ -701,7 +711,7 @@ export function startRealTimeSync(notifyChange?: FirestoreRealtimeChangeNotifier
               const idColumn = tableName === "role_permissions" ? "role" : "id";
               const deleteQuery = `DELETE FROM ${quoteIdentifier(tableName)} WHERE ${quoteIdentifier(idColumn)} = ?`;
               if (tableName === "users") revokeDeletedUserSessions(targetDb, docId);
-              const result = targetDb.prepare(deleteQuery).run(docId);
+              const result = applyFirestoreSnapshotMutation(() => targetDb.prepare(deleteQuery).run(docId));
               debugLog(`[RealTimeSync] Synced removal of ${tableName}/${docId}`);
               if (!initialSnapshot && result.changes > 0) notifyRealtimeChange(tableName, "delete");
             } catch (err: any) {

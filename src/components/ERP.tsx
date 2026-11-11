@@ -145,6 +145,7 @@ import {
 import { useFullscreen } from "../hooks/useFullscreen";
 import { mapRoleToDb } from "../utils/role";
 import { formatLocalDateISO } from "../utils/dateFormat";
+import { getReminderSignature, isNotificationUnread } from "../utils/notifications";
 import { filterNonAdminPersonnel, formatPersonnelLabel, isAdminAccount } from "../utils/personnelFilters";
 import Markdown from "react-markdown";
 import JSZip from "jszip";
@@ -598,9 +599,12 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
   }, [notifications]);
 
   const [showReminder, setShowReminder] = useState(false);
+  const [dismissedReminderKey, setDismissedReminderKey] = useState("");
   const [unreadLiveMessages, setUnreadLiveMessages] = useState(0);
   const [unreadInternalChats, setUnreadInternalChats] = useState<Record<string, number>>({});
   const [totalUnreadInternal, setTotalUnreadInternal] = useState(0);
+  const unreadNotifications = useMemo(() => notifications.filter(isNotificationUnread), [notifications]);
+  const totalUnreadCount = unreadNotifications.length + unreadLiveMessages + totalUnreadInternal;
 
   const [language, setLanguage] = useState<"vi" | "en">(() => {
     try {
@@ -613,6 +617,11 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
   });
 
   const [records, setRecords] = useState<any[]>([]);
+  const unviewedRecords = useMemo(() => records.filter((record) => record.viewed === false), [records]);
+  const reminderKey = useMemo(
+    () => getReminderSignature(notifications, records, unreadLiveMessages, totalUnreadInternal),
+    [notifications, records, unreadLiveMessages, totalUnreadInternal],
+  );
   const [dashboardRecords, setDashboardRecords] = useState<any[]>([]);
   const [dashboardCounts, setDashboardCounts] = useState<{ records: number; clients: number; personnel: number; auditLogs: number; recordStats?: DashboardRecordSummary; financialStats?: DashboardFinanceSummary } | null>(null);
   const [offices, setOffices] = useState<any[]>([]);
@@ -1027,7 +1036,6 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
           }
         });
         
-        setShowReminder(true);
       }, 50);
     }
 
@@ -1220,7 +1228,6 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
             api.req("/api/notifications", "POST", newNotification).catch(console.warn);
           }
         });
-        setShowReminder(true);
       }
 
       const updatedEvents = findUpdatedEvents(prev, next);
@@ -1684,22 +1691,13 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
   }, [user?.role]);
 
   useEffect(() => {
-    const unreadCount = notifications.filter((n) => !n.read).length;
-    const unviewedCount = records.filter((r) => r.viewed === false).length;
-    if (unreadCount > 0 || unviewedCount > 0 || unreadLiveMessages > 0 || totalUnreadInternal > 0) {
-      setShowReminder(true);
-      const hideTimeout = setTimeout(() => setShowReminder(false), 8000);
-
-      const interval = setInterval(() => {
-        setShowReminder(true);
-        setTimeout(() => setShowReminder(false), 8000);
-      }, 30000);
-      return () => {
-        clearInterval(interval);
-        clearTimeout(hideTimeout);
-      };
+    if (!reminderKey) {
+      setShowReminder(false);
+      setDismissedReminderKey("");
+      return;
     }
-  }, [notifications, records, unreadLiveMessages, totalUnreadInternal]);
+    setShowReminder(reminderKey !== dismissedReminderKey);
+  }, [reminderKey, dismissedReminderKey]);
 
   const workspaceFullscreenAction = (
     <ERPWorkspaceFullscreenToolbar
@@ -2213,15 +2211,21 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               </span>
             </div>
             <button
+              aria-label={
+                language === "vi"
+                  ? `Mở thông báo${totalUnreadCount > 0 ? `, ${totalUnreadCount} mục chưa đọc` : ""}`
+                  : `Open notifications${totalUnreadCount > 0 ? `, ${totalUnreadCount} unread items` : ""}`
+              }
               onClick={() => setActiveTab("notifications")}
               className="relative p-2 text-slate-400 hover:text-slate-600 transition-all duration-300 active:scale-95"
             >
               <Bell size={20} />
-              {(notifications.filter((n) => !n.read).length > 0 ||
-                unreadLiveMessages > 0 || totalUnreadInternal > 0) && (
-                <span className="absolute top-1.5 right-1.5 w-3 h-3 bg-red-500 rounded-full border-2 border-white flex items-center justify-center text-[8px] text-white font-bold">
-                  {notifications.filter((n) => !n.read).length +
-                    unreadLiveMessages + totalUnreadInternal}
+              {totalUnreadCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-red-600 rounded-full border-2 border-white flex items-center justify-center text-[10px] leading-none text-white font-extrabold shadow-sm"
+                >
+                  {Math.min(totalUnreadCount, 99)}
                 </span>
               )}
             </button>
@@ -2877,7 +2881,10 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
             transition={{ duration: 0.3, ease: "easeOut" }}
-            className="fixed bottom-6 right-6 bg-[#ef4444] text-white px-5 py-4 rounded-xl shadow-2xl z-[100] flex items-start gap-4 max-w-sm border border-red-400/20"
+            role="alert"
+            aria-live="assertive"
+            aria-atomic="true"
+            className="fixed bottom-6 right-6 bg-[#b91c1c] text-white px-5 py-4 rounded-xl shadow-2xl z-[100] flex items-start gap-4 max-w-sm border border-red-300"
           >
             <div className="bg-white/10 p-2 rounded-lg mt-0.5">
               <BellRing size={20} className="text-white animate-pulse" />
@@ -2888,18 +2895,18 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                 {language === "vi" ? "Nhắc nhở" : "Reminder"}
               </div>
               <div className="text-sm mt-1 leading-relaxed opacity-90">
-                {records.filter((r) => r.viewed === false).length > 0 && (
+                {unviewedRecords.length > 0 && (
                   <div className="font-medium">
                     {language === "vi"
-                      ? `Bạn có ${records.filter((r) => r.viewed === false).length} hồ sơ mới chưa xem!`
-                      : `You have ${records.filter((r) => r.viewed === false).length} unviewed records!`}
+                      ? `Bạn có ${unviewedRecords.length} hồ sơ mới chưa xem!`
+                      : `You have ${unviewedRecords.length} unviewed records!`}
                   </div>
                 )}
-                {notifications.filter((n) => !n.read).length > 0 && (
+                {unreadNotifications.length > 0 && (
                   <div className="font-medium">
                     {language === "vi"
-                      ? `Bạn có ${notifications.filter((n) => !n.read).length} thông báo chưa đọc!`
-                      : `You have ${notifications.filter((n) => !n.read).length} unread notifications!`}
+                      ? `Bạn có ${unreadNotifications.length} thông báo chưa đọc!`
+                      : `You have ${unreadNotifications.length} unread notifications!`}
                   </div>
                 )}
                 {unreadLiveMessages > 0 && (
@@ -2920,11 +2927,12 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               
               <button
                 onClick={() => {
-                  if (records.filter((r) => r.viewed === false).length > 0) {
+                  if (unviewedRecords.length > 0) {
                     setActiveTab("records");
                   } else {
                     setActiveTab("notifications");
                   }
+                  setDismissedReminderKey(reminderKey);
                   setShowReminder(false);
                 }}
                 className="text-xs font-semibold underline hover:text-red-100 mt-2.5 inline-block transition-colors"
@@ -2934,9 +2942,12 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
             </div>
             
             <button
-              onClick={() => setShowReminder(false)}
+              aria-label={language === "vi" ? "Đóng nhắc nhở" : "Dismiss reminder"}
+              onClick={() => {
+                setDismissedReminderKey(reminderKey);
+                setShowReminder(false);
+              }}
               className="p-1 hover:bg-white/15 rounded-lg transition-colors ml-1 mt-0.5"
-              aria-label="Close reminder"
             >
               <X size={16} className="text-white opacity-80 hover:opacity-100" />
             </button>

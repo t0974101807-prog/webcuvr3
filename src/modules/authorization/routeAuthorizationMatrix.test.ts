@@ -35,7 +35,7 @@ const [
 (db as any).isSyncingFromFirestore = true;
 
 const moduleRoot = path.join(repoRoot, "src/modules");
-const routeMethods = new Set(["get", "post", "put", "patch", "delete", "all"]);
+const routeMethods = new Set(["get", "post", "put", "patch", "delete", "head", "options", "all"]);
 const authGuardPattern = /auth|require|permission|role|admin|access|guard|protect|token|key|signature|capability|device|gateway|scope|can[A-Z]/i;
 const middlewareRequiresAuthorization = (middleware: string) => authGuardPattern.test(middleware) && !/\boptionalAuth\b/i.test(middleware);
 
