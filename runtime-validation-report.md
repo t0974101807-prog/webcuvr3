@@ -679,3 +679,242 @@ This confirms only list rendering and filter counts; it does not validate catego
 | Read-only scope | PASS | 0 | No event was created, edited, deleted, or imported. |
 
 This confirms only the read-only render path for the deadline/event overview. It does not validate event data, deadline accuracy, or chronological sync logic. Overall remains **NEEDS_SIGNOFF**.
+
+## Audit Contrast, Notification Alerts, and Court-Fee Formatting Follow-up (2026-11-11)
+
+**Updated**: 2026-11-11T11:36:37+07:00
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| Notification and fee formatter regressions | PASS | 0 | Focused Node tests: 6/6 passed, covering Vietnamese/legacy urgency labels, unread and deadline classification, stable reminder signatures, and `300.000 đ` formatting. |
+| Type check | PASS | 0 | `npm run lint` (`tsc --noEmit`). |
+| Canonical acceptance and test suite | PASS | 0 | `npm test` completed successfully, including the production acceptance gate and canonical Node tests. |
+| Audit log UI smoke | PASS | 0 | Reloaded the existing authenticated `/erp` session, opened “Bảo mật & Nhật ký Audit”, and confirmed the audit panel rendered 50 rows with no empty-state or application error. The light-theme heading was visually inspected. |
+| Notification UI smoke | PASS | 0 | “Thông báo & Cảnh báo” rendered the “Đến hạn / Nhắc việc” tab; current local data has 0 unread, 0 high-priority, and 0 due/reminder notifications. |
+| Global reminder toast | UNVERIFIED | 0 | No real unread/unviewed item was present to trigger the toast. No synthetic notification or business record was created. The stable signature used by the dismissal guard is unit-tested, but the toast's appearance/dismissal was not browser-exercised. |
+| Dark-theme audit visual check | UNVERIFIED | 0 | Theme-aware text/background classes are in place; only the light theme was visually inspected. Further dashboard interaction was stopped after the UI reported host RAM at 98.6% and volume usage at 224.78/233.44 GB; these are application telemetry readings, not independently measured. |
+| Data handling | PASS | 0 | Browser checks were read-only; no notification, case, or financial data was created or changed. |
+
+The audit table now uses readable foreground and control colors in light and dark themes. Notification filtering and badges normalize legacy/Vietnamese urgency values, unread-state variants, and due/reminder wording. Event reminders now persist normalized `important`/`urgent` levels. The global alert remains visible until dismissed or its underlying alert signature changes, rather than disappearing after a timer.
+
+The empty notification state means the requested “có thông báo mới, bạn chưa đọc” toast could not be visually demonstrated against real unread data without mutating business state. Dark-theme visual verification and real due-event delivery remain open. Overall remains **NEEDS_SIGNOFF**.
+
+## Event Urgency Classification Follow-up (2026-11-11)
+
+**Updated**: 2026-11-11T12:14:21+07:00
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| Event priority mapping regression | PASS | 0 | Shared mapping now preserves urgent notifications as “Khẩn cấp” in calendar events, maps important to “Cao”, and also retains low/normal levels. Regression coverage added to the notification utility tests. |
+| Focused regressions | PASS | 0 | `node --import tsx --test src/utils/notifications.test.ts src/components/CourtFeeCalculator.test.ts`: 6 passed, 0 failed. |
+| Type check | PASS | 0 | `npm run lint` (`tsc --noEmit`). |
+| Canonical acceptance and test suite | PASS | 0 | `npm test` completed successfully after the priority-mapping change. |
+| Browser verification of populated alerts | UNVERIFIED | 0 | Existing local dataset still had no unread notification to demonstrate the reminder toast; no business data was added or changed. |
+
+Overall remains **NEEDS_SIGNOFF** until dark-theme visual verification, a real unread-notification toast flow, and real due-event delivery can be tested safely.
+
+## Dark-Theme Audit Table Browser Check (2026-11-11)
+
+**Updated**: 2026-11-11T12:16:56+07:00
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| Dark-theme audit table | PASS | 0 | Switched the existing security dashboard to Dark Tech, verified the audit table rendered 50 rows, and checked computed foreground colors against its dark card background. Headings and primary values use light text; secondary timestamp/target text uses slate-500 on the dark surface. Captured a read-only browser view, then restored the original light theme. |
+| Data handling | PASS | 0 | No audit filter, record, notification, or business data was modified. |
+
+This closes the dark-theme visual check for the audit table. The unread reminder toast and delivery of a real due-event notification remain unverified because there were no real unread notices to exercise and no event was created for testing. Overall remains **NEEDS_SIGNOFF**.
+
+## Notification Bell and Reminder Visibility Check (2026-11-11)
+
+**Updated**: 2026-11-11T12:20:48+07:00
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| Current-user notification API | PASS | 0 | Read-only `GET /api/notifications` returned HTTP 200 with an empty array: 0 visible notifications and 0 unread. |
+| Header bell | PASS | 0 | Bell button is present and navigates to the notifications view. Its red numeric badge is intentionally conditional on a positive unread/chat count; no badge is shown for the current zero count. |
+| Reminder toast | PASS | 0 | “Nhắc nhở”, unread count, “Xem ngay”, and close controls are implemented and rendered only while a matching unread/unviewed alert exists. No toast appeared because the current session has no alert items. |
+| Screenshot comparison | CONTEXT DIFFERENCE | n/a | The supplied screenshot shows 3 unread alerts on a different hosted application origin. This local browser session is `https://localhost:3001/erp`, and its authenticated notification API currently returns 0 items. The screenshot's count cannot be assumed to exist in this local database. |
+| Data handling | PASS | 0 | No notifications were created, read, deleted, or changed. |
+
+No product-code change was needed for the absence of the alert in this session: it follows the current API data, not a missing bell/toast implementation. Reproduce the screenshot in this local environment only after real, authorized unread notifications are present. Overall remains **NEEDS_SIGNOFF** for the real-data toast flow.
+
+## Notification Bell Badge Readability Follow-up (2026-11-11)
+
+**Updated**: 2026-11-11T12:33:53+07:00
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| Badge UI adjustment | PASS | 0 | Increased the unread badge to an 18px minimum pill with larger, accessible count text (capped visually at 99); the bell's accessible name now includes the unread item count. The badge remains hidden when the count is zero. |
+| Type check | PASS | 0 | `npm run lint` (`tsc --noEmit`). |
+| Focused regressions | PASS | 0 | 6/6 notification/fee formatter tests passed. |
+| Canonical acceptance and test suite | PASS | 0 | `npm test` completed successfully. |
+| Browser check | PASS | 0 | Reloaded `/erp`; the bell remained present, `GET /api/notifications` returned HTTP 200 with 0 items/0 unread, and no alert badge/toast was shown. |
+| Data handling | PASS | 0 | No notifications were created or changed. |
+
+Real unread-count rendering remains conditionally verified by source/type checks; the API currently has no unread items to display in this session. Overall remains **NEEDS_SIGNOFF** for a real-data screenshot-matching alert.
+
+## Notification Filters Final Browser Smoke (2026-11-11)
+
+**Updated**: 2026-11-11T12:39:39+07:00
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| Notification view and due filter | PASS | 0 | Opened “Thông báo & Cảnh báo”, activated “Đến hạn / Nhắc việc”, and confirmed the selected-tab style and empty state render without errors. |
+| Current notification data | PASS | 0 | Read-only `GET /api/notifications` returned HTTP 200 with 0 items. No alert badge or global toast is expected for this result. |
+| Data handling | PASS | 0 | No notification or event was added or changed. |
+
+Real-data unread and due notification display remains conditional on the API returning such items; none were available in this local session. Overall remains **NEEDS_SIGNOFF** for those data-backed alert flows.
+
+## Alert Source Endpoint Verification (2026-11-11)
+
+**Updated**: 2026-11-11T12:40:55+07:00
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| Notification source | PASS | 0 | Read-only `GET /api/notifications`: HTTP 200, empty list. |
+| Live-chat unread source | PASS | 0 | Read-only `GET /api/unread-chats`: HTTP 200, `unread: 0`. |
+| Internal-chat unread source | PASS | 0 | Read-only `GET /api/internal-unread`: HTTP 200, `totalUnread: 0`, empty `unreadByRecord`. |
+| Conclusion | PASS | 0 | All three sources consumed by the bell/toast return successfully with zero unread items; no source error or unread count is suppressing an alert in this local session. |
+
+No mutation was performed. A populated screenshot-matching alert remains unverifiable until an authorized unread item exists in this environment.
+
+## Final Production Build Validation (2026-11-11)
+
+**Updated**: 2026-11-11T12:55:44+07:00
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| Production frontend bundle | PASS | 0 | `vite build --outDir /tmp/lawfirm-notification-validation-20261111`: 5,382 modules transformed; generated files stayed outside the repository. |
+| Production server bundle | PASS | 0 | `esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=/tmp/lawfirm-notification-validation-20261111/server.cjs`. |
+| Type check | PASS | 0 | `npm run lint` (`tsc --noEmit`). |
+| Focused regressions | PASS | 0 | Notification and fee formatter tests: 6 passed, 0 failed. |
+| Worktree safety | PASS | 0 | Production outputs were directed to `/tmp`; tracked `dist/` and runtime data were not used as build outputs. |
+
+This verifies the final application bundles and focused behavior tests. It does not change the remaining real-data notification limitation: the local authenticated APIs report zero unread items, so a populated screenshot-matching alert still cannot be shown without an authorized real unread notification.
+
+## Reminder Toast Browser Flow With Non-Persistent API Stub (2026-11-11)
+
+**Updated**: 2026-11-11T12:57:51+07:00
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| Unread badge and reminder toast | PASS | 0 | In the existing browser page only, temporarily intercepted GET `/api/notifications` with one synthetic unread response. Verified the bell accessible name reads “Mở thông báo, 1 mục chưa đọc”, the badge displays `1`, and the toast displays “Bạn có 1 thông báo chưa đọc!” with “Xem ngay”. |
+| Dismiss control | PASS | 0 | In a separate stubbed browser pass, confirmed “Đóng nhắc nhở” was visible; clicking it removed the toast. |
+| Stub cleanup | PASS | 0 | Removed the request interceptor and reloaded the page. A real authenticated GET `/api/notifications` then returned HTTP 200 with 0 items; no synthetic notification was written to the server/database. |
+
+This confirms the screenshot-matching unread badge and reminder interaction using a browser-only, non-persistent stub. Production data remains empty in this local session; real notification delivery and unread-state persistence were not modified or claimed as tested.
+
+## Reminder Navigation and Priority/Deadline Filter Browser Check (2026-11-11)
+
+**Updated**: 2026-11-11T13:01:36+07:00
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| “Xem ngay” action | PASS | 0 | With two browser-only unread notices stubbed at GET `/api/notifications`, confirmed the toast showed “Bạn có 2 thông báo chưa đọc!” and “Xem ngay” navigated to the notifications view while dismissing the toast. |
+| Due filter | PASS | 0 | Stubbed one urgent notice containing deadline wording and one important general notice. “Đến hạn / Nhắc việc (1)” selected correctly and showed only the deadline notice. |
+| Priority filters and badges | PASS | 0 | The priority filter showed urgent and important entries with distinct “Khẩn cấp” and “Quan trọng” badges. |
+| Stub cleanup | PASS | 0 | Removed the request interceptor and reloaded. Real `GET /api/notifications` returned HTTP 200 with 0 items; no synthetic notification was written to the API or database. |
+
+This verifies the interaction and filtering presentation with an isolated browser response, not real notification delivery or persistence. No business data was changed.
+
+## Reminder Toast Responsive Layout Check (2026-11-11)
+
+**Updated**: 2026-11-11T13:06:39+07:00
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| Desktop viewport | PASS | 0 | At 1230×800 with a browser-only unread stub, after the entry animation settled the alert measured approximately 324×108 px and remained within the viewport with its close button inside the alert. |
+| Mobile viewport | PASS | 0 | At 390×844 with a browser-only unread stub, the alert measured approximately 341×113 px, remained fully within the viewport, and its close button remained inside the alert. |
+| Stub cleanup | PASS | 0 | Restored the original viewport, removed the request interceptor, reloaded, and confirmed the real notification API returned HTTP 200 with 0 items. |
+
+This validates alert placement at the tested sizes with a synthetic browser response; it does not create or persist notifications.
+
+## Authenticated CMS Session Confirmation (2026-11-11)
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| CMS dashboard | PASS | 0 | Existing browser page at `https://localhost:3000/cms` rendered the CMS dashboard and Admin greeting. |
+| Session verification | PASS | 0 | Read-only `fetch('/api/auth/me', { credentials: 'include' })` returned HTTP 200 with authenticated user `admin` (role `admin`). No credentials were exposed and no business data was changed. |
+
+This confirms the current browser session is authenticated on the CMS origin; it does not imply other browser profiles or sessions share the same authentication state.
+
+## Isolated Full-Application Validation (2026-11-11)
+
+**Updated**: 2026-11-11T21:34:41+07:00
+
+The user authorized synthetic data and requested validation at `https://localhost:3000/erp`. The existing local server was temporarily replaced by the current source on the same HTTPS port, with an OS-temporary SQLite database and a one-time test administrator. No mock rows were written to the project `lawfirm.db`; the temporary database and test credential are removed when the validation server exits.
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| Isolated HTTPS startup | PASS | 0 | `https://localhost:3000/erp` returned HTTP 200; authenticated test session used the isolated database. |
+| Report exports | PASS | 0 | Payment, call, KPI/attendance, and monthly payroll routes returned CSV with HTTP 200. Daily payment, week, month, and year ranges were exercised. A daily report after 17:00 Vietnam time was enabled and returned `text/csv`. |
+| 17:00 boundary with fixture data | PASS | 0 | Daily payment and call reports included the pre-cutoff row and excluded the row at/after 17:00; week/month/year included both in-range rows. KPI day export included 8 hours and excluded the 9-hour after-cutoff entry. |
+| Payroll period policy | PASS | 0 | Monthly export included the simulated finalized payroll; daily export was disabled in the UI and returned HTTP 422 rather than inventing a salary allocation. |
+| CSV button request | PARTIAL | n/a | Clicking “Tải CSV” from the report view sent the authenticated request and received HTTP 200 with no UI error. The integrated browser did not surface a `download` event, so the downloaded file itself was not independently inspected. |
+| Document registration | PASS | 0 | Created a simulated memorandum through the UI; the API returned HTTP 201, the entered summary appeared in preview and persisted in the list, and the system generated `0001/2026/BBGHI-ADL`. |
+| ERP navigation | PASS | n/a | All 39 top-level ERP navigation entries were opened. No JavaScript exception or HTTP 5xx remained in the final sweep. One initial sweep was blocked by the meeting overlay; the overlay was dismissed and the menu sweep rerun with exact selectors. |
+| Consultation center regression | PASS | 0 | A simulated call with null caller name/phone originally crashed the module at `log.name.toLowerCase()`. The call identity is now normalized on API load; the module loaded with the fixture and no JavaScript errors. |
+| Canonical test suite | PASS | 0 | `npm test`: 884 passed, 0 failed; production acceptance gate 45 passed, 0 failed; duration 602.1s. Includes the two new call-identity regression tests. |
+| Type check | PASS | 0 | `node node_modules/typescript/lib/tsc.js --noEmit`. |
+| Frontend production build | PASS | 0 | Vite transformed 4,999 modules; output was written under `/tmp/lawfirm-erp-ui-validation-build`. |
+| Server production bundle | PASS | 0 | esbuild bundle written to `/tmp/lawfirm-erp-ui-validation-server.cjs`. |
+| Diff hygiene | PASS | 0 | `git diff --check` passed for the source and regression test changes. |
+
+### Fix applied
+
+API call records can have missing caller name or phone fields. The consultation UI now normalizes those optional values to strings before rendering/searching, preventing a null dereference while retaining phone-based search. Regression coverage is in `src/components/consultationCallLog.test.ts`.
+
+### Validation boundaries
+
+This run validated the navigation surface and representative end-to-end flows, not every destructive or externally side-effecting control. AI providers, mail/SMS, real telephony, WebRTC media, Firebase synchronization, and physical IoT integrations were disabled or unconfigured in the isolated runtime; their real external behavior remains unverified. The browser download event was not exposed even though the UI request returned HTTP 200, so a direct downloaded-file check remains open.
+
+```text
+environment:
+  docker: UNAVAILABLE — Docker is not installed
+  node: AVAILABLE — Node.js v24.16.0
+  playwright: AVAILABLE — integrated browser used for authenticated UI flows
+  infra-tier: PRIMARY(SQLite) — isolated temporary SQLite database
+  browser-tier: PARTIAL(Playwright) — 39 navigation entries and report/document flows tested; file-download event not captured
+startup: PASS — isolated current-source HTTPS app at https://localhost:3000/erp, HTTP 200
+integration: PASS — exit_code: 0, passed: 884, failed: 0, skipped: 0; canonical suite and production acceptance checks
+e2e: PARTIAL — 39 navigation entries, report CSV responses, cutoff behavior, and document registration; download artifact and external integrations not verified
+overall: NEEDS_SIGNOFF — core tested paths pass; validate the CSV file event and external integrations in their configured environments
+```
+
+### Post-validation cleanup and restoration
+
+- Stopped the isolated validation server and confirmed no `lawfirm-runtime-validation-*` temporary data directories remain.
+- Restarted the normal application with `npm run dev`. Startup logs confirm it uses the existing project `lawfirm.db` and accounts; `https://localhost:3000/erp` returned HTTP 200.
+- The server restart may require signing in again.
+- The scoped source/report whitespace check passed. A whole-worktree `git diff --check` also reports pre-existing trailing whitespace under `node_modules`; those dependency files were not changed as part of this work.
+
+## Reports Export and Notification Audience Verification (2026-11-11)
+
+**Updated**: 2026-11-11
+
+| Step | Status | Exit Code | Details |
+|---|---|---:|---|
+| Canonical test suite | PASS | 0 | `npm test`: 882 passed, 0 failed, 0 skipped; duration 221.6s. |
+| Type check | PASS | 0 | `node node_modules/typescript/lib/tsc.js --noEmit`. |
+| Frontend production build | PASS | 0 | Vite CLI build completed to `/tmp/webcuvr3-frontend-validation`; 4,998 modules transformed. |
+| Server bundle | PASS | 0 | esbuild API bundled `server.ts` to `/tmp/webcuvr3-server-validation.cjs`. |
+| Related diff hygiene | PASS | 0 | `git diff --check` on the report, export, notification, and related test files. |
+| ERP reports UI | PASS | n/a | Authenticated Admin opened `/erp` → “Báo cáo Vận hành” → “Doanh thu”; the CSV export panel and 17:00 Vietnam-time guidance rendered, and the current-day export control was enabled after 17:00. |
+| Live CSV download | FAIL | n/a | Clicking “Tải CSV” received `API route not found` from the currently running local server (HTTP 404); no download occurred. The current process does not appear to have the reports API mounted. It was not restarted to avoid disrupting the user's session. |
+
+The source-level route tests and report-period tests pass in the canonical suite, including the 17:00 business-day boundary, CSV output, and refusal to fabricate daily payroll figures from monthly-only payroll data. Monthly/yearly payroll exports are supported; daily/weekly payroll exports remain intentionally unavailable until payroll is stored at that granularity.
+
+Notification audience regression tests are included in the passing canonical suite: external accounts are excluded, selected recipients and roles are enforced, and case-scoped notices require access to a selected case.
+
+```text
+environment:
+  docker: UNVERIFIED — not required by the SQLite-based test suite
+  node: AVAILABLE — Node.js v24.16.0
+  playwright: AVAILABLE — authenticated browser session used for ERP UI smoke
+  infra-tier: PRIMARY(SQLite test database) — isolated report route tests
+  browser-tier: PARTIAL(Playwright) — report screen rendered; live export blocked by the running server's 404
+startup: PARTIAL — existing authenticated server rendered `/erp`; a fresh server process was not started
+integration: PASS — exit_code: 0, passed: 882, failed: 0, skipped: 0; canonical suite includes report and notification regressions
+e2e: FAIL — HTTP 404 (`API route not found`) on CSV export; no download was produced
+overall: NEEDS_SIGNOFF — rebuild/restart the running application with the current source, then repeat the authenticated CSV download flow
+```

@@ -3,6 +3,7 @@ import { fetchApi } from '../utils/api';
 import { io } from 'socket.io-client';
 import DateTimeInput from "./DateTimeInput";
 import YeastarSoftphone from './YeastarSoftphone';
+import { normalizeConsultationCallLog } from "./consultationCallLog";
 import {
   getCallCenterGatewayStatus,
   getCallCenterGatewayStatusLabel,
@@ -139,7 +140,7 @@ export default function ConsultationCenter({
       const data = await res.json();
       if (Array.isArray(data)) {
         const parsed = data.map((item: any) => ({
-          ...item,
+          ...normalizeConsultationCallLog(item),
           hasRecording: Boolean(item.hasRecording),
           isViolated: Boolean(item.isViolated),
           violatedKeywords: typeof item.violatedKeywords === 'string' ? JSON.parse(item.violatedKeywords || '[]') : item.violatedKeywords || []
