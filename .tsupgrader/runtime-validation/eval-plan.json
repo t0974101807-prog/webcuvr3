@@ -1,0 +1,91 @@
+{
+  "projectType": "webapp",
+  "assertions": [
+    {
+      "name": "local-health-endpoint",
+      "kind": "http-probe",
+      "startCommand": "node",
+      "startArgs": [
+        "--import",
+        "tsx",
+        "scripts/runtime-validation-server.mjs"
+      ],
+      "url": "http://localhost:4319/healthz",
+      "verificationMethod": "http-status",
+      "expected": "200",
+      "timeoutSeconds": 120
+    },
+    {
+      "name": "local-home-page",
+      "kind": "http-probe",
+      "startCommand": "node",
+      "startArgs": [
+        "--import",
+        "tsx",
+        "scripts/runtime-validation-server.mjs"
+      ],
+      "url": "http://localhost:4319/",
+      "verificationMethod": "http-status",
+      "expected": "200",
+      "timeoutSeconds": 120
+    },
+    {
+      "name": "secondary-port-health-endpoint",
+      "kind": "http-probe",
+      "startCommand": "node",
+      "startArgs": [
+        "--import",
+        "tsx",
+        "scripts/runtime-validation-server.mjs"
+      ],
+      "url": "http://localhost:4320/healthz",
+      "verificationMethod": "http-status",
+      "expected": "200",
+      "timeoutSeconds": 120
+    },
+    {
+      "name": "production-build",
+      "kind": "process",
+      "command": "npm",
+      "args": [
+        "run",
+        "build"
+      ],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 600
+    },
+    {
+      "name": "tests-pass",
+      "kind": "process",
+      "command": "npm",
+      "args": [
+        "test"
+      ],
+      "env": {
+        "FIRESTORE_OUTBOUND_SYNC": "false",
+        "FIRESTORE_STARTUP_SYNC_DIRECTION": "disabled",
+        "FIRESTORE_REALTIME_SYNC": "false",
+        "FIRESTORE_ALLOW_REMOTE_RESET": "false",
+        "GOOGLE_APPLICATION_CREDENTIALS": "/dev/null/runtime-validation-no-cloud-credentials.json",
+        "MQTT_URL": "",
+        "AI_ENABLED": "false"
+      },
+      "verificationMethod": "test-results",
+      "expected": "0",
+      "timeoutSeconds": 1200
+    },
+    {
+      "name": "typescript-typecheck",
+      "kind": "process",
+      "command": "npm",
+      "args": [
+        "run",
+        "lint"
+      ],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 300
+    }
+  ]
+}
