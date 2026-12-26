@@ -1,4 +1,4 @@
-import { AlignLeft, CalendarDays, CheckCircle2, Lock, Mail, Phone, Save, Shield, User, Users } from 'lucide-react';
+import { AlignLeft, CalendarDays, CheckCircle2, Lock, Mail, Phone, Save, Shield, Trash2, User, Users } from 'lucide-react';
 import DatePickerInput from '../DatePickerInput';
 import PasswordStrengthMeter from '../PasswordStrengthMeter';
 
@@ -17,9 +17,10 @@ interface ProfileEditFormProps {
   profileForm: ProfileFormData;
   setProfileForm: (form: ProfileFormData) => void;
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void | Promise<void>;
+  onDeleteAccount?: () => void | Promise<void>;
 }
 
-export default function ProfileEditForm({ username, profileForm, setProfileForm, onSubmit }: ProfileEditFormProps) {
+export default function ProfileEditForm({ username, profileForm, setProfileForm, onSubmit, onDeleteAccount }: ProfileEditFormProps) {
   const updateField = <K extends keyof ProfileFormData>(field: K, value: ProfileFormData[K]) => {
     setProfileForm({ ...profileForm, [field]: value });
   };
@@ -88,8 +89,13 @@ export default function ProfileEditForm({ username, profileForm, setProfileForm,
           </div>
         </div>
       </div>
-      <div className="p-6 bg-slate-50 border-t border-slate-200 flex justify-end">
-        <button type="submit" className="flex items-center gap-2 px-6 py-2.5 bg-[var(--color-primary)] text-white rounded-lg hover:bg-[#0c3645] transition-colors font-medium shadow-sm"><Save size={18} /> Cập nhật thông tin</button>
+      <div className="flex flex-col-reverse gap-3 border-t border-slate-200 bg-slate-50 p-6 sm:flex-row sm:items-center sm:justify-between">
+        {onDeleteAccount ? (
+          <button type="button" onClick={() => void onDeleteAccount()} className="inline-flex items-center justify-center gap-2 rounded-lg border border-rose-200 px-4 py-2.5 text-sm font-semibold text-rose-700 transition-colors hover:bg-rose-50">
+            <Trash2 size={17} /> Xóa tài khoản
+          </button>
+        ) : <span />}
+        <button type="submit" className="flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-6 py-2.5 font-medium text-white shadow-sm transition-colors hover:bg-[#0c3645]"><Save size={18} /> Cập nhật thông tin</button>
       </div>
     </form>
   );

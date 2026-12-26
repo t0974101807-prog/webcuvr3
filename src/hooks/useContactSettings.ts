@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { fetchApi } from "../utils/api";
-import { io } from "socket.io-client";
+import { io } from "../utils/socket-client";
 import { normalizeBrandLogoUrl, OFFICIAL_BRAND_LOGO_URL } from "../utils/brandIdentity";
 
 export interface ContactSettings {

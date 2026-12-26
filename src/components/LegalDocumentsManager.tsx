@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from "react";
 import DateInput from "./DateInput";
 import { fetchApi } from "../utils/api";
 import { provinceService } from "../services/provinceService";
-import { io } from "socket.io-client";
+import { io } from "../utils/socket-client";
 
 const simplifyProvinceName = (fullName: string) => {
   if (fullName === "Thành phố Hồ Chí Minh") return "TP. Hồ Chí Minh";
@@ -38,6 +38,8 @@ import { jsPDF } from "jspdf";
 import html2canvas from "html2canvas";
 import DOMPurify from "dompurify";
 import DocumentExporter from "./DocumentExporter";
+import DropdownWithSearch, { type DropdownOption } from "./legal-documents/DropdownWithSearch";
+import { buildLegalDocumentListHtml, buildLegalDocumentSummaryHtml, type LegalDocumentPdfRecord } from "./legal-documents/legalDocumentsPdf";
 
 interface LegalDoc {
   id: string;
@@ -83,162 +85,6 @@ const formatDisplayDate = (dateString: string) => {
     return `${day}/${month}/${year}`;
   }
   return dateString;
-};
-
-export interface DropdownOption {
-  label: string;
-  value: string;
-}
-
-interface DropdownProps {
-  label: string;
-  placeholder: string;
-  options: (string | DropdownOption)[];
-  value?: string;
-  onChange: (val: string) => void;
-  searchPlaceholder?: string;
-  disabled?: boolean;
-  autoOpenTrigger?: any;
-}
-
-const DropdownWithSearch: React.FC<DropdownProps> = ({
-  label,
-  placeholder,
-  options,
-  value,
-  onChange,
-  searchPlaceholder = "Nhập tìm kiếm...",
-  disabled = false,
-  autoOpenTrigger,
-}) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const dropdownRef = React.useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (autoOpenTrigger && !disabled) {
-      setIsOpen(true);
-      setSearch("");
-    }
-  }, [autoOpenTrigger, disabled]);
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(event.target as Node)
-      ) {
-        setIsOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  const normalizedOptions = useMemo(() => {
-    return options.map((opt) => {
-      if (typeof opt === "string") {
-        return { label: opt, value: opt };
-      }
-      return opt;
-    });
-  }, [options]);
-
-  const filteredOptions = useMemo(() => {
-    return normalizedOptions.filter((opt) =>
-      opt.label.toLowerCase().includes(search.toLowerCase()),
-    );
-  }, [normalizedOptions, search]);
-
-  const displayLabel = useMemo(() => {
-    if (value === undefined || value === null) return placeholder;
-    const found = normalizedOptions.find((opt) => opt.value === value);
-    if (found) {
-      return found.label;
-    }
-    return placeholder;
-  }, [normalizedOptions, value, placeholder]);
-
-  return (
-    <div className={`flex flex-col space-y-1 relative ${disabled ? "opacity-60" : ""}`} ref={dropdownRef}>
-      <label className="text-white text-xs font-semibold mb-1">{label}</label>
-      <div className="relative">
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => {
-            if (!disabled) {
-              setIsOpen(!isOpen);
-              setSearch("");
-            }
-          }}
-          className={`w-full border border-slate-300 rounded-lg pl-3 pr-10 py-2 text-left text-sm flex justify-between items-center shadow-sm h-10 focus:outline-none focus:ring-1 focus:ring-blue-500 ${
-            disabled
-              ? "bg-slate-100 cursor-not-allowed text-slate-400"
-              : "bg-white text-slate-800 cursor-pointer"
-          }`}
-        >
-          <span className="truncate">
-            {value && value !== "Tất cả" && value !== "" ? displayLabel : placeholder}
-          </span>
-          <span className="absolute right-3 top-3 text-slate-400">
-            <svg
-              className="w-4 h-4"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                d="M19 9l-7 7-7-7"
-              />
-            </svg>
-          </span>
-        </button>
-      </div>
-
-      {isOpen && (
-        <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg z-50 max-h-60 flex flex-col overflow-hidden">
-          <div className="p-2 border-b border-slate-100 flex items-center bg-slate-50">
-            <input
-              type="text"
-              placeholder={searchPlaceholder}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full text-xs px-2 py-1.5 border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white"
-            />
-          </div>
-          <div className="overflow-y-auto flex-1 py-1">
-            {filteredOptions.length === 0 ? (
-              <div className="px-3 py-2 text-xs text-slate-400 text-center">
-                Không tìm thấy kết quả
-              </div>
-            ) : (
-              filteredOptions.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => {
-                    onChange(opt.value);
-                    setIsOpen(false);
-                  }}
-                  className={`w-full text-left px-3 py-2 text-xs hover:bg-slate-100 transition-colors ${
-                    value === opt.value
-                      ? "bg-slate-100 font-semibold text-blue-600"
-                      : "text-slate-700"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
 };
 
 const LOAI_VAN_BAN_OPTIONS = [
@@ -969,53 +815,7 @@ export default function LegalDocumentsManager({
     setIsExporting(true);
     try {
       const element = document.createElement("div");
-      element.innerHTML = DOMPurify.sanitize(`
-        <div style="padding: 40px; font-family: 'Times New Roman', serif; width: 800px; background: white; color: black;">
-          <div style="text-align: center; border-bottom: 2px solid #1e3a8a; padding-bottom: 20px; margin-bottom: 30px;">
-            <h1 style="color: #1e3a8a; font-size: 28px; font-weight: bold; margin: 0; text-transform: uppercase;">CÔNG TY LUẬT ÁNH DƯƠNG</h1>
-            <p style="font-size: 14px; color: #475569; margin: 5px 0 0 0;">Uy tín - Chuyên nghiệp - Hiệu quả</p>
-            <p style="font-size: 12px; color: #64748b; margin: 2px 0 0 0;">Website: anhduonglaw.vn | Hotline: 1900 633 294</p>
-          </div>
-          <h2 style="text-align: center; font-size: 20px; font-weight: bold; margin-bottom: 30px; text-transform: uppercase;">DANH MỤC TÓM TẮT VĂN BẢN PHÁP LUẬT<br/><span style="font-size: 14px; font-weight: normal; color: #475569;">(Trích xuất ngày: ${new Date().toLocaleDateString("vi-VN")})</span></h2>
-          
-          <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 30px;">
-            <thead>
-              <tr style="background-color: #1e3a8a; color: white;">
-                <th style="border: 1px solid #1e3a8a; padding: 10px; text-align: center; width: 5%;">STT</th>
-                <th style="border: 1px solid #1e3a8a; padding: 10px; text-align: left; width: 45%;">Tên / Số hiệu Văn bản</th>
-                <th style="border: 1px solid #1e3a8a; padding: 10px; text-align: left; width: 15%;">Ngày BH</th>
-                <th style="border: 1px solid #1e3a8a; padding: 10px; text-align: left; width: 20%;">Cơ quan BH</th>
-                <th style="border: 1px solid #1e3a8a; padding: 10px; text-align: left; width: 15%;">Lĩnh vực</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filteredDocs
-                .map(
-                  (doc, index) => `
-                <tr>
-                  <td style="border: 1px solid #cbd5e1; padding: 10px; text-align: center;">${index + 1}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 10px;">
-                    <b style="font-size: 13px;">${doc.name}</b>
-                    ${doc.refNumber ? `<br/><span style="font-size: 11px; color: #475569;">Số hiệu: ${doc.refNumber}</span>` : ""}
-                    <br/><span style="font-size: 11px; font-weight: bold; color: ${doc.status === "Đang có hiệu lực" ? "#1e8e3e" : "#b45309"}">${doc.status}</span>
-                  </td>
-                  <td style="border: 1px solid #cbd5e1; padding: 10px;">${formatDisplayDate(doc.dateStr)}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 10px;">${doc.agency || "Chính phủ"}</td>
-                  <td style="border: 1px solid #cbd5e1; padding: 10px;">${doc.category || "-"}</td>
-                </tr>
-              `,
-                )
-                .join("")}
-            </tbody>
-          </table>
-          
-          <div style="text-align: right; font-size: 14px; margin-top: 40px;">
-            <p style="margin: 0; font-style: italic;">Hà Nội, ngày ${new Date().getDate()} tháng ${new Date().getMonth() + 1} năm ${new Date().getFullYear()}</p>
-            <p style="margin: 5px 0 0 0; font-weight: bold;">NGƯỜI XUẤT BÁO CÁO</p>
-            <p style="margin: 60px 0 0 0; font-weight: bold;">${user?.name || user?.username || "Quản trị viên"}</p>
-          </div>
-        </div>
-      `);
+      element.innerHTML = DOMPurify.sanitize(buildLegalDocumentListHtml(filteredDocs, user?.name || user?.username || "Quản trị viên"));
 
       element.style.position = "absolute";
       element.style.left = "-9999px";
@@ -1055,50 +855,11 @@ export default function LegalDocumentsManager({
     }
   };
 
-  const handleExportDocSummary = async (doc: LegalDoc) => {
+  const handleExportDocSummary = async (doc: LegalDocumentPdfRecord) => {
     setIsExporting(true);
     try {
       const element = document.createElement("div");
-      element.innerHTML = DOMPurify.sanitize(`
-        <div style="padding: 40px; font-family: 'Times New Roman', serif; width: 800px; background: white; color: black;">
-          <div style="text-align: center; border-bottom: 2px solid #1e3a8a; padding-bottom: 20px; margin-bottom: 30px;">
-            <h1 style="color: #1e3a8a; font-size: 28px; font-weight: bold; margin: 0; text-transform: uppercase;">CÔNG TY LUẬT ÁNH DƯƠNG</h1>
-            <p style="font-size: 14px; color: #475569; margin: 5px 0 0 0;">Uy tín - Chuyên nghiệp - Hiệu quả</p>
-            <p style="font-size: 12px; color: #64748b; margin: 2px 0 0 0;">Website: anhduonglaw.vn | Hotline: 1900 633 294</p>
-          </div>
-          <h2 style="text-align: center; font-size: 20px; font-weight: bold; margin-bottom: 30px; text-transform: uppercase;">TRÍCH LỤC VÀ TÓM TẮT VĂN BẢN PHÁP LUẬT<br/><span style="font-size: 14px; font-weight: normal; color: #475569;">(Trích xuất từ Hệ thống Quản trị Ánh Dương Law)</span></h2>
-          
-          <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 14px;">
-            <tr><th style="border: 1px solid #cbd5e1; padding: 10px; text-align: left; background-color: #f1f5f9; width: 25%;">Tên văn bản</th><td style="border: 1px solid #cbd5e1; padding: 10px;"><b>${doc.name}</b></td></tr>
-            ${doc.refNumber ? `<tr><th style="border: 1px solid #cbd5e1; padding: 10px; text-align: left; background-color: #f1f5f9;">Số ký hiệu</th><td style="border: 1px solid #cbd5e1; padding: 10px;"><b>${doc.refNumber}</b></td></tr>` : ""}
-            <tr><th style="border: 1px solid #cbd5e1; padding: 10px; text-align: left; background-color: #f1f5f9;">Loại văn bản</th><td style="border: 1px solid #cbd5e1; padding: 10px;">${inferDocType(doc)}</td></tr>
-            <tr><th style="border: 1px solid #cbd5e1; padding: 10px; text-align: left; background-color: #f1f5f9;">Cơ quan ban hành</th><td style="border: 1px solid #cbd5e1; padding: 10px;">${doc.agency || "Chính phủ"}</td></tr>
-            <tr><th style="border: 1px solid #cbd5e1; padding: 10px; text-align: left; background-color: #f1f5f9;">Người ký</th><td style="border: 1px solid #cbd5e1; padding: 10px;">${doc.signer}</td></tr>
-            <tr><th style="border: 1px solid #cbd5e1; padding: 10px; text-align: left; background-color: #f1f5f9;">Ngày ban hành</th><td style="border: 1px solid #cbd5e1; padding: 10px;">${formatDisplayDate(doc.dateStr)}</td></tr>
-            ${doc.effectiveDateStr ? `<tr><th style="border: 1px solid #cbd5e1; padding: 10px; text-align: left; background-color: #f1f5f9;">Ngày có hiệu lực</th><td style="border: 1px solid #cbd5e1; padding: 10px;">${formatDisplayDate(doc.effectiveDateStr)}</td></tr>` : ""}
-            <tr><th style="border: 1px solid #cbd5e1; padding: 10px; text-align: left; background-color: #f1f5f9;">Lĩnh vực</th><td style="border: 1px solid #cbd5e1; padding: 10px;">${doc.category || "-"}</td></tr>
-            <tr><th style="border: 1px solid #cbd5e1; padding: 10px; text-align: left; background-color: #f1f5f9;">Trạng thái hiệu lực</th><td style="border: 1px solid #cbd5e1; padding: 10px;">${doc.status}</td></tr>
-          </table>
-          
-          ${
-            doc.summary
-              ? `
-            <h3 style="font-size: 16px; margin-bottom: 10px; text-transform: uppercase; color: #1e3a8a;">Tóm tắt trích yếu nội dung chính</h3>
-            <div style="border: 1px solid #cbd5e1; padding: 15px; background: #fffbeb; border-left: 4px solid #f59e0b; font-size: 14px; text-align: justify; line-height: 1.6; margin-bottom: 25px; font-style: italic;">"${doc.summary}"</div>
-          `
-              : ""
-          }
-
-          <h3 style="font-size: 16px; margin-bottom: 10px; text-transform: uppercase;">Toàn văn nội dung</h3>
-          <div style="border: 1px solid #cbd5e1; padding: 15px; background: #f8fafc; white-space: pre-wrap; font-size: 14px; text-align: justify; line-height: 1.6;">${doc.content || "Không có mô tả chi tiết."}</div>
-          
-          <div style="text-align: right; font-size: 14px; margin-top: 40px;">
-            <p style="margin: 0; font-style: italic;">Hà Nội, ngày ${new Date().getDate()} tháng ${new Date().getMonth() + 1} năm ${new Date().getFullYear()}</p>
-            <p style="margin: 5px 0 0 0; font-weight: bold;">CHUYÊN VIÊN TRÍCH LỤC</p>
-            <p style="margin: 60px 0 0 0; font-weight: bold;">${user?.name || user?.username || "Quản trị viên"}</p>
-          </div>
-        </div>
-      `);
+      element.innerHTML = DOMPurify.sanitize(buildLegalDocumentSummaryHtml(doc, user?.name || user?.username || "Quản trị viên"));
 
       element.style.position = "absolute";
       element.style.left = "-9999px";

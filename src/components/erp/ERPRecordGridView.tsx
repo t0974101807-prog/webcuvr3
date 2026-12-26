@@ -74,7 +74,7 @@ export default function ERPRecordGridView({
                     className={[
                       'px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wider border',
                       record.priority === 'Cao'
-                        ? 'bg-orange-50 text-orange-600 border-orange-200 shadow-sm'
+                        ? 'bg-[#eef5f4] text-[#01434e] border-[#d8e7e4] shadow-sm'
                         : record.priority === 'Khẩn cấp'
                           ? 'bg-red-50 text-red-600 border-red-200 shadow-sm'
                           : 'bg-slate-50 text-slate-500 border-slate-200',
@@ -197,7 +197,7 @@ export default function ERPRecordGridView({
                       record.priority === 'Khẩn cấp'
                         ? 'text-red-600'
                         : record.priority === 'Cao'
-                          ? 'text-orange-600'
+                          ? 'text-[#01434e]'
                           : record.priority === 'Thấp'
                             ? 'text-green-600'
                             : 'text-blue-600',

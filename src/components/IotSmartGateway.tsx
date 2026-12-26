@@ -133,6 +133,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
   const [mcpToolResult, setMcpToolResult] = useState<any>(null);
   const [mcpExecuting, setMcpExecuting] = useState<boolean>(false);
   const [simulateMcpFault, setSimulateMcpFault] = useState<boolean>(false);
+  const [iotSimulatorEnabled, setIotSimulatorEnabled] = useState<boolean>(false);
   const [gpioConfigList, setGpioConfigList] = useState<GpioPinConfig[]>([]);
   const [gpioConfigError, setGpioConfigError] = useState("");
   const [gpioForm, setGpioForm] = useState<GpioConfigurationForm>({
@@ -166,6 +167,12 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
   };
 
   useEffect(() => {
+    void api.req("/api/iot/simulation-status").then((result) => {
+      setIotSimulatorEnabled(result?.success === true && result.enabled === true);
+    }).catch(() => setIotSimulatorEnabled(false));
+  }, []);
+
+  useEffect(() => {
     if (devices.length > 0 && !selectedMcpDevice) {
       setSelectedMcpDevice(devices[0].id);
     }
@@ -181,9 +188,9 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
     const templates: Record<string, string> = {
       discover_devices: "{}",
       get_device: '{\n  "device_id": "DEV-ESP32-CAM-01"\n}',
-      register_device: '{\n  "device_id": "DEV-ESP32-CAM-02",\n  "name": "Cửa Phòng Pháp Lý",\n  "model": "ESP32",\n  "mac_address": "AA:BB:CC:DD:EE:FF",\n  "ip_address": "192.168.1.151",\n  "location": "Phòng Pháp Lý",\n  "confirmed": true\n}',
+      register_device: '{\n  "device_id": "DEV-ESP32-CAM-02",\n  "name": "Cửa Phòng Pháp Lý",\n  "model": "ESP32",\n  "mac_address": "AA:BB:CC:DD:EE:FF",\n  "ip_address": "192.168.1.151",\n  "location": "Phòng Pháp Lý"\n}',
       update_device: '{\n  "device_id": "DEV-ESP32-CAM-01",\n  "name": "Cổng Chính (Lễ tân Tầng 1) Đã cập nhật"\n}',
-      remove_device: '{\n  "device_id": "DEV-ESP32-CAM-02",\n  "confirmed": true\n}',
+      remove_device: '{\n  "device_id": "DEV-ESP32-CAM-02"\n}',
       get_device_status: '{\n  "device_id": "DEV-ESP32-CAM-01"\n}',
       ping_device: '{\n  "device_id": "DEV-ESP32-CAM-01"\n}',
       get_device_config: '{\n  "device_id": "DEV-ESP32-CAM-01"\n}',
@@ -202,11 +209,11 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
       diagnose_device: '{\n  "device_id": "DEV-ESP32-CAM-01"\n}',
       get_device_health: '{\n  "device_id": "DEV-ESP32-CAM-01"\n}',
       get_device_logs: '{\n  "device_id": "DEV-ESP32-CAM-01",\n  "limit": 10\n}',
-      restart_device: '{\n  "device_id": "DEV-ESP32-CAM-01",\n  "confirmed": true\n}',
+      restart_device: '{\n  "device_id": "DEV-ESP32-CAM-01"\n}',
       get_firmware_version: "{}",
       check_firmware_update: "{}",
-      update_firmware: '{\n  "device_id": "DEV-ESP32-CAM-01",\n  "target_version": "v1.2.1",\n  "confirmed": true\n}',
-      rollback_firmware: '{\n  "device_id": "DEV-ESP32-CAM-01",\n  "confirmed": true\n}',
+      update_firmware: '{\n  "device_id": "DEV-ESP32-CAM-01",\n  "target_version": "v1.2.1"\n}',
+      rollback_firmware: '{\n  "device_id": "DEV-ESP32-CAM-01"\n}',
       create_automation: '{\n  "name": "Bật đèn khi có người",\n  "trigger_device_id": "DEV-ESP32-CAM-01",\n  "trigger_param": "occupancy",\n  "operator": ">",\n  "trigger_value": "0",\n  "action_device_id": "DEV-ESP32-CAM-01",\n  "action_command": "RELAY_ON_2"\n}',
       update_automation: '{\n  "automation_id": "R-01",\n  "name": "Cập nhật kịch bản"\n}',
       delete_automation: '{\n  "automation_id": "R-01"\n}',
@@ -224,11 +231,18 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
       if (simulateMcpFault) {
         throw new Error("ERR_CONNECTION_TIMEOUT: Mất kết nối đến ESP Gateway (Simulated Fault)");
       }
-      let parsedArgs = {};
+      let parsedArgs: Record<string, unknown> = {};
       try {
         parsedArgs = JSON.parse(mcpToolArgs);
       } catch (err) {
         throw new Error("Lỗi cú pháp JSON đối số!");
+      }
+
+      const selectedTool = mcpToolsList.find((tool) => tool.name === selectedMcpTool);
+      if (selectedTool?.dangerous && !window.confirm("Thao tác này có thể thay đổi thiết bị hoặc dữ liệu phần cứng. Bạn có xác nhận thực hiện?")) {
+        setMcpToolResult({ success: false, canceled: true, error: "Người dùng đã hủy thao tác nguy hiểm." });
+        setMcpExecuting(false);
+        return;
       }
 
       const res = await api.req("/api/iot/mcp/execute", {
@@ -637,30 +651,30 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
     : mcpStatus === "checking" ? "text-amber-300" : "text-slate-400";
 
   return (
-    <div className="theme-dark iot-smart-gateway bg-slate-950 text-slate-100 min-h-screen p-4 sm:p-6 font-sans select-none">
+    <div className="theme-light iot-smart-gateway min-w-0 max-w-full overflow-hidden bg-[#f7fbfa] text-slate-800 min-h-screen p-3 sm:p-5 font-sans select-none">
       {/* Enterprise Title & Connectivity HUD Indicators */}
-      <div className="flex min-w-0 flex-col xl:flex-row justify-between items-start xl:items-center bg-slate-900 p-3 sm:p-5 rounded-2xl border border-slate-800 shadow-xl gap-4">
+      <div className="flex min-w-0 flex-col xl:flex-row justify-between items-start xl:items-center bg-[#fffdfb] p-3 sm:p-5 rounded-2xl border border-[#d6e7e5] shadow-sm gap-4 text-[#123447]">
         <div>
           <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-indigo-500/10 text-indigo-400 rounded-xl border border-indigo-500/20">
+            <div className="p-2.5 bg-[#edf7f5] text-[#0f766e] rounded-xl border border-[#cfe3e1]">
               <Cpu className="w-7 h-7 animate-pulse" />
             </div>
             <div className="min-w-0 flex-1">
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white flex min-w-0 flex-wrap items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#123447] flex min-w-0 flex-wrap items-center gap-2">
                 Enterprise IoT Center
-                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 tracking-wider">
+                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#edf7f5] text-[#0f766e] border border-[#cfe3e1] tracking-wider">
                   ENTERPRISE EDITION
                 </span>
               </h1>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-[#5d7380] mt-0.5">
                 Nền tảng Quản trị Thiết bị vật lý, Chấm công FaceID, Camera AI, Giám sát phòng máy chủ & Văn phòng thông minh
               </p>
             </div>
           </div>
         </div>
 
-        <div id="iot-date-red-box" className="max-w-full min-w-0 border-2 border-red-500 bg-red-500/10 text-red-300 px-4 py-2.5 rounded-xl font-bold font-mono text-xs sm:text-sm shadow-md flex flex-wrap items-center gap-2 select-none">
-          <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse inline-block" />
+        <div id="iot-date-red-box" className="max-w-full min-w-0 border border-[#d6e7e5] bg-[#edf7f5] text-[#123447] px-4 py-2.5 rounded-xl font-bold font-mono text-xs sm:text-sm shadow-sm flex flex-wrap items-center gap-2 select-none">
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-300 animate-pulse inline-block" />
           <span className="min-w-0 break-words">
             {(() => {
               const daysVi = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"];
@@ -677,36 +691,36 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
 
         {/* Connectivity Status Badges */}
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-[11px] font-mono font-bold select-none">
-          <div className="flex items-center gap-2 bg-slate-950 px-3.5 py-1.5 rounded-xl border border-slate-800">
+          <div className="flex items-center gap-2 bg-white/90 px-3.5 py-1.5 rounded-xl border border-white/60 text-slate-700 shadow-sm">
             <ServerStateIndicator state={dashboardIndicators.gateway.connection} />
-            <span className="text-slate-400">GATEWAY:</span>
+            <span className="iot-status-label">GATEWAY:</span>
             <span className={getConnectionTextColor(dashboardIndicators.gateway.connection)}>{dashboardIndicators.gateway.label}</span>
           </div>
-          <div className="flex items-center gap-2 bg-slate-950 px-3.5 py-1.5 rounded-xl border border-slate-800">
+          <div className="flex items-center gap-2 bg-white/90 px-3.5 py-1.5 rounded-xl border border-white/60 text-slate-700 shadow-sm">
             <ServerStateIndicator state={dashboardIndicators.mqtt.connection} />
-            <span className="text-slate-400">MQTT BROKER:</span>
+            <span className="iot-status-label">MQTT BROKER:</span>
             <span className={getConnectionTextColor(dashboardIndicators.mqtt.connection)}>{dashboardIndicators.mqtt.label}</span>
           </div>
-          <div className="flex items-center gap-2 bg-slate-950 px-3.5 py-1.5 rounded-xl border border-slate-800">
+          <div className="flex items-center gap-2 bg-white/90 px-3.5 py-1.5 rounded-xl border border-white/60 text-slate-700 shadow-sm">
             <ServerStateIndicator state={dashboardIndicators.api.connection} />
-            <span className="text-slate-400">IOT API:</span>
+            <span className="iot-status-label">IOT API:</span>
             <span className={getConnectionTextColor(dashboardIndicators.api.connection)}>{dashboardIndicators.api.label}</span>
           </div>
-          <div className="flex items-center gap-2 bg-slate-950 px-3.5 py-1.5 rounded-xl border border-slate-800">
+          <div className="flex items-center gap-2 bg-white/90 px-3.5 py-1.5 rounded-xl border border-white/60 text-slate-700 shadow-sm">
             <ServerStateIndicator state={dashboardIndicators.database.connection} />
-            <span className="text-slate-400">DB:</span>
+            <span className="iot-status-label">DB:</span>
             <span className={getConnectionTextColor(dashboardIndicators.database.connection)}>{dashboardIndicators.database.label}</span>
           </div>
-          <div className="flex items-center gap-2 bg-slate-950 px-3.5 py-1.5 rounded-xl border border-slate-800">
+          <div className="flex items-center gap-2 bg-white/90 px-3.5 py-1.5 rounded-xl border border-white/60 text-slate-700 shadow-sm">
             <ServerStateIndicator state={dashboardIndicators.ai.connection} />
-            <span className="text-slate-400">AI ENGINE:</span>
+            <span className="iot-status-label">AI ENGINE:</span>
             <span className={getConnectionTextColor(dashboardIndicators.ai.connection)}>{dashboardIndicators.ai.label}</span>
           </div>
         </div>
       </div>
 
       {/* Primary Dashboard Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-800 my-6 py-1 select-none scrollbar-none">
+      <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[#d6e7e5] my-5 py-2 select-none scrollbar-none">
         <TabButton active={activeTab === "dashboard"} onClick={() => setActiveTab("dashboard")} icon={<LayoutDashboard />} label="Dashboard" />
         <TabButton active={activeTab === "devices"} onClick={() => setActiveTab("devices")} icon={<HardDrive />} label={`Thiết bị (${devices.length})`} />
         <TabButton active={activeTab === "mcp"} onClick={() => setActiveTab("mcp")} icon={<Cpu />} label="MCP & ESP Controller" />
@@ -748,7 +762,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
         {activeTab === "mcp" && (
           <div className="space-y-6">
             {/* Header info about MCP integration */}
-            <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xl">
+            <div className="bg-[#fffdfb] border border-[#d6e7e5] p-5 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm">
               <div>
                 <div className="flex items-center gap-2">
                   <span className="px-2.5 py-0.5 bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 text-[10px] font-extrabold rounded-md uppercase tracking-wider">
@@ -762,8 +776,8 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
                     {mcpStatusLabel}
                   </span>
                 </div>
-                <h3 className="font-bold text-white text-lg mt-1">Hệ thống IoT Agent - Quản lý Thiết bị ESP</h3>
-                <p className="text-xs text-slate-400 mt-1">
+                <h3 className="font-bold text-[#123447] text-lg mt-1">Hệ thống IoT Agent - Quản lý Thiết bị ESP</h3>
+                <p className="text-xs text-[#5d7380] mt-1">
                   MCP hoạt động như lớp trung gian bảo mật giữa AI Agent và phần cứng. Mọi thao tác đều được kiểm tra quyền thực tế (VIEW, CONTROL, CONFIG, ADMIN) và ghi Audit Log.
                 </p>
               </div>
@@ -784,6 +798,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
                   mqttConnected={mqttStatus === "connected"}
                   onDeviceChange={setSelectedMcpDevice}
                   onSetRelay={async (gpio, state) => {
+                    if (!window.confirm(`Xác nhận ${state === "ON" ? "bật" : "tắt"} relay tại chân GPIO ${gpio.pin}?`)) return;
                     try {
                       const res = await api.req("/api/iot/mcp/execute", {
                         method: "POST",
@@ -811,6 +826,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
                   onSubmit={async (event) => {
                     event.preventDefault();
                     if (!selectedMcpDevice) return;
+                    if (!window.confirm(`Xác nhận lưu cấu hình chân GPIO ${gpioForm.pin} vào thiết bị đã chọn?`)) return;
                     try {
                       const args = toGpioConfigurationArgs(selectedMcpDevice, gpioForm);
                       const res = await api.req("/api/iot/mcp/execute", {
@@ -896,11 +912,11 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
         )}
 
         {/* VIEW 7: API SIMULATOR TESTING TOOL */}
-        {activeTab === "tester" && (
+        {activeTab === "tester" && (iotSimulatorEnabled ? (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 select-none">
             {/* Simulation Attendance Packet Form */}
             <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl space-y-4">
-              <div className="flex items-center gap-2 text-indigo-400 font-bold border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2 text-indigo-700 font-bold border-b border-[#d6e7e5] pb-3">
                 <Camera className="w-5 h-5" />
                 <h4>Mô phỏng Quét FaceID / RFID (POST Packet)</h4>
               </div>
@@ -937,7 +953,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
                 </div>
 
                 <div>
-                  <label className="block text-slate-400 font-semibold mb-1.5">Tỷ lệ chính xác (% Match)</label>
+                  <label className="block text-slate-600 font-semibold mb-1.5">Tỷ lệ chính xác (% Match)</label>
                   <input
                     type="number"
                     step="0.1"
@@ -959,7 +975,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
 
             {/* Simulation Telemetry sensors */}
             <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl space-y-4">
-              <div className="flex items-center gap-2 text-amber-400 font-bold border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2 text-amber-700 font-bold border-b border-[#d6e7e5] pb-3">
                 <Sun className="w-5 h-5" />
                 <h4>Mô phỏng Gửi Dữ liệu cảm biến DHT22 (Telemetry POST)</h4>
               </div>
@@ -989,7 +1005,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-slate-400 font-semibold mb-1.5">Nhiệt độ phòng họp (°C)</label>
+                    <label className="block text-slate-600 font-semibold mb-1.5">Nhiệt độ phòng họp (°C)</label>
                     <input
                       type="number"
                       step="0.1"
@@ -999,7 +1015,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-400 font-semibold mb-1.5">Độ ẩm tương đối (%)</label>
+                    <label className="block text-slate-600 font-semibold mb-1.5">Độ ẩm tương đối (%)</label>
                     <input
                       type="number"
                       step="0.1"
@@ -1011,7 +1027,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
                 </div>
 
                 <div>
-                  <label className="block text-slate-400 font-semibold mb-1.5">Trạng thái thời tiết tổng hợp</label>
+                  <label className="block text-slate-600 font-semibold mb-1.5">Trạng thái thời tiết tổng hợp</label>
                   <input
                     type="text"
                     value={simWeather}
@@ -1029,22 +1045,26 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
                 </button>
 
                 {simStatusMsg && (
-                  <div className="p-3 bg-slate-950 text-emerald-400 font-mono text-xs rounded-xl border border-slate-800 leading-relaxed">
+                  <div className="p-3 bg-emerald-50 text-emerald-800 font-mono text-xs rounded-xl border border-emerald-200 leading-relaxed">
                     {simStatusMsg}
                   </div>
                 )}
               </div>
             </div>
           </div>
-        )}
+        ) : (
+          <div role="status" className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-800">
+            Công cụ mô phỏng IoT chỉ khả dụng trong môi trường <code className="font-mono">APP_MODE=simulation</code>. Dữ liệu chấm công và telemetry không được phép gửi giả lập trong môi trường hiện tại.
+          </div>
+        ))}
       </div>
 
       {/* MODAL: REGISTER/EDIT DEVICE */}
       {showAddModal && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4 select-none">
-          <div className="bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-800 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="font-bold text-white text-base">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-[#d6e7e5] space-y-4">
+            <div className="flex items-center justify-between border-b border-[#d6e7e5] pb-3">
+              <h3 className="font-bold text-[#123447] text-base">
                 {editingDevice ? `Chỉnh sửa Thiết bị IoT: ${editingDevice.id}` : "Đăng ký thiết bị IoT mới"}
               </h3>
               <button onClick={() => { setShowAddModal(false); setDeviceProvisioningKey(""); }} className="text-slate-400 hover:text-white">
@@ -1052,9 +1072,9 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
               </button>
             </div>
 
-            <form onSubmit={handleAddDevice} className="space-y-4 text-xs text-slate-300">
+            <form onSubmit={handleAddDevice} className="space-y-4 text-xs text-slate-700">
               <div>
-                <label className="block text-slate-400 font-semibold mb-1.5">ID thiết bị (Unique ID)</label>
+                <label className="block text-slate-600 font-semibold mb-1.5">ID thiết bị (Unique ID)</label>
                 <input
                   type="text"
                   placeholder="VD: DEV-ESP32-CAM-02"
@@ -1067,7 +1087,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
               </div>
 
               <div>
-                <label className="block text-slate-400 font-semibold mb-1.5">Tên thiết bị</label>
+                <label className="block text-slate-600 font-semibold mb-1.5">Tên thiết bị</label>
                 <input
                   type="text"
                   placeholder="VD: Cửa từ Phòng Hành chính"
@@ -1080,7 +1100,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-400 font-semibold mb-1.5">Loại phần cứng</label>
+                  <label className="block text-slate-600 font-semibold mb-1.5">Loại phần cứng</label>
                   <select
                     value={newDevice.device_type}
                     onChange={(e) => setNewDevice({ ...newDevice, device_type: e.target.value })}
@@ -1094,7 +1114,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
                 </div>
 
                 <div>
-                  <label className="block text-slate-400 font-semibold mb-1.5">Vị trí lắp đặt</label>
+                  <label className="block text-slate-600 font-semibold mb-1.5">Vị trí lắp đặt</label>
                   <input
                     type="text"
                     placeholder="VD: Tầng 3 Sảnh chính"
@@ -1106,7 +1126,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
               </div>
 
               <div>
-                <label className="block text-slate-400 font-semibold mb-1.5">Địa chỉ IP / MAC</label>
+                <label className="block text-slate-600 font-semibold mb-1.5">Địa chỉ IP / MAC</label>
                 <input
                   type="text"
                   placeholder="192.168.1.150"
@@ -1117,7 +1137,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
               </div>
 
               <div>
-                <label className="block text-slate-400 font-semibold mb-1.5">Khóa bảo mật API Key</label>
+                <label className="block text-slate-600 font-semibold mb-1.5">Khóa bảo mật API Key</label>
                 <input
                   type="text"
                   placeholder="Để trống để tạo khóa ngẫu nhiên an toàn"
@@ -1173,31 +1193,31 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
       {/* MODAL: RULE BUILDER */}
       {showRuleModal && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4 select-none">
-          <div className="bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-800 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="font-bold text-white text-base">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-[#d6e7e5] space-y-4">
+            <div className="flex items-center justify-between border-b border-[#d6e7e5] pb-3">
+              <h3 className="font-bold text-[#123447] text-base">
                 {editingRule ? `Chỉnh sửa kịch bản: ${editingRule.id}` : "Thêm kịch bản tự động mới"}
               </h3>
-              <button onClick={() => setShowRuleModal(false)} className="text-slate-400 hover:text-white">
+              <button onClick={() => setShowRuleModal(false)} className="text-slate-600 hover:text-[#123447]">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveRule} className="space-y-4 text-xs text-slate-300">
+            <form onSubmit={handleSaveRule} className="space-y-4 text-xs text-slate-700">
               <div className="grid grid-cols-3 gap-3">
                 <div className="col-span-1">
-                  <label className="block text-slate-400 font-semibold mb-1.5">Mã kịch bản</label>
+                  <label className="block text-slate-600 font-semibold mb-1.5">Mã kịch bản</label>
                   <input
                     type="text"
                     placeholder="VD: R-04"
                     value={ruleForm.id}
                     onChange={(e) => setRuleForm({ ...ruleForm, id: e.target.value })}
-                    className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-white font-mono"
+                    className="w-full p-3 bg-white border border-[#d6e7e5] rounded-xl text-[#123447] font-mono"
                     required
                   />
                 </div>
                 <div className="col-span-2">
-                  <label className="block text-slate-400 font-semibold mb-1.5">Tên kịch bản mô tả</label>
+                  <label className="block text-slate-600 font-semibold mb-1.5">Tên kịch bản mô tả</label>
                   <input
                     type="text"
                     placeholder="VD: Tự động bật quạt sảnh..."
@@ -1217,7 +1237,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-slate-400 font-semibold mb-1.5">Thiết bị cảm biến</label>
+                    <label className="block text-slate-600 font-semibold mb-1.5">Thiết bị cảm biến</label>
                     <select
                       value={ruleForm.triggerDevice}
                       onChange={(e) => setRuleForm({ ...ruleForm, triggerDevice: e.target.value })}
@@ -1232,7 +1252,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
                   </div>
 
                   <div>
-                    <label className="block text-slate-400 font-semibold mb-1.5">Thông số theo dõi</label>
+                    <label className="block text-slate-600 font-semibold mb-1.5">Thông số theo dõi</label>
                     <select
                       value={ruleForm.triggerParam}
                       onChange={(e) => setRuleForm({ ...ruleForm, triggerParam: e.target.value })}
@@ -1247,11 +1267,11 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
 
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block text-slate-400 font-semibold mb-1.5">Phép so sánh</label>
+                      <label className="block text-slate-600 font-semibold mb-1.5">Phép so sánh</label>
                       <select
                         value={ruleForm.operator}
                         onChange={(e) => setRuleForm({ ...ruleForm, operator: e.target.value as any })}
-                        className="w-full p-3 bg-slate-900 border border-slate-800 rounded-xl text-white font-bold"
+                        className="w-full p-3 bg-white border border-[#d6e7e5] rounded-xl text-[#123447] font-bold"
                       >
                         <option value=">">&gt;</option>
                         <option value="<">&lt;</option>
@@ -1260,13 +1280,13 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
                       </select>
                     </div>
                     <div>
-                      <label className="block text-slate-400 font-semibold mb-1.5">Giá trị ngưỡng</label>
+                      <label className="block text-slate-600 font-semibold mb-1.5">Giá trị ngưỡng</label>
                       <input
                         type="text"
                         placeholder="35"
                         value={ruleForm.triggerValue}
                         onChange={(e) => setRuleForm({ ...ruleForm, triggerValue: e.target.value })}
-                        className="w-full p-3 bg-slate-900 border border-slate-800 rounded-xl text-white font-mono"
+                        className="w-full p-3 bg-white border border-[#d6e7e5] rounded-xl text-[#123447] font-mono"
                         required
                       />
                     </div>
@@ -1282,7 +1302,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-slate-400 font-semibold mb-1.5">Thiết bị chấp hành</label>
+                    <label className="block text-slate-600 font-semibold mb-1.5">Thiết bị chấp hành</label>
                     <select
                       value={ruleForm.actionDevice}
                       onChange={(e) => setRuleForm({ ...ruleForm, actionDevice: e.target.value })}
@@ -1295,7 +1315,7 @@ export const IotSmartGateway: React.FC<{ language: "vi" | "en" }> = ({ language 
                   </div>
 
                   <div>
-                    <label className="block text-slate-400 font-semibold mb-1.5">Lệnh điều khiển gửi đi</label>
+                    <label className="block text-slate-600 font-semibold mb-1.5">Lệnh điều khiển gửi đi</label>
                     <input
                       type="text"
                       placeholder="VD: POWER_OFF, FAN_ON_100%, PLAY_ALARM"
@@ -1356,8 +1376,8 @@ const TabButton: React.FC<TabButtonProps> = ({ active, onClick, icon, label }) =
     onClick={onClick}
     className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition whitespace-nowrap border ${
       active
-        ? "bg-indigo-600 text-white border-indigo-500 shadow-md"
-        : "bg-slate-900/60 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700"
+        ? "bg-[#0f766e] text-white border-[#0d625b] shadow-md"
+        : "bg-white/90 text-[#0f766e] border-[#cfe3e1] hover:bg-[#edf7f5] hover:border-[#9dcfc7]"
     }`}
   >
     {React.cloneElement(icon as React.ReactElement, { className: "w-4 h-4" })}

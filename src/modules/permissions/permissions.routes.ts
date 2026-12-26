@@ -1,10 +1,39 @@
 import { Router } from "express";
 import { auth, requireRoles } from "../../middleware/auth";
 import db from "../../db/database";
-import { logAction } from "../../utils/logger";
 import { mapRoleToDb } from "../../utils/role";
 
 const router = Router();
+const DEPARTMENT_PERMISSION_KEY = "department_permissions_v1";
+const DEPARTMENT_KEYS = new Set([
+  "ban_giam_doc", "phong_van_hanh", "hanh_chinh_nhan_su", "ke_toan_tai_chinh",
+  "phong_nghiep_vu", "kinh_doanh_cskh", "cong_nghe_thong_tin",
+]);
+const MODULE_PERMISSION_KEYS = new Set([
+  "litigation", "advisory", "external_rep", "in_house", "arbitration",
+  "reports_finance", "expense_approvals", "user_management", "hr_recruitment", "news_editor",
+]);
+
+function validateDepartmentPermissions(value: unknown): Record<string, { label: string; permissions: Record<string, boolean> }> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const normalized: Record<string, { label: string; permissions: Record<string, boolean> }> = {};
+  for (const departmentKey of Object.keys(value as Record<string, unknown>)) {
+    if (!DEPARTMENT_KEYS.has(departmentKey)) return null;
+    const department = (value as Record<string, any>)[departmentKey];
+    if (!department || typeof department !== "object" || typeof department.label !== "string") return null;
+    if (!department.permissions || typeof department.permissions !== "object" || Array.isArray(department.permissions)) return null;
+    const permissions: Record<string, boolean> = {};
+    for (const [moduleKey, enabled] of Object.entries(department.permissions)) {
+      if (!MODULE_PERMISSION_KEYS.has(moduleKey) || typeof enabled !== "boolean") return null;
+      permissions[moduleKey] = enabled;
+    }
+    if (departmentKey === "ban_giam_doc") {
+      for (const moduleKey of MODULE_PERMISSION_KEYS) permissions[moduleKey] = true;
+    }
+    normalized[departmentKey] = { label: department.label.slice(0, 100), permissions };
+  }
+  return normalized;
+}
 
 // Lấy danh sách phân quyền (cho Admin)
 router.get("/permissions", requireRoles("admin", "director"), (req: any, res: any) => {
@@ -49,7 +78,8 @@ router.get("/permissions", requireRoles("admin", "director"), (req: any, res: an
 router.put("/permissions", requireRoles("admin", "director"), (req: any, res: any) => {
   try {
     // Chỉ admin và director mới có quyền thực sự sửa
-    const userRole = mapRoleToDb(req.session?.user?.role);
+    const actor = req.user || req.session?.user;
+    const userRole = mapRoleToDb(actor?.role);
     if (userRole !== 'admin' && userRole !== 'director') {
       return res.status(403).json({ error: "Access denied" });
     }
@@ -95,7 +125,6 @@ router.put("/permissions", requireRoles("admin", "director"), (req: any, res: an
       }
     })();
     
-    logAction(req.session.user, "UPDATE_PERMISSIONS");
     try {
       const io = req.app.get("io");
       if (io) io.emit("permissions_updated");
@@ -107,9 +136,41 @@ router.put("/permissions", requireRoles("admin", "director"), (req: any, res: an
 });
 
 // Lấy phân quyền của người dùng hiện tại (cái này trả về ở auth/me luôn là tốt nhất, nhưng có thể gọi thêm)
+router.get("/department-permissions", requireRoles("admin", "director"), (_req: any, res: any) => {
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = ?").get(DEPARTMENT_PERMISSION_KEY) as { value?: string } | undefined;
+    if (!row?.value) return res.json({ success: true, permissions: null });
+    const parsed = JSON.parse(row.value);
+    const permissions = validateDepartmentPermissions(parsed);
+    if (!permissions) return res.status(500).json({ success: false, error: "Ma trận phân quyền phòng ban lưu trữ không hợp lệ." });
+    res.json({ success: true, permissions });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error?.message || "Không thể tải ma trận phân quyền phòng ban." });
+  }
+});
+
+router.put("/department-permissions", requireRoles("admin", "director"), (req: any, res: any) => {
+  const actor = req.user || req.session?.user;
+  const userRole = mapRoleToDb(actor?.role);
+  if (userRole !== "admin" && userRole !== "director") {
+    return res.status(403).json({ success: false, error: "Access denied" });
+  }
+  const permissions = validateDepartmentPermissions(req.body?.permissions);
+  if (!permissions) {
+    return res.status(422).json({ success: false, error: "Ma trận phân quyền phòng ban không hợp lệ." });
+  }
+  try {
+    db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(DEPARTMENT_PERMISSION_KEY, JSON.stringify(permissions));
+    res.json({ success: true, permissions });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error?.message || "Không thể lưu ma trận phân quyền phòng ban." });
+  }
+});
+
 router.get("/permissions/me", auth, (req: any, res: any) => {
   try {
-    const role = req.session?.user?.role;
+    const role = (req.user || req.session?.user)?.role;
     if (!role) return res.json({});
     
     const mappedRole = mapRoleToDb(role);

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../testUtils/testClock";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, mkdirSync, existsSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -16,12 +17,34 @@ const [{ default: db }, { SystemDataAccess }, { TrashService }] = await Promise.
   import("./trash.service")
 ]);
 
+test("empty trash tolerates malformed canonical JSON without deleting it", async () => {
+  const malformedId = `trash-malformed-${testNow()}`;
+
+  try {
+    db.prepare("INSERT INTO erp_records (id, data) VALUES (?, ?)").run(
+      malformedId,
+      "not-json"
+    );
+
+    await assert.doesNotReject(() => TrashService.emptyTrash("trash-test"));
+
+    const row = db.prepare(
+      "SELECT id, data FROM erp_records WHERE id = ?"
+    ).get(malformedId) as any;
+
+    assert.ok(row, "malformed record must not be accidentally deleted");
+    assert.equal(row.data, "not-json");
+  } finally {
+    db.prepare("DELETE FROM erp_records WHERE id = ?").run(malformedId);
+  }
+});
+
 test("trash restore preserves attachments and empty trash removes every local source", async () => {
-  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const suffix = `${testNow()}-${Math.random().toString(16).slice(2)}`;
   const caseId = `trash-test-${suffix}`;
   const fileId = `trash-file-${suffix}`;
   const orphanFileId = `trash-orphan-file-${suffix}`;
-  const channelId = Math.floor(Date.now() % 1_000_000_000);
+  const channelId = Math.floor(testNow() % 1_000_000_000);
   const uploadRoot = path.join(isolatedRoot, "uploads");
   const filePath = path.join(uploadRoot, `${fileId}.txt`);
   const orphanFilePath = path.join(uploadRoot, `${orphanFileId}.txt`);
@@ -98,7 +121,7 @@ test("trash restore preserves attachments and empty trash removes every local so
 });
 
 test("soft delete hides every stored record copy with the same system ID", async () => {
-  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const suffix = `${testNow()}-${Math.random().toString(16).slice(2)}`;
   const systemId = `SYS-${suffix}`;
   const primaryId = `HS-${suffix}`;
   const duplicateId = `legacy-${suffix}`;
@@ -135,7 +158,7 @@ test("soft delete hides every stored record copy with the same system ID", async
 });
 
 test("restoring a system ID reactivates every stored record copy", async () => {
-  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const suffix = `${testNow()}-${Math.random().toString(16).slice(2)}`;
   const systemId = `SYS-${suffix}`;
   const primaryId = `HS-${suffix}`;
   const duplicateId = `legacy-${suffix}`;
@@ -166,7 +189,7 @@ test("restoring a system ID reactivates every stored record copy", async () => {
 });
 
 test("permanent delete resolves a changed trash-row ID through immutable systemId", async () => {
-  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const suffix = `${testNow()}-${Math.random().toString(16).slice(2)}`;
   const systemId = `SYS-${suffix}`;
   const caseCode = `HS-${suffix}`;
   const record = {
@@ -224,7 +247,7 @@ test("permanent delete resolves a changed trash-row ID through immutable systemI
 });
 
 test("restore resolves a changed trash-row ID through the immutable systemId", async () => {
-  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const suffix = `${testNow()}-${Math.random().toString(16).slice(2)}`;
   const systemId = `SYS-${suffix}`;
   const caseCode = `HS-${suffix}`;
   const record = {
@@ -266,7 +289,7 @@ test("restore resolves a changed trash-row ID through the immutable systemId", a
 });
 
 test("restore does not create synthetic case IDs for a numeric systemId", async () => {
-  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const suffix = `${testNow()}-${Math.random().toString(16).slice(2)}`;
   const systemId = `001${suffix.replace(/\D/g, "").slice(-6)}`;
   const caseCode = `DN-${suffix}`;
   const record = {
@@ -306,7 +329,7 @@ test("restore does not create synthetic case IDs for a numeric systemId", async 
 });
 
 test("trash backfill does not duplicate a case already tracked by a legacy row ID", async () => {
-  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const suffix = `${testNow()}-${Math.random().toString(16).slice(2)}`;
   const caseId = `HS-${suffix}`;
   const systemId = `SYS-${suffix}`;
   const legacyRowId = `legacy-row-${suffix}`;
@@ -341,7 +364,7 @@ test("trash backfill does not duplicate a case already tracked by a legacy row I
 });
 
 test("automatic expiry purge removes case attachments and extracted text", async () => {
-  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const suffix = `${testNow()}-${Math.random().toString(16).slice(2)}`;
   const caseId = `expired-case-${suffix}`;
   const fileId = `expired-file-${suffix}`;
   const uploadRoot = path.join(isolatedRoot, "expired-uploads");
@@ -350,7 +373,7 @@ test("automatic expiry purge removes case attachments and extracted text", async
   writeFileSync(filePath, "expired attachment");
   process.env.UPLOAD_DIR = uploadRoot;
 
-  const expiredAt = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000).toISOString();
+  const expiredAt = new Date(testNow() - 31 * 24 * 60 * 60 * 1000).toISOString();
   const record = {
     id: caseId,
     systemId: caseId,
@@ -382,7 +405,7 @@ test("automatic expiry purge removes case attachments and extracted text", async
 });
 
 test("permanent delete removes active legacy copies sharing a trashed system ID", async () => {
-  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const suffix = `${testNow()}-${Math.random().toString(16).slice(2)}`;
   const systemId = `SYS-${suffix}`;
   const primaryId = `HS-${suffix}`;
   const activeCopyId = `legacy-${suffix}`;
@@ -426,7 +449,7 @@ test("permanent delete removes active legacy copies sharing a trashed system ID"
 });
 
 test("permanent case deletion removes linked payment records and QR tokens only", async () => {
-  const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const suffix = `${testNow()}-${Math.random().toString(16).slice(2)}`;
   const caseId = `purge-case-${suffix}`;
   const unrelatedCaseId = `keep-case-${suffix}`;
   const paymentId = `payment-${suffix}`;

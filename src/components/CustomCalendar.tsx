@@ -490,12 +490,12 @@ export default function CustomCalendar({
     setDateError(false);
     setCaseLinkError("");
     const now = new Date();
-    const oneHourLater = new Date(Date.now() + 60 * 60 * 1000);
+    const oneHourLater = new Date(now.getTime() + 60 * 60 * 1000);
     setFormData({
       title: "",
       startDate: format(now, "yyyy-MM-dd"),
       startTime: format(now, "HH:mm"),
-      endDate: format(now, "yyyy-MM-dd"),
+      endDate: format(oneHourLater, "yyyy-MM-dd"),
       endTime: format(oneHourLater, "HH:mm"),
       allDay: false,
       type: "meeting",

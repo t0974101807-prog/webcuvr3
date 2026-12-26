@@ -6,6 +6,7 @@ import {
   Sparkles, Download, RefreshCw, Send, AlertTriangle, Clock, MapPin,
   FileText, Search, Plus, Trash2, Eye, ShieldCheck, DollarSign,
   TrendingDown, Star, BarChart3, Activity, PieChart as PieIcon, LineChart as LineIcon,
+  ChevronDown,
   Bell, Mail, Pin, Check, CheckCircle2, XCircle, Share2, Globe, Layers, Link2,
   Settings2, ExternalLink, Cpu, Zap, Database, Sliders, MessageSquare, PhoneCall,
   FileCheck2, UserCheck, History, X, Maximize2, Minimize2, Brain
@@ -1399,13 +1400,13 @@ export default function ExecutiveDashboard({
   ];
 
   return (
-    <div id="executive_dashboard_container" className="flex flex-col lg:flex-row lg:h-[calc(100vh-190px)] lg:min-h-0 min-h-[calc(100vh-120px)] bg-slate-50 text-slate-800 rounded-3xl overflow-hidden shadow-xl border border-slate-200 font-sans">
+    <div id="executive_dashboard_container" className="executive-dashboard flex flex-col lg:flex-row lg:h-[calc(100vh-190px)] lg:min-h-0 min-h-[calc(100vh-120px)] bg-slate-50 text-slate-800 rounded-3xl overflow-hidden shadow-xl border border-slate-200 font-sans">
       
       {/* Sub-Sidebar Navigation for Executive Dashboard */}
       <div id="exec_sub_sidebar" className="w-full lg:w-64 bg-slate-100/90 border-r border-slate-200 p-5 flex flex-col gap-6 shrink-0 lg:h-full lg:overflow-y-auto">
         <div>
           <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-gradient-to-tr from-amber-500 to-amber-600 rounded-xl text-slate-950 shadow-lg shadow-amber-500/20">
+            <div className="p-2 bg-[#01434e] rounded-xl text-white shadow-lg shadow-[#01434e]/20">
               <Activity size={20} />
             </div>
             <div>
@@ -1426,9 +1427,9 @@ export default function ExecutiveDashboard({
               <button
                 key={m.id}
                 onClick={() => setActiveSubModule(m.id)}
-                className={`w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left text-xs font-bold transition-all duration-300 group relative ${
+                className={`exec-subnav-item w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-left text-xs font-bold transition-all duration-300 group relative ${
                   isActive
-                    ? "bg-amber-100/60 text-amber-800 border border-amber-200/80 shadow-sm"
+                    ? "exec-subnav-item--active"
                     : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/50 border border-transparent"
                 }`}
               >
@@ -1436,13 +1437,13 @@ export default function ExecutiveDashboard({
                   <span className="absolute left-0 top-1/4 bottom-1/4 w-1 bg-amber-500 rounded-r" />
                 )}
                 <div className="flex items-center gap-3">
-                  <span className={`${isActive ? "text-amber-400" : "text-slate-400 group-hover:text-slate-600"}`}>
+                  <span className={`exec-subnav-icon ${isActive ? "exec-subnav-icon--active" : "text-slate-400 group-hover:text-slate-600"}`}>
                     {m.icon}
                   </span>
                   <span>{m.label}</span>
                 </div>
                 {m.badge && (
-                  <span className="bg-amber-500/10 border border-amber-500/30 text-[9px] px-1.5 py-0.5 rounded-md text-amber-400 font-mono font-black uppercase">
+                  <span className={`exec-subnav-badge text-[9px] px-1.5 py-0.5 rounded-md font-mono font-black uppercase ${isActive ? "exec-subnav-badge--active" : ""}`}>
                     {m.badge}
                   </span>
                 )}
@@ -1466,60 +1467,69 @@ export default function ExecutiveDashboard({
             {/* Branch Filter */}
             <div className="flex flex-col gap-1">
               <label className="font-serif text-[10px] uppercase font-bold tracking-widest text-slate-500">Chi nhánh</label>
-              <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700">
+              <div className="exec-filter flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-bold">
                 <MapPin size={12} className="text-amber-500" />
-                <select
-                  value={filterBranch}
-                  onChange={(e) => setFilterBranch(e.target.value)}
-                  className="bg-transparent focus:outline-none cursor-pointer text-xs font-bold text-slate-700"
-                >
-                  <option value="All">Tất cả chi nhánh</option>
-                  {officesList.map((off) => {
-                    const val = off.short_name || off.name;
-                    return (
-                      <option key={off.id} value={val}>
-                        {off.name || off.short_name}
-                      </option>
-                    );
-                  })}
-                </select>
+                <div className="exec-filter-select-wrap">
+                  <select
+                    value={filterBranch}
+                    onChange={(e) => setFilterBranch(e.target.value)}
+                    className="exec-filter-select text-xs font-bold"
+                  >
+                    <option value="All">Tất cả chi nhánh</option>
+                    {officesList.map((off) => {
+                      const val = off.short_name || off.name;
+                      return (
+                        <option key={off.id} value={val}>
+                          {off.name || off.short_name}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <ChevronDown size={13} aria-hidden="true" />
+                </div>
               </div>
             </div>
 
             {/* Time Filter */}
             <div className="flex flex-col gap-1">
               <label className="font-serif text-[10px] uppercase font-bold tracking-widest text-slate-500">Kỳ báo cáo</label>
-              <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700">
+              <div className="exec-filter flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-bold">
                 <Clock size={12} className="text-amber-500" />
-                <select
-                  value={filterTime}
-                  onChange={(e) => setFilterTime(e.target.value)}
-                  className="bg-transparent focus:outline-none cursor-pointer text-xs"
-                >
-                  <option value="Month">Tháng này</option>
-                  <option value="Quarter">Quý này</option>
-                  <option value="Year">Năm 2026 (Năm nay)</option>
-                </select>
+                <div className="exec-filter-select-wrap">
+                  <select
+                    value={filterTime}
+                    onChange={(e) => setFilterTime(e.target.value)}
+                    className="exec-filter-select text-xs"
+                  >
+                    <option value="Month">Tháng này</option>
+                    <option value="Quarter">Quý này</option>
+                    <option value="Year">Năm 2026 (Năm nay)</option>
+                  </select>
+                  <ChevronDown size={13} aria-hidden="true" />
+                </div>
               </div>
             </div>
 
             {/* Domain Filter */}
             <div className="flex flex-col gap-1">
               <label className="font-serif text-[10px] uppercase font-bold tracking-widest text-slate-500">Lĩnh vực nghiệp vụ</label>
-              <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700">
+              <div className="exec-filter flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-bold">
                 <Filter size={12} className="text-amber-500" />
-                <select
-                  value={filterDomain}
-                  onChange={(e) => setFilterDomain(e.target.value)}
-                  className="bg-transparent focus:outline-none cursor-pointer text-xs font-bold text-slate-700"
-                >
-                  <option value="All">Tất cả lĩnh vực</option>
-                  {systemDomains.map((domain) => (
-                    <option key={domain} value={domain}>
-                      {domain}
-                    </option>
-                  ))}
-                </select>
+                <div className="exec-filter-select-wrap">
+                  <select
+                    value={filterDomain}
+                    onChange={(e) => setFilterDomain(e.target.value)}
+                    className="exec-filter-select text-xs font-bold"
+                  >
+                    <option value="All">Tất cả lĩnh vực</option>
+                    {systemDomains.map((domain) => (
+                      <option key={domain} value={domain}>
+                        {domain}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={13} aria-hidden="true" />
+                </div>
               </div>
             </div>
           </div>
@@ -1581,11 +1591,11 @@ export default function ExecutiveDashboard({
                         <TrendingUp size={120} />
                       </div>
                       <p className="font-serif text-[10px] font-extrabold text-slate-500 uppercase tracking-widest">Tổng Doanh Thu</p>
-                      <div className="flex items-baseline gap-2 mt-2">
-                        <h2 className="text-2xl font-black text-amber-600 tracking-tight font-mono">
+                      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0 mt-2">
+                        <h2 className="text-xl font-black text-amber-600 tracking-tight font-mono">
                           {computedData.totalRevenue.toLocaleString("vi-VN")}
                         </h2>
-                        <span className="text-[10px] text-slate-500 font-bold">VNĐ</span>
+                        <span className="whitespace-nowrap text-[10px] text-slate-500 font-bold">VNĐ</span>
                       </div>
                       <p className="text-[10px] text-slate-500 font-bold flex items-center gap-1 mt-1">
                         <Database size={12} /> Tổng hợp từ dữ liệu tài chính thực tế
@@ -1629,11 +1639,11 @@ export default function ExecutiveDashboard({
                         <Landmark size={120} />
                       </div>
                       <p className="font-serif text-[10px] font-extrabold text-slate-500 uppercase tracking-widest">Nợ Đọng / Thu Hồi Phí</p>
-                      <div className="flex items-baseline gap-2 mt-2">
-                        <h2 className="text-2xl font-black text-rose-600 tracking-tight font-mono">
+                      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0 mt-2">
+                        <h2 className="text-xl font-black text-rose-600 tracking-tight font-mono">
                           {computedData.totalDebt.toLocaleString("vi-VN")}
                         </h2>
-                        <span className="text-[10px] text-slate-500 font-bold">VNĐ</span>
+                        <span className="whitespace-nowrap text-[10px] text-slate-500 font-bold">VNĐ</span>
                       </div>
                       <p className="text-[10px] text-rose-400 font-bold flex items-center gap-1 mt-1">
                         <AlertTriangle size={12} /> Cần đôn đốc nhắc nợ
@@ -1659,15 +1669,15 @@ export default function ExecutiveDashboard({
                           <AreaChart data={computedData.monthlyRevenue}>
                             <defs>
                               <linearGradient id="colorRev" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.2}/>
-                                <stop offset="95%" stopColor="#f59e0b" stopOpacity={0}/>
+                                <stop offset="5%" stopColor="#01434e" stopOpacity={0.2}/>
+                                <stop offset="95%" stopColor="#01434e" stopOpacity={0}/>
                               </linearGradient>
                             </defs>
                             <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                             <XAxis dataKey="name" stroke="#64748b" fontSize={10} />
                             <YAxis stroke="#64748b" fontSize={10} />
                             <Tooltip contentStyle={{ backgroundColor: "#020617", borderColor: "#334155" }} />
-                            <Area type="monotone" dataKey="Doanh thu" stroke="#f59e0b" strokeWidth={2} fillOpacity={1} fill="url(#colorRev)" />
+                            <Area type="monotone" dataKey="Doanh thu" stroke="#01434e" strokeWidth={2} fillOpacity={1} fill="url(#colorRev)" />
                             <Area type="monotone" dataKey="Chi phí" stroke="#64748b" strokeWidth={1} fillOpacity={0} />
                           </AreaChart>
                         </ResponsiveContainer>
@@ -1689,7 +1699,7 @@ export default function ExecutiveDashboard({
                               dataKey="value"
                             >
                               {computedData.categoryDistribution.map((entry, index) => (
-                                <Cell key={`cell-${index}`} fill={["#f59e0b", "#10b981", "#3b82f6", "#ef4444", "#8b5cf6"][index % 5]} />
+                                <Cell key={`cell-${index}`} fill={["#01434e", "#10b981", "#3b82f6", "#ef4444", "#64748b"][index % 5]} />
                               ))}
                             </Pie>
                             <Tooltip contentStyle={{ backgroundColor: "#020617", borderColor: "#334155" }} />
@@ -1699,7 +1709,7 @@ export default function ExecutiveDashboard({
                       <div className="grid grid-cols-2 gap-2 mt-2">
                         {computedData.categoryDistribution.slice(0, 4).map((item, index) => (
                           <div key={item.name} className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400">
-                            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: ["#f59e0b", "#10b981", "#3b82f6", "#ef4444", "#8b5cf6"][index % 5] }} />
+                            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: ["#01434e", "#10b981", "#3b82f6", "#ef4444", "#64748b"][index % 5] }} />
                             <span className="truncate">{item.name} ({item.value})</span>
                           </div>
                         ))}
@@ -1727,9 +1737,9 @@ export default function ExecutiveDashboard({
                             <XAxis type="number" stroke="#64748b" fontSize={10} />
                             <YAxis dataKey="name" type="category" stroke="#64748b" fontSize={10} width={100} />
                             <Tooltip contentStyle={{ backgroundColor: "#020617", borderColor: "#334155", color: "#fff" }} />
-                            <Bar dataKey="value" fill="#f59e0b" radius={[0, 4, 4, 0]}>
+                            <Bar dataKey="value" fill="#01434e" radius={[0, 4, 4, 0]}>
                               {computedData.statusDistribution.map((entry, index) => (
-                                <Cell key={`cell-${index}`} fill={["#10b981", "#3b82f6", "#f59e0b", "#ef4444", "#8b5cf6"][index % 5]} />
+                                <Cell key={`cell-${index}`} fill={["#10b981", "#3b82f6", "#01434e", "#ef4444", "#64748b"][index % 5]} />
                               ))}
                             </Bar>
                           </BarChart>
@@ -1981,7 +1991,7 @@ export default function ExecutiveDashboard({
                             showToast(`✅ Đã phê duyệt hàng loạt ${pendingCount} hồ sơ chờ kiểm duyệt!`);
                           }
                         }}
-                        className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs rounded-xl shadow-lg shadow-amber-500/20 flex items-center gap-1.5 transition-all cursor-pointer"
+                        className="px-4 py-2 bg-[#01434e] hover:bg-[#0d5b66] text-white font-black text-xs rounded-xl shadow-lg shadow-[#01434e]/20 flex items-center gap-1.5 transition-all cursor-pointer"
                       >
                         <ShieldCheck size={16} /> Phê Duyệt Hàng Loạt ({moderationItems.filter(i => i.status === 'pending').length})
                       </button>
@@ -2018,13 +2028,13 @@ export default function ExecutiveDashboard({
 
                     <div className="bg-white dark:bg-slate-900/85 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl text-slate-900 dark:text-white shadow-sm dark:shadow-lg relative overflow-hidden">
                       <div className="flex justify-between items-start">
-                        <span className="text-[10px] font-bold text-orange-600 dark:text-orange-400 uppercase tracking-wider font-mono">Yêu cầu sửa đổi</span>
-                        <span className="p-1.5 bg-orange-500/10 text-orange-500 dark:text-orange-400 rounded-lg"><FileText size={14} /></span>
+                        <span className="text-[10px] font-bold text-[#01434e] dark:text-[#71c6ce] uppercase tracking-wider font-mono">Yêu cầu sửa đổi</span>
+                        <span className="p-1.5 bg-[#01434e]/10 text-[#01434e] dark:text-[#71c6ce] rounded-lg"><FileText size={14} /></span>
                       </div>
                       <p className="text-2xl font-black text-slate-900 dark:text-white font-mono mt-2">
                         {moderationItems.filter(i => i.status === 'needs_revision').length} <span className="text-xs text-slate-500 dark:text-slate-400 font-normal">hồ sơ</span>
                       </p>
-                      <span className="text-[10px] text-orange-600 dark:text-orange-400 font-medium flex items-center gap-1 mt-1">
+                      <span className="text-[10px] text-[#01434e] dark:text-[#71c6ce] font-medium flex items-center gap-1 mt-1">
                         Đang phản hồi ý kiến
                       </span>
                     </div>
@@ -2092,7 +2102,7 @@ export default function ExecutiveDashboard({
                           const statusColors: Record<string, { bg: string; text: string; border: string; label: string }> = {
                             pending: { bg: "bg-amber-50 dark:bg-amber-950/20", text: "text-amber-700 dark:text-amber-400", border: "border-amber-200 dark:border-amber-900/30", label: "⏳ Chờ kiểm duyệt" },
                             approved: { bg: "bg-emerald-50 dark:bg-emerald-950/20", text: "text-emerald-700 dark:text-emerald-400", border: "border-emerald-200 dark:border-emerald-900/30", label: "✅ Đã phê duyệt" },
-                            needs_revision: { bg: "bg-orange-50 dark:bg-orange-950/20", text: "text-orange-700 dark:text-orange-400", border: "border-orange-200 dark:border-orange-900/30", label: "✍️ Yêu cầu sửa đổi" },
+                            needs_revision: { bg: "bg-[#eef5f4] dark:bg-[#71c6ce]/10", text: "text-[#01434e] dark:text-[#71c6ce]", border: "border-[#d8e7e4] dark:border-[#71c6ce]/30", label: "✍️ Yêu cầu sửa đổi" },
                             rejected: { bg: "bg-rose-50 dark:bg-rose-950/20", text: "text-rose-700 dark:text-rose-400", border: "border-rose-200 dark:border-rose-900/30", label: "❌ Đã từ chối" }
                           };
                           const st = statusColors[item.status] || statusColors.pending;
@@ -2379,8 +2389,8 @@ export default function ExecutiveDashboard({
                                           <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
                                         </linearGradient>
                                         <linearGradient id="pbiFee" x1="0" y1="0" x2="0" y2="1">
-                                          <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.4}/>
-                                          <stop offset="95%" stopColor="#f59e0b" stopOpacity={0}/>
+                                          <stop offset="5%" stopColor="#01434e" stopOpacity={0.4}/>
+                                          <stop offset="95%" stopColor="#01434e" stopOpacity={0}/>
                                         </linearGradient>
                                       </defs>
                                       <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
@@ -2388,7 +2398,7 @@ export default function ExecutiveDashboard({
                                       <YAxis stroke="#64748b" />
                                       <Tooltip contentStyle={{ backgroundColor: "#0f172a", borderColor: "#334155", color: "#fff" }} />
                                       <Area type="monotone" dataKey="win" stroke="#10b981" fillOpacity={1} fill="url(#pbiWin)" name="Tỷ lệ thắng (%)" />
-                                      <Area type="monotone" dataKey="fee" stroke="#f59e0b" fillOpacity={1} fill="url(#pbiFee)" name="Phí thu hồi (Triệu)" />
+                                      <Area type="monotone" dataKey="fee" stroke="#01434e" fillOpacity={1} fill="url(#pbiFee)" name="Phí thu hồi (Triệu)" />
                                     </AreaChart>
                                   </ResponsiveContainer>
                                 </div>
@@ -2490,7 +2500,7 @@ export default function ExecutiveDashboard({
                             <YAxis yAxisId="left" stroke="#64748b" />
                             <YAxis yAxisId="right" orientation="right" stroke="#10b981" />
                             <Tooltip contentStyle={{ backgroundColor: "#020617", borderColor: "#334155" }} />
-                            <Bar yAxisId="left" dataKey="Tần suất" fill="#f59e0b" barSize={30} />
+                            <Bar yAxisId="left" dataKey="Tần suất" fill="#01434e" barSize={30} />
                             <Line yAxisId="right" type="monotone" dataKey="Lũy kế" stroke="#10b981" strokeWidth={2} />
                           </ComposedChart>
                         </ResponsiveContainer>
@@ -2513,7 +2523,7 @@ export default function ExecutiveDashboard({
                             <YAxis stroke="#64748b" />
                             <Tooltip contentStyle={{ backgroundColor: "#020617", borderColor: "#334155" }} />
                             <Line type="monotone" dataKey="Thực tế" stroke="#3b82f6" strokeWidth={3} />
-                            <Line type="monotone" dataKey="Dự báo" stroke="#f59e0b" strokeDasharray="5 5" strokeWidth={3} />
+                            <Line type="monotone" dataKey="Dự báo" stroke="#01434e" strokeDasharray="5 5" strokeWidth={3} />
                           </LineChart>
                         </ResponsiveContainer>
                       </div>

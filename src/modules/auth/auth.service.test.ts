@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -39,7 +40,7 @@ test("returns no user for an empty login identifier", () => {
 });
 
 test("records failed logins from the latest database state instead of a stale user snapshot", () => {
-  const username = `concurrent-login-failures-${Date.now()}`;
+  const username = `concurrent-login-failures-${testNow()}`;
   const userId = Number(db.prepare(`
     INSERT INTO users (username, password, name, role, login_failures)
     VALUES (?, ?, ?, ?, 0)
@@ -56,7 +57,7 @@ test("records failed logins from the latest database state instead of a stale us
 });
 
 test("finds a user by email as well as username and phone", () => {
-  const username = `email-login-${Date.now()}`;
+  const username = `email-login-${testNow()}`;
   db.prepare(`INSERT INTO users (username, password, name, role, email, phone) VALUES (?, ?, ?, ?, ?, ?)`)
     .run(username, "hashed-password", "Email Login User", "staff", "email-login@example.com", "+84123456789");
 
@@ -68,7 +69,7 @@ test("finds a user by email as well as username and phone", () => {
 });
 
 test("keeps existing device registrations while adding a new device", () => {
-  const username = `device-login-${Date.now()}`;
+  const username = `device-login-${testNow()}`;
   const row = db.prepare(`INSERT INTO users (username, password, name, role, known_devices) VALUES (?, ?, ?, ?, ?)`)
     .run(username, "hashed-password", "Device Login User", "staff", JSON.stringify(["device-a", "device-b"]));
 
@@ -79,7 +80,7 @@ test("keeps existing device registrations while adding a new device", () => {
 });
 
 test("ignores blank device identifiers without rewriting known devices", () => {
-  const username = `blank-device-login-${Date.now()}`;
+  const username = `blank-device-login-${testNow()}`;
   const initialDevices = ["device-a", "device-b"];
   const userId = Number(db.prepare(`
     INSERT INTO users (username, password, name, role, known_devices)
@@ -95,7 +96,7 @@ test("ignores blank device identifiers without rewriting known devices", () => {
 });
 
 test("migrates legacy plaintext passwords to bcrypt during login", () => {
-  const username = `legacy-login-${Date.now()}`;
+  const username = `legacy-login-${testNow()}`;
   const row = db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
     .run(username, "Legacy@123", "Legacy Login User", "staff");
 
@@ -109,8 +110,8 @@ test("migrates legacy plaintext passwords to bcrypt during login", () => {
 
 test("allows only one active login session per account until that session is released", () => {
   const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
-    .run(`single-session-${Date.now()}`, "hashed-password", "Single Session User", "staff").lastInsertRowid);
-  const expiry = Date.now() + 60_000;
+    .run(`single-session-${testNow()}`, "hashed-password", "Single Session User", "staff").lastInsertRowid);
+  const expiry = testNow() + 60_000;
 
   assert.equal(AuthService.claimLoginSession(userId, "session-device-a", expiry), true);
   assert.equal(AuthService.claimLoginSession(userId, "session-device-b", expiry), false);
@@ -126,8 +127,8 @@ test("allows only one active login session per account until that session is rel
 
 test("detects an active session on another browser but permits its owner and ignores expired sessions", () => {
   const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
-    .run(`active-session-check-${Date.now()}`, "hashed-password", "Active Session User", "staff").lastInsertRowid);
-  const activeExpiry = Date.now() + 60_000;
+    .run(`active-session-check-${testNow()}`, "hashed-password", "Active Session User", "staff").lastInsertRowid);
+  const activeExpiry = testNow() + 60_000;
 
   assert.equal(AuthService.claimLoginSession(userId, "session-browser-a", activeExpiry), true);
   assert.equal(AuthService.hasOtherActiveLoginSession(userId), true);
@@ -135,14 +136,14 @@ test("detects an active session on another browser but permits its owner and ign
   assert.equal(AuthService.hasOtherActiveLoginSession(userId, "session-browser-a"), false);
 
   AuthService.releaseLoginSession(userId, "session-browser-a");
-  assert.equal(AuthService.claimLoginSession(userId, "session-expired", Date.now() - 1), true);
+  assert.equal(AuthService.claimLoginSession(userId, "session-expired", testNow() - 1), true);
   assert.equal(AuthService.hasOtherActiveLoginSession(userId), false);
 });
 
 test("does not replace another device's active session", () => {
   const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
-    .run(`local-session-replacement-${Date.now()}`, "hashed-password", "Local Session User", "staff").lastInsertRowid);
-  const expiry = Date.now() + 60_000;
+    .run(`local-session-replacement-${testNow()}`, "hashed-password", "Local Session User", "staff").lastInsertRowid);
+  const expiry = testNow() + 60_000;
 
   assert.equal(AuthService.claimLoginSession(userId, "session-localhost", expiry), true);
   assert.equal(AuthService.claimLoginSession(userId, "session-loopback", expiry), false);
@@ -153,8 +154,8 @@ test("does not replace another device's active session", () => {
 
 test("rotates the active session only when the presented session owns it", () => {
   const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
-    .run(`rotate-session-${Date.now()}`, "hashed-password", "Rotate Session User", "staff").lastInsertRowid);
-  const expiry = Date.now() + 60_000;
+    .run(`rotate-session-${testNow()}`, "hashed-password", "Rotate Session User", "staff").lastInsertRowid);
+  const expiry = testNow() + 60_000;
 
   assert.equal(AuthService.claimLoginSession(userId, "session-before-rotation", expiry), true);
   assert.equal(AuthService.claimLoginSession(userId, "session-attacker", expiry, "session-not-owner"), false);
@@ -165,19 +166,19 @@ test("rotates the active session only when the presented session owns it", () =>
 
 test("replaces expired login sessions and supports IT revocation", () => {
   const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
-    .run(`expire-session-${Date.now()}`, "hashed-password", "Expire Session User", "staff").lastInsertRowid);
+    .run(`expire-session-${testNow()}`, "hashed-password", "Expire Session User", "staff").lastInsertRowid);
 
-  assert.equal(AuthService.claimLoginSession(userId, "expired-session", Date.now() - 1), true);
-  assert.equal(AuthService.claimLoginSession(userId, "replacement-session", Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(userId, "expired-session", testNow() - 1), true);
+  assert.equal(AuthService.claimLoginSession(userId, "replacement-session", testNow() + 60_000), true);
   assert.equal(AuthService.revokeLoginSession(userId), true);
   assert.equal(AuthService.isLoginSessionActive(userId, "replacement-session"), false);
 });
 
 test("invalidates the active login session after a password change", () => {
   const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
-    .run(`password-session-${Date.now()}`, AuthService.hashPassword("Current@1234"), "Password Session User", "staff").lastInsertRowid);
+    .run(`password-session-${testNow()}`, AuthService.hashPassword("Current@1234"), "Password Session User", "staff").lastInsertRowid);
   const sessionId = "password-change-session";
-  assert.equal(AuthService.claimLoginSession(userId, sessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(userId, sessionId, testNow() + 60_000), true);
 
   const result = AuthService.changePassword(userId, "Current@1234", "Updated@5678");
 
@@ -189,9 +190,9 @@ test("clears the forced-reset flag and preserves the session completing the rese
   const userId = Number(db.prepare(`
     INSERT INTO users (username, password, name, role, password_reset_required)
     VALUES (?, ?, ?, ?, 1)
-  `).run(`complete-password-reset-${Date.now()}`, AuthService.hashPassword("Temporary@1234"), "Reset User", "staff").lastInsertRowid);
+  `).run(`complete-password-reset-${testNow()}`, AuthService.hashPassword("Temporary@1234"), "Reset User", "staff").lastInsertRowid);
   const sessionId = "complete-password-reset-session";
-  AuthService.claimLoginSession(userId, sessionId, Date.now() + 60_000);
+  AuthService.claimLoginSession(userId, sessionId, testNow() + 60_000);
 
   const result = AuthService.changePassword(userId, "Temporary@1234", "Updated@5678", sessionId);
   const account = db.prepare("SELECT password_reset_required FROM users WHERE id = ?").get(userId) as { password_reset_required: number };
@@ -206,10 +207,10 @@ test("requires password-reset accounts to change their password before protected
   const userId = Number(db.prepare(`
     INSERT INTO users (username, password, name, role, password_reset_required)
     VALUES (?, ?, ?, ?, 1)
-  `).run(`password-reset-${Date.now()}`, AuthService.hashPassword("Temporary@1234"), "Reset User", "staff").lastInsertRowid);
+  `).run(`password-reset-${testNow()}`, AuthService.hashPassword("Temporary@1234"), "Reset User", "staff").lastInsertRowid);
   const sessionId = "password-reset-session";
   const user = { id: userId, username: "password-reset-user", role: "staff" };
-  AuthService.claimLoginSession(userId, sessionId, Date.now() + 60_000);
+  AuthService.claimLoginSession(userId, sessionId, testNow() + 60_000);
 
   const runAuth = (method: string, originalUrl: string) => {
     let statusCode = 200;
@@ -248,11 +249,11 @@ test("requires password-reset accounts to change their password before protected
 test("rejects bearer tokens and session cookies after their account session is revoked", async () => {
   const { auth } = await import("../../middleware/auth");
   const userId = Number(db.prepare(`INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)`)
-    .run(`revoked-token-${Date.now()}`, "hashed-password", "Revoked Token User", "staff").lastInsertRowid);
+    .run(`revoked-token-${testNow()}`, "hashed-password", "Revoked Token User", "staff").lastInsertRowid);
   const sessionId = "revoked-auth-session";
   const user = { id: userId, username: "revoked-token-user", name: "Revoked Token User", role: "staff" };
   const token = AuthService.generateJwtToken(user, sessionId);
-  assert.equal(AuthService.claimLoginSession(userId, sessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(userId, sessionId, testNow() + 60_000), true);
 
   const runAuth = (req: Record<string, any>) => {
     let statusCode = 200;

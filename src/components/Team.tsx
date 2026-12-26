@@ -72,7 +72,7 @@ export default function Team() {
     const parts = text.split(/(\*\*.*?\*\*)/g);
     return parts.map((part, i) => {
       if (part.startsWith('**') && part.endsWith('**')) {
-        return <span key={i} className="text-[#c2a278]">{part.slice(2, -2)}</span>;
+        return <span key={i} className="text-[#01434e]">{part.slice(2, -2)}</span>;
       }
       return part;
     });
@@ -136,7 +136,7 @@ export default function Team() {
   };
 
   return (
-    <section id="team" className="py-16 md:py-24 bg-[#FAF9F6] text-slate-800 overflow-hidden relative">
+    <section id="team" className="py-16 md:py-24 bg-[#FAF9F6] dark:bg-[#0A0E17] text-slate-800 dark:text-slate-100 overflow-hidden relative transition-colors duration-300">
       {/* Background patterns */}
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(194,162,120,0.12),transparent_45%)] pointer-events-none"></div>
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_bottom_left,rgba(243,225,204,0.3),transparent_60%)] pointer-events-none"></div>
@@ -146,18 +146,18 @@ export default function Team() {
         {/* Section Header */}
         <div className="text-center max-w-4xl mx-auto mb-12 md:mb-16">
           <div className="flex items-center justify-center gap-3 mb-4 md:mb-5">
-            <span className="w-10 h-px bg-[#c2a278]/70"></span>
-            <span className="text-[#c2a278] font-bold uppercase tracking-[0.28em] text-[10px] sm:text-xs">
+            <span className="w-10 h-px bg-[#01434e]/60"></span>
+            <span className="text-[#01434e] font-bold uppercase tracking-[0.28em] text-[10px] sm:text-xs">
               {headerSettings.team_subtitle}
             </span>
-            <span className="w-10 h-px bg-[#c2a278]/70"></span>
+            <span className="w-10 h-px bg-[#01434e]/60"></span>
           </div>
           
           <h2 className="text-[2.5rem] sm:text-5xl md:text-[4.5rem] font-serif font-bold tracking-[-0.05em] mb-4 md:mb-6 leading-[0.96] text-slate-900">
             {renderHighlightedText(headerSettings.team_title)}
           </h2>
           
-          <p className="text-base sm:text-lg text-slate-600 font-light leading-relaxed max-w-3xl mx-auto whitespace-pre-line">
+          <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 font-light leading-relaxed max-w-3xl mx-auto whitespace-pre-line">
             {headerSettings.team_description}
           </p>
         </div>
@@ -176,7 +176,7 @@ export default function Team() {
                 transition={{ duration: 0.7, delay: index * 0.15, ease: "easeOut" }}
                 viewport={{ once: true }}
                 onClick={() => setSelectedMember(member)}
-                className="group bg-white/95 rounded-[28px] overflow-hidden border border-[#e9e1d4] hover:border-[#c2a278]/50 transition-all duration-500 flex flex-col h-full shadow-[0_20px_60px_-32px_rgba(15,47,61,0.25)] hover:shadow-[0_28px_70px_-32px_rgba(15,47,61,0.32)] cursor-pointer"
+                className="group bg-white/95 dark:bg-[#121824] rounded-[28px] overflow-hidden border border-[#dfe9e7] dark:border-slate-800 hover:border-[#01434e]/40 dark:hover:border-[var(--color-accent)]/50 transition-all duration-500 flex flex-col h-full shadow-[0_20px_60px_-32px_rgba(15,47,61,0.25)] hover:shadow-[0_28px_70px_-32px_rgba(15,47,61,0.32)] cursor-pointer"
                 id={`team-card-${member.id}`}
               >
                 {/* Image Section */}
@@ -190,7 +190,7 @@ export default function Team() {
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-black/30"></div>
                   
                   {/* Floating Box with Name & Title */}
-                  <div className="absolute bottom-5 left-5 right-5 bg-slate-900/75 backdrop-blur-md border border-white/15 px-4 py-3.5 rounded-xl shadow-[0_18px_30px_rgba(0,0,0,0.18)] transition-all duration-500 group-hover:border-[#c2a278]/60 group-hover:opacity-0 group-hover:pointer-events-none">
+                  <div className="absolute bottom-5 left-5 right-5 bg-slate-900/75 backdrop-blur-md border border-white/15 px-4 py-3.5 rounded-xl shadow-[0_18px_30px_rgba(0,0,0,0.18)] transition-all duration-500 group-hover:border-[#71c6ce]/60 group-hover:opacity-0 group-hover:pointer-events-none">
                     <h3 className="font-serif text-lg md:text-xl font-bold text-amber-50 tracking-wide leading-snug">
                       {member.name}
                     </h3>
@@ -202,35 +202,35 @@ export default function Team() {
                   {/* Elegant Biography Hover Overlay */}
                   <div className="absolute inset-0 bg-slate-950/92 backdrop-blur-md p-6 sm:p-7 flex flex-col justify-between opacity-0 group-hover:opacity-100 translate-y-6 group-hover:translate-y-0 transition-all duration-500 ease-out z-10">
                     <div className="space-y-4">
-                      <div className="border-b border-[#c2a278]/30 pb-3">
+                      <div className="border-b border-[#71c6ce]/30 pb-3">
                         <h4 className="font-serif text-lg sm:text-xl font-bold text-amber-100/95 tracking-wide">
                           {member.name}
                         </h4>
-                        <p className="text-[10px] text-slate-400 tracking-widest uppercase mt-1">
+                        <p className="text-[10px] text-[#CAD8DA] tracking-widest uppercase mt-1">
                           {member.title}
                         </p>
                       </div>
                       
                       {member.description && (
-                        <p className="text-slate-300 text-xs sm:text-sm italic leading-relaxed font-light line-clamp-5">
+                        <p className="text-[#EEF4F3] text-xs sm:text-sm italic leading-relaxed font-light line-clamp-5">
                           &ldquo;{member.description}&rdquo;
                         </p>
                       )}
                       
                       <div className="space-y-1.5 pt-1">
-                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-widest text-[#c2a278]">
+                        <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-widest text-[#71c6ce]">
                           {language === 'vi' ? 'LĨNH VỰC CHUYÊN SÂU:' : 'CORE PRACTICE AREAS:'}
                         </p>
-                        <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed font-medium">
+                        <p className="text-xs text-[#CFE0DF] line-clamp-2 leading-relaxed font-medium">
                           {member.specialties}
                         </p>
                       </div>
                     </div>
                     
-                    <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-semibold tracking-widest uppercase text-[#c2a278] border-t border-white/10 pt-3">
+                    <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-semibold tracking-widest uppercase text-[#71c6ce] border-t border-white/10 pt-3">
                       <span>{language === 'vi' ? 'Xem lý lịch trích ngang' : 'View full biography'}</span>
-                      <div className="bg-white/10 p-1 rounded-full border border-[#c2a278]/30">
-                        <ArrowUpRight size={12} className="text-[#c2a278]" />
+                      <div className="bg-white/10 p-1 rounded-full border border-[#71c6ce]/30">
+                        <ArrowUpRight size={12} className="text-[#71c6ce]" />
                       </div>
                     </div>
                   </div>
@@ -251,7 +251,7 @@ export default function Team() {
                       {specialtyList.map((tag, idx) => (
                         <span 
                           key={idx}
-                          className="bg-[#f8f3eb] border border-[#eadfce] text-[#6f563b] text-[10px] font-semibold px-2.5 py-1.5 rounded-full transition-colors hover:bg-[#f4e9d8] hover:text-[#8a6239] hover:border-[#c2a278]/30"
+                          className="bg-[#eef5f4] border border-[#d8e7e4] text-[#01434e] text-[10px] font-semibold px-2.5 py-1.5 rounded-full transition-colors hover:bg-[#dfecea] hover:text-[#0d5b66] hover:border-[#01434e]/30"
                         >
                           {tag}
                         </span>
@@ -260,9 +260,9 @@ export default function Team() {
                   </div>
 
                   {/* Bottom link */}
-                  <div className="border-t border-slate-100 pt-4 mt-auto flex items-center justify-between text-[10px] font-semibold tracking-[0.18em] uppercase text-[#8c6239] group-hover:text-[#c2a278] transition-colors">
+                  <div className="border-t border-slate-100 pt-4 mt-auto flex items-center justify-between text-[10px] font-semibold tracking-[0.18em] uppercase text-[#01434e] group-hover:text-[#0d5b66] transition-colors">
                     <span>Xem lý lịch</span>
-                    <div className="bg-slate-50 p-1.5 rounded-full border border-slate-200 group-hover:border-[#c2a278]/40 group-hover:bg-amber-50 transition-all duration-300">
+                    <div className="bg-slate-50 p-1.5 rounded-full border border-slate-200 group-hover:border-[#01434e]/40 group-hover:bg-[#eef5f4] transition-all duration-300">
                       <ArrowUpRight size={14} />
                     </div>
                   </div>
@@ -330,7 +330,7 @@ export default function Team() {
 
                   {/* Biography Quote */}
                   {selectedMember.description && (
-                    <blockquote className="text-slate-600 italic text-sm sm:text-base leading-relaxed border-l-2 border-[#c2a278] pl-4 py-1 mb-8">
+                    <blockquote className="text-slate-600 italic text-sm sm:text-base leading-relaxed border-l-2 border-[#01434e] pl-4 py-1 mb-8">
                       &ldquo;{selectedMember.description}&rdquo;
                     </blockquote>
                   )}
@@ -338,7 +338,7 @@ export default function Team() {
                   {/* Education / Degrees Section */}
                   <div className="mb-6">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
-                      <BookOpen size={15} className="text-[#c2a278]" />
+                      <BookOpen size={15} className="text-[#01434e]" />
                       HỌC VẤN & ĐÀO TẠO
                     </h4>
                     <ul className="space-y-2">
@@ -354,14 +354,14 @@ export default function Team() {
                   {/* Specialties Section */}
                   <div>
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
-                      <Award size={15} className="text-[#c2a278]" />
+                      <Award size={15} className="text-[#01434e]" />
                       LĨNH VỰC TƯ VẤN CHÍNH
                     </h4>
                     <div className="flex flex-wrap gap-2">
                       {selectedMember.specialties?.split(',').filter(Boolean).map((spec, idx) => (
                         <span
                           key={idx}
-                          className="bg-[#fcf8f2] border border-[#f3e1cc] text-[#8c6239] text-xs font-medium px-3 py-1.5 rounded-lg"
+                          className="bg-[#eef5f4] border border-[#d8e7e4] text-[#01434e] text-xs font-medium px-3 py-1.5 rounded-lg"
                         >
                           {spec.trim()}
                         </span>
@@ -377,7 +377,7 @@ export default function Team() {
                       href={`mailto:${selectedMember.email}`}
                       className="flex items-center gap-2 text-slate-600 hover:text-[#0e3b32] transition-colors"
                     >
-                      <Mail size={16} className="text-[#c2a278]" />
+                      <Mail size={16} className="text-[#01434e]" />
                       <span className="font-medium">{selectedMember.email}</span>
                     </a>
                   )}
@@ -386,7 +386,7 @@ export default function Team() {
                       href={`tel:${selectedMember.phone.replace(/\./g, '')}`}
                       className="flex items-center gap-2 text-slate-600 hover:text-[#0e3b32] transition-colors"
                     >
-                      <Phone size={16} className="text-[#c2a278]" />
+                      <Phone size={16} className="text-[#01434e]" />
                       <span className="font-medium">{selectedMember.phone}</span>
                     </a>
                   )}

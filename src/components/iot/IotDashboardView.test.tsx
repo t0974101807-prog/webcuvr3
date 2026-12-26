@@ -108,9 +108,12 @@ test("dashboard derives metrics and renders the latest server telemetry and atte
     />,
   );
 
-  assert.match(markup, /Thiết bị Online<\/span>.*?<p class="text-2xl font-extrabold text-white tracking-tight">1<\/p>/s);
-  assert.match(markup, /Thiết bị Offline<\/span>.*?<p class="text-2xl font-extrabold text-white tracking-tight">1<\/p>/s);
-  assert.match(markup, /Quy tắc tự động<\/span>.*?<p class="text-2xl font-extrabold text-white tracking-tight">1<\/p>/s);
+  const onlineSection = markup.slice(markup.indexOf("Thiết bị Online"), markup.indexOf("Thiết bị Offline"));
+  const offlineSection = markup.slice(markup.indexOf("Thiết bị Offline"), markup.indexOf("Cảnh báo active"));
+  const automationSection = markup.slice(markup.indexOf("Quy tắc tự động"), markup.indexOf("Sự kiện chấm công"));
+  assert.match(onlineSection, />1<\/p>/);
+  assert.match(offlineSection, />1<\/p>/);
+  assert.match(automationSection, />1<\/p>/);
   assert.match(markup, /MỚI NHẤT/);
   assert.match(markup, /Temperature threshold/);
   assert.match(markup, /Nguyen An/);

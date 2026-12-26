@@ -22,11 +22,14 @@ jobs:
           - platform: macos-latest
             build_command: npm run platform:macos
             artifact_name: macos-installers
+          - platform: ubuntu-latest
+            build_command: npm run platform:linux
+            artifact_name: linux-installers
 
     runs-on: ${{ matrix.platform }}
 
     env:
-      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+      VITE_API_BASE_URL: http://127.0.0.1:17863
 
     steps:
       - name: Check out source
@@ -48,6 +51,22 @@ jobs:
 
       - name: Install JavaScript dependencies
         run: npm ci
+
+      - name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential curl file libayatana-appindicator3-dev libfuse2 libssl-dev librsvg2-dev patchelf rpm libwebkit2gtk-4.1-dev libxdo-dev
+
+      - name: Prepare Unix portable runtime
+        if: runner.os != 'Windows'
+        run: |
+          runtime=".desktop-runtime/bundle"
+          mkdir -p "$runtime"
+          cp "$(command -v node)" "$runtime/node"
+          chmod +x "$runtime/node"
+          cp package.json package-lock.json "$runtime/"
+          npm ci --omit=dev --prefix "$runtime"
 
       - name: Prepare Windows portable runtime
         if: runner.os == 'Windows'

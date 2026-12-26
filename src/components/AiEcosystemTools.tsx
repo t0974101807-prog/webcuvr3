@@ -1403,6 +1403,87 @@ export function ChromeMcpPanel({ language }: { language: "vi" | "en" }) {
 }
 
 // ==========================================
+// SHORT VIDEO STUDIO - 9:16 NEWS/TIKTOK SCRIPT
+// ==========================================
+function ShortVideoStudioPanel({ language = "vi" }: { language?: "vi" | "en" }) {
+  const [sourceTitle, setSourceTitle] = useState("");
+  const [sourceText, setSourceText] = useState("");
+  const [template, setTemplate] = useState<"hook" | "comparison" | "stat-hero" | "feature-list" | "callout" | "outro">("hook");
+  const [generated, setGenerated] = useState<any | null>(null);
+
+  const generate = () => {
+    const cleanText = sourceText.replace(/\s+/g, " ").trim();
+    if (!sourceTitle.trim() || !cleanText) return;
+    const chunks = cleanText.split(/[.!?\n]+/).map(s => s.trim()).filter(Boolean).slice(0, 5);
+    const body = chunks.length ? chunks : [cleanText.slice(0, 220)];
+    const scenes = [
+      { id: "hook", type: template, duration: 6, headline: sourceTitle.slice(0, 70), voiceText: `Bạn có biết: ${sourceTitle}?`, templateData: { headline: sourceTitle.slice(0, 70), tag: "TIN TỨC NỔI BẬT" } },
+      ...body.slice(0, 4).map((text, index) => ({ id: `body-${index + 1}`, type: "feature-list", duration: 10, headline: `Điểm chính ${index + 1}`, voiceText: text.slice(0, 220), templateData: { headline: `Điểm chính ${index + 1}`, bullets: [text.slice(0, 180)] } })),
+      { id: "outro", type: "outro", duration: 6, headline: "Theo dõi để cập nhật tin pháp lý", voiceText: "Theo dõi Ánh Dương Law để cập nhật tin pháp lý và các hướng dẫn hữu ích.", templateData: { headline: "ÁNH DƯƠNG LAW", domain: "anhduonglaw.vn" } },
+    ];
+    const script = { format: "9:16", resolution: "1080x1920", fps: 30, targetDuration: [48, 72], title: sourceTitle.trim(), template, scenes, voice: { provider: "edge-tts", language: "vi-VN" } };
+    const caption = `${sourceTitle.trim()}\n\n${body.slice(0, 3).join(". ")}\n\n#PhapLy #AnhDuongLaw #TinTuc #KinhDoanh`;
+    setGenerated({ script, caption });
+  };
+
+  const downloadText = (filename: string, content: string, type = "text/plain;charset=utf-8") => {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-black text-slate-900 dark:text-slate-100">Short Video Studio</h3>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Soạn kịch bản 9:16, voice/TTS, caption và script render từ bài tin tức hoặc nội dung pháp lý.</p>
+        </div>
+        <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[10px] font-bold text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">MVP SCRIPT EXPORT</span>
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="space-y-3">
+          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">Tiêu đề nguồn</label>
+          <input value={sourceTitle} onChange={(e) => setSourceTitle(e.target.value)} placeholder="Ví dụ: Quy định mới về đăng ký hộ kinh doanh" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900" />
+          <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">Nội dung nguồn</label>
+          <textarea value={sourceText} onChange={(e) => setSourceText(e.target.value)} rows={10} placeholder="Dán bài viết, phác thảo hoặc nội dung cần chuyển thành video..." className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900" />
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">Template</label>
+              <select value={template} onChange={(e) => setTemplate(e.target.value as typeof template)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900">
+                <option value="hook">Hook</option><option value="comparison">Comparison</option><option value="stat-hero">Stat hero</option><option value="feature-list">Feature list</option><option value="callout">Callout</option><option value="outro">Outro</option>
+              </select>
+            </div>
+            <button type="button" onClick={generate} disabled={!sourceTitle.trim() || !sourceText.trim()} className="mt-5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">Tạo kịch bản</button>
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 p-4">
+          {generated ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between"><span className="text-xs font-bold text-slate-700 dark:text-slate-300">{generated.script.scenes.length} scene · 1080×1920 · 30fps</span><button type="button" onClick={() => navigator.clipboard?.writeText(generated.caption)} className="inline-flex items-center gap-1 text-xs font-bold text-indigo-600"><Copy size={13}/> Copy caption</button></div>
+              <pre className="max-h-72 overflow-auto rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-3 text-[11px] leading-5 text-slate-700 dark:text-slate-300">{JSON.stringify(generated.script, null, 2)}</pre>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button type="button" onClick={() => downloadText("script.json", JSON.stringify(generated.script, null, 2), "application/json")} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold dark:border-slate-700">Script JSON</button>
+                <button type="button" onClick={() => downloadText("script.txt", generated.script.scenes.map((s: any) => s.voiceText).join("\n\n"))} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold dark:border-slate-700">Script TXT</button>
+                <button type="button" onClick={() => downloadText("caption.txt", generated.caption)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold dark:border-slate-700">TikTok Caption</button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex min-h-72 items-center justify-center text-center text-xs text-slate-400">Nhập tiêu đề và nội dung để tạo script 9:16.</div>
+          )}
+        </div>
+      </div>
+      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-300">
+        Render MP4 còn cần FFmpeg/FFprobe, Chromium/HyperFrames và TTS provider trên máy chủ. MVP này xuất kịch bản/caption trước để kiểm tra và phiên âm lại nội dung.
+      </div>
+    </div>
+  );
+}
+
+// ==========================================
 // MAIN COMPONENT EXPOSING THE ECOSYSTEM TABS
 // ==========================================
 interface AiEcosystemToolsProps {
@@ -1411,7 +1492,7 @@ interface AiEcosystemToolsProps {
 }
 
 export default function AiEcosystemTools({ language = "vi", user }: AiEcosystemToolsProps) {
-  const [activeTab, setActiveTab] = useState<"tencent_memory" | "book_skill" | "prime_agency" | "deepseek_harness" | "gmail_creator" | "system_design" | "markitdown_sandbox" | "chrome_mcp" | "chatwoot" | "lightpanda">("tencent_memory");
+  const [activeTab, setActiveTab] = useState<"tencent_memory" | "book_skill" | "prime_agency" | "deepseek_harness" | "gmail_creator" | "system_design" | "markitdown_sandbox" | "chrome_mcp" | "chatwoot" | "lightpanda" | "short_video">("tencent_memory");
 
   return (
     <div className="space-y-6">
@@ -1426,6 +1507,16 @@ export default function AiEcosystemTools({ language = "vi", user }: AiEcosystemT
           }`}
         >
           TencentDB Agent Memory
+        </button>
+        <button
+          onClick={() => setActiveTab("short_video")}
+          className={`pb-3 text-xs font-black uppercase tracking-wider whitespace-nowrap border-b-2 px-3 transition-all ${
+            activeTab === "short_video"
+              ? "border-pink-600 text-pink-600 dark:border-pink-400 dark:text-pink-400"
+              : "border-transparent text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+          }`}
+        >
+          Short Video Studio
         </button>
         <button
           onClick={() => setActiveTab("chatwoot")}
@@ -1522,6 +1613,7 @@ export default function AiEcosystemTools({ language = "vi", user }: AiEcosystemT
       {/* Render Active Tool Panel */}
       <div className="bg-white dark:bg-slate-950 p-6 rounded-2xl border border-slate-100 dark:border-slate-900/60 shadow-sm">
         {activeTab === "tencent_memory" && <TencentDBAgentMemoryPanel language={language} />}
+        {activeTab === "short_video" && <ShortVideoStudioPanel language={language} />}
         {activeTab === "chatwoot" && <ChatwootSupportPanel language={language} />}
         {activeTab === "lightpanda" && <LightpandaAutomationPanel language={language} />}
         {activeTab === "book_skill" && <BookToSkillPanel language={language} />}

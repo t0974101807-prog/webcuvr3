@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
@@ -33,7 +35,7 @@ function createUser(username: string, role: string, accountType: string) {
   `).run(username, username, role, accountType);
   const id = Number(result.lastInsertRowid);
   const sessionId = `meeting-test-session-${id}`;
-  if (!AuthService.claimLoginSession(id, sessionId, Date.now() + 60_000)) {
+  if (!AuthService.claimLoginSession(id, sessionId, testNow() + 60_000)) {
     throw new Error(`Could not establish test session for ${username}`);
   }
   return {
@@ -186,6 +188,139 @@ test("assigned internal staff can add minutes to their case", async () => {
   assert.equal(response.status, 201);
 });
 
+test("VibeVoice transcription enforces case edit access and sends audio to the configured ASR service", async () => {
+  const previousBaseUrl = process.env.VIBEVOICE_ASR_BASE_URL;
+  const previousModel = process.env.VIBEVOICE_ASR_MODEL;
+  const previousApiKey = process.env.VIBEVOICE_ASR_API_KEY;
+  delete process.env.VIBEVOICE_ASR_BASE_URL;
+  delete process.env.VIBEVOICE_ASR_API_KEY;
+  process.env.VIBEVOICE_ASR_MODEL = "vibevoice-test";
+
+  let asrServer: ReturnType<typeof createServer> | undefined;
+  try {
+    const unconfiguredForm = new FormData();
+    unconfiguredForm.append("audio", new Blob([new Uint8Array([1, 2, 3])], { type: "audio/wav" }), "meeting.wav");
+    const unconfiguredResponse = await fetch(`${baseUrl}/api/meetings/cases/${caseId}/transcribe`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${staff.token}` },
+      body: unconfiguredForm,
+    });
+    assert.equal(unconfiguredResponse.status, 503);
+
+    const unauthorizedForm = new FormData();
+    unauthorizedForm.append("audio", new Blob([new Uint8Array([1, 2, 3])], { type: "audio/wav" }), "meeting.wav");
+    const unauthorizedResponse = await fetch(`${baseUrl}/api/meetings/cases/${caseId}/transcribe`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${outsider.token}` },
+      body: unauthorizedForm,
+    });
+    assert.equal(unauthorizedResponse.status, 403);
+
+  let receivedPayload: any;
+  let receivedAuthorization = "";
+  const mockAsrServer = createServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    receivedPayload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    receivedAuthorization = String(request.headers.authorization || "");
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({
+      choices: [{ message: { content: "Start time: 00:00:01, Speaker 1: Nội dung đã phiên âm." } }],
+    }));
+  });
+  asrServer = mockAsrServer;
+  mockAsrServer.listen(0, "127.0.0.1");
+  await once(mockAsrServer, "listening");
+  const address = mockAsrServer.address();
+  assert.ok(address && typeof address !== "string");
+  process.env.VIBEVOICE_ASR_BASE_URL = `http://127.0.0.1:${address.port}`;
+  process.env.VIBEVOICE_ASR_API_KEY = "test-asr-token";
+
+    const form = new FormData();
+    form.append("audio", new Blob([new Uint8Array([1, 2, 3])], { type: "audio/wav" }), "meeting.wav");
+    form.append("hotwords", "Tên hồ sơ");
+    const response = await fetch(`${baseUrl}/api/meetings/cases/${caseId}/transcribe`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${staff.token}` },
+      body: form,
+    });
+    const result = await response.json() as { transcript: string };
+    assert.equal(response.status, 200);
+    assert.equal(result.transcript, "Start time: 00:00:01, Speaker 1: Nội dung đã phiên âm.");
+    assert.equal(receivedPayload.model, "vibevoice-test");
+    assert.equal(receivedPayload.stream, false);
+    assert.equal(
+      receivedPayload.messages[1].content[0].audio_url.url,
+      `data:audio/wav;base64,${Buffer.from([1, 2, 3]).toString("base64")}`,
+    );
+    assert.match(receivedPayload.messages[1].content[1].text, /Tên hồ sơ/);
+    assert.equal(receivedAuthorization, "Bearer test-asr-token");
+  } finally {
+    const serverToClose = asrServer;
+    if (serverToClose?.listening) {
+      await new Promise<void>((resolve, reject) => {
+        serverToClose.close(error => error ? reject(error) : resolve());
+      });
+    }
+    if (previousBaseUrl === undefined) delete process.env.VIBEVOICE_ASR_BASE_URL;
+    else process.env.VIBEVOICE_ASR_BASE_URL = previousBaseUrl;
+    if (previousModel === undefined) delete process.env.VIBEVOICE_ASR_MODEL;
+    else process.env.VIBEVOICE_ASR_MODEL = previousModel;
+    if (previousApiKey === undefined) delete process.env.VIBEVOICE_ASR_API_KEY;
+    else process.env.VIBEVOICE_ASR_API_KEY = previousApiKey;
+  }
+});
+
+test("VibeVoice speech is authenticated, case-scoped, and returned as a WAV file", async () => {
+  const previousTtsUrl = process.env.VIBEVOICE_TTS_WS_URL;
+  const originalWebSocket = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
+  process.env.VIBEVOICE_TTS_WS_URL = "wss://vibevoice.test/stream";
+
+  class MockWebSocket extends EventTarget {
+    constructor(url: URL) {
+      super();
+      assert.equal(url.pathname, "/stream");
+      assert.equal(url.searchParams.get("text"), "Biên bản cuộc họp.");
+      queueMicrotask(() => {
+        const status = new Event("message");
+        Object.defineProperty(status, "data", { value: JSON.stringify({ type: "log", event: "backend_stream_complete" }) });
+        this.dispatchEvent(status);
+        const audio = new Event("message");
+        Object.defineProperty(audio, "data", { value: new Uint8Array([1, 2, 3, 4]).buffer });
+        this.dispatchEvent(audio);
+        this.dispatchEvent(new Event("close"));
+      });
+    }
+
+    close() {
+      this.dispatchEvent(new Event("close"));
+    }
+  }
+  Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: MockWebSocket });
+
+  try {
+    const response = await fetch(`${baseUrl}/api/meetings/cases/${caseId}/speech`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${staff.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ text: "Biên bản cuộc họp." }),
+    });
+    const wav = Buffer.from(await response.arrayBuffer());
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "audio/wav");
+    assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+    assert.equal(wav.toString("ascii", 8, 12), "WAVE");
+    assert.equal(wav.readUInt32LE(24), 24000);
+    assert.deepEqual([...wav.subarray(44)], [1, 2, 3, 4]);
+  } finally {
+    if (previousTtsUrl === undefined) delete process.env.VIBEVOICE_TTS_WS_URL;
+    else process.env.VIBEVOICE_TTS_WS_URL = previousTtsUrl;
+    if (originalWebSocket) Object.defineProperty(globalThis, "WebSocket", originalWebSocket);
+  }
+});
+
 test("case permissions prevent an external customer from accessing meeting minutes", async () => {
   const headers = { authorization: `Bearer ${customer.token}` };
   const listResponse = await fetch(`${baseUrl}/api/meetings/cases/${caseId}/minutes`, { headers });
@@ -275,7 +410,7 @@ test("permanently deleting a case removes its imported meeting minutes", () => {
 });
 
 test("internal staff can schedule a meeting for selected attendees and only invitees can see it", async () => {
-  const startsAt = new Date(Date.now() + 60_000).toISOString();
+  const startsAt = new Date(testNow() + 60_000).toISOString();
   const createResponse = await fetch(`${baseUrl}/api/meetings/appointments`, {
     method: "POST",
     headers: {
@@ -355,7 +490,7 @@ test("meeting appointments reject past times and external attendees", async () =
       authorization: `Bearer ${staff.token}`,
       "content-type": "application/json",
     },
-    body: JSON.stringify({ title: "Lịch cũ", startsAt: new Date(Date.now() - 60_000).toISOString() }),
+    body: JSON.stringify({ title: "Lịch cũ", startsAt: new Date(testNow() - 60_000).toISOString() }),
   });
   const externalAttendeeResponse = await fetch(`${baseUrl}/api/meetings/appointments`, {
     method: "POST",
@@ -365,7 +500,7 @@ test("meeting appointments reject past times and external attendees", async () =
     },
     body: JSON.stringify({
       title: "Lịch khách hàng",
-      startsAt: new Date(Date.now() + 60_000).toISOString(),
+      startsAt: new Date(testNow() + 60_000).toISOString(),
       participantIds: [customer.id],
     }),
   });
@@ -383,7 +518,7 @@ test("the appointment creator can cancel a scheduled meeting", async () => {
     },
     body: JSON.stringify({
       title: "Cuộc họp có thể hủy",
-      startsAt: new Date(Date.now() + 60_000).toISOString(),
+      startsAt: new Date(testNow() + 60_000).toISOString(),
     }),
   });
   const created = await createResponse.json() as { id: string };
@@ -456,11 +591,11 @@ test("review candidate groups use the current user schema and exclude locked int
   const lockedUser = db.prepare(`
     INSERT INTO users (username, password, name, role, account_type, locked_until)
     VALUES ('meeting-test-locked-reviewer', 'unused-test-hash', 'Locked reviewer', 'specialist', 'INTERNAL', ?)
-  `).run(new Date(Date.now() + 60_000).toISOString());
+  `).run(new Date(testNow() + 60_000).toISOString());
   const expiredLockUser = db.prepare(`
     INSERT INTO users (username, password, name, role, account_type, locked_until)
     VALUES ('meeting-test-expired-lock-reviewer', 'unused-test-hash', 'Available reviewer', 'specialist', 'INTERNAL', ?)
-  `).run(new Date(Date.now() - 60_000).toISOString());
+  `).run(new Date(testNow() - 60_000).toISOString());
   const response = await fetch(`${baseUrl}/api/meetings/reviews/candidate-groups`, {
     headers: { authorization: `Bearer ${staff.token}` },
   });

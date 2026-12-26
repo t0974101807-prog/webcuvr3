@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { fetchApi } from "../utils/api";
 import { normalizeBranchName } from "../utils/branch";
-import { io } from "socket.io-client";
+import { io } from "../utils/socket-client";
 import { motion, AnimatePresence } from "motion/react";
 import {
   Brain,
@@ -93,7 +93,7 @@ const CONSULTING_STEPS = [
   "B9: Nghiệm thu & Bàn giao kết quả tư vấn",
 ];
 
-const COLOR_PIE = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#6366f1", "#14b8a6"];
+const COLOR_PIE = ["#3b82f6", "#10b981", "#D7B247", "#ef4444", "#8b5cf6", "#ec4899", "#6366f1", "#14b8a6"];
 
 export default function DossierBrainCenter({
   records = [],
@@ -421,16 +421,16 @@ Hãy xuất ra bản Đánh giá Chỉ huy (Executive Command Insights) bằng t
   return (
     <div className="space-y-6 bg-slate-50/50 p-4 md:p-6 rounded-3xl min-h-screen">
       {/* Top Banner & Brain Hub Title */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-3xl p-6 md:p-8 shadow-xl border border-indigo-900/50 relative overflow-hidden">
-        <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-gradient-to-l from-indigo-500/10 to-transparent pointer-events-none" />
+      <div className="bg-[#01434e] text-white rounded-3xl p-6 md:p-8 shadow-xl border border-[#0d6870]/60 relative overflow-hidden">
+        <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-gradient-to-l from-[#71c6ce]/10 to-transparent pointer-events-none" />
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
           <div className="space-y-2">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center text-white shadow-lg shadow-indigo-500/30 animate-pulse">
+              <div className="w-12 h-12 rounded-2xl bg-[#71c6ce] flex items-center justify-center text-[#01434e] shadow-lg shadow-[#71c6ce]/30 animate-pulse">
                 <Brain size={28} />
               </div>
               <div>
-                <span className="text-xs font-black tracking-widest text-indigo-400 uppercase bg-indigo-500/20 px-3 py-1 rounded-full border border-indigo-500/30">
+                <span className="text-xs font-black tracking-widest text-[#ccebec] uppercase bg-white/10 px-3 py-1 rounded-full border border-white/20">
                   Hệ Thống Chỉ Huy Trung Tâm • Executive Brain Hub
                 </span>
                 <h2 className="text-2xl md:text-3xl font-black tracking-tight text-white mt-1">
@@ -456,7 +456,7 @@ Hãy xuất ra bản Đánh giá Chỉ huy (Executive Command Insights) bằng t
                 setActiveTab("ai_copilot");
                 handleRunAiAnalysis();
               }}
-              className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 hover:opacity-95 text-white font-bold text-xs rounded-2xl shadow-xl shadow-indigo-500/30 transition-all active:scale-95"
+              className="flex items-center gap-2 px-5 py-2.5 bg-[#71c6ce] hover:bg-[#9adce1] text-[#01434e] font-bold text-xs rounded-2xl shadow-xl shadow-[#71c6ce]/30 transition-all active:scale-95"
             >
               <Sparkles size={16} className="animate-spin" />
               AI Phân Tích Bức Tranh Hồ Sơ
@@ -562,8 +562,8 @@ Hãy xuất ra bản Đánh giá Chỉ huy (Executive Command Insights) bằng t
             }}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
               activeTab === "ai_copilot"
-                ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-100"
-                : "text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200"
+                ? "bg-[#01434e] text-white shadow-md shadow-[#01434e]/30"
+                : "text-[#01434e] bg-[#eef5f4] hover:bg-[#dfecea] border border-[#d8e7e4]"
             }`}
           >
             <Brain size={16} />
@@ -574,7 +574,7 @@ Hãy xuất ra bản Đánh giá Chỉ huy (Executive Command Insights) bằng t
         {selectedRecordIds.length > 0 && (
           <button
             onClick={() => setShowBatchModal(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-bold text-xs rounded-xl shadow-md animate-bounce"
+            className="flex items-center gap-2 px-4 py-2 bg-[#01434e] hover:bg-[#0d5b66] text-white font-bold text-xs rounded-xl shadow-md active:scale-95"
           >
             <Zap size={14} />
             Thao tác hàng loạt ({selectedRecordIds.length} hồ sơ)

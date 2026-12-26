@@ -1,0 +1,28 @@
+import { loadEnv } from "vite";
+
+const fileEnv = loadEnv("native", process.cwd(), "");
+const apiBaseUrl = (process.env.VITE_API_BASE_URL || fileEnv.VITE_API_BASE_URL || "").trim();
+
+if (!apiBaseUrl) {
+  throw new Error(
+    "Desktop builds require VITE_API_BASE_URL. Set it in .env.native or as a GitHub Actions variable, and deploy the licensing API before packaging."
+  );
+}
+
+let parsedUrl;
+try {
+  parsedUrl = new URL(apiBaseUrl);
+} catch {
+  throw new Error("VITE_API_BASE_URL must be an absolute HTTPS origin, for example https://api.example.vn.");
+}
+
+if (
+  parsedUrl.protocol !== "https:"
+  || parsedUrl.username
+  || parsedUrl.password
+  || parsedUrl.pathname !== "/"
+  || parsedUrl.search
+  || parsedUrl.hash
+) {
+  throw new Error("VITE_API_BASE_URL must be an HTTPS origin without credentials, path, query, or fragment.");
+}

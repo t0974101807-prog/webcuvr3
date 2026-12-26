@@ -52,6 +52,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
       return false;
     }
   });
+  const [rememberDevice, setRememberDevice] = useState(true);
 
   const persistRememberPreference = (nextRememberMe: boolean) => {
     try {
@@ -158,6 +159,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
           challengeId: deviceChallenge.challengeId,
           deviceId: getLoginDeviceId(),
           code: verificationCode.trim(),
+          rememberDevice,
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -235,10 +237,6 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
       setError('Vui lòng nhập tài khoản và mật khẩu trước khi thu hồi các phiên.');
       return;
     }
-    if (!window.confirm('Thao tác này sẽ đăng xuất tài khoản khỏi tất cả thiết bị đang hoạt động. Bạn muốn tiếp tục?')) {
-      return;
-    }
-
     setIsLoading(true);
     setError('');
     setNotice('');
@@ -266,7 +264,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto p-2 sm:p-4">
           {/* Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
@@ -278,16 +276,19 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
 
           {/* Modal Content */}
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="login-modal-title"
             initial={{ opacity: 0, scale: 0.9, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.9, y: 20 }}
-            className="relative bg-[#fdfbf7] border border-[#c2a278]/40 rounded-3xl shadow-2xl w-full max-w-md overflow-hidden z-10"
+            className="login-modal relative z-10 max-h-[calc(100dvh-1rem)] w-full max-w-md overflow-y-auto rounded-2xl border border-[#01434e]/20 bg-[#fffdfb] shadow-2xl sm:rounded-3xl dark:border-slate-700 dark:bg-[#151A20]"
           >
             {/* Top Navigation */}
-            <div className="flex justify-between items-center px-6 pt-5 relative">
+            <div className="relative flex items-center justify-between px-6 pt-5">
               <button
                 onClick={onClose}
-                className="text-[#8c6239] hover:text-[#c2a278] flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider transition-colors"
+                className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#01434e] transition-colors hover:text-[#0d5b66]"
               >
                 <ArrowLeft size={14} />
                 <span>QUAY LẠI TRANG CHỦ</span>
@@ -295,7 +296,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
               
               <button
                 onClick={onClose}
-                className="text-slate-400 hover:text-slate-700 hover:bg-slate-100 p-1.5 rounded-full transition-all"
+                className="rounded-full p-1.5 text-slate-400 transition-all hover:bg-slate-100 hover:text-slate-700"
                 title="Đóng"
               >
                 <X size={18} />
@@ -303,43 +304,43 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
             </div>
 
             {/* Header / Brand Identity */}
-            <div className="flex flex-col items-center pt-8 px-6 pb-2 text-center relative">
-              <div className="w-14 h-14 rounded-full border border-[#c2a278]/40 flex items-center justify-center bg-[#faf6f0] mb-4 shadow-sm">
-                <Sparkles size={20} className="text-[#8c6239]" />
+            <div className="relative flex flex-col items-center px-6 pb-2 pt-8 text-center">
+              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full border border-[#01434e]/20 bg-[#f0f7f6] shadow-sm">
+                <Sparkles size={20} className="text-[#01434e]" />
               </div>
-              <h3 className="text-2xl font-serif font-bold text-slate-800 tracking-wide">Đăng Nhập Hệ Thống</h3>
-              <p className="text-[#8c6239] text-[10px] uppercase tracking-widest font-bold mt-1.5">Dành cho nhân viên và khách hàng</p>
+              <h3 id="login-modal-title" className="text-2xl font-serif font-bold tracking-wide text-slate-800 dark:text-slate-100">Đăng Nhập Hệ Thống</h3>
+              <p className="mt-1.5 text-[10px] font-bold uppercase tracking-widest text-[#01434e] dark:text-[#E4C86F]">Dành cho nhân viên và khách hàng</p>
             </div>
 
-            <div className="px-8 pb-8 pt-4">
+            <div className="px-4 pb-6 pt-4 sm:px-8 sm:pb-8">
               <form className="space-y-5" onSubmit={deviceChallenge ? handleVerifyDevice : handleSubmit}>
                 {error && (
-                  <div className="bg-red-50 border border-red-200 text-red-700 p-3.5 rounded-xl text-xs flex items-center gap-2">
+                  <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-700 dark:border-red-400/30 dark:bg-red-400/10 dark:text-red-200">
                     <AlertCircle size={15} className="shrink-0 text-red-500" />
                     {error}
                   </div>
                 )}
                 {sessionConflict && (
-                  <p className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-relaxed text-amber-900">
+                  <p className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-relaxed text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-100">
                     Mỗi tài khoản chỉ đăng nhập một trình duyệt tại một thời điểm. Đóng tab hoặc cửa sổ không tự đăng xuất; phiên cũ tự hết hạn sau tối đa 24 giờ. Nếu bạn đang chuyển sang trình duyệt này, hãy xác nhận mật khẩu để thu hồi phiên cũ.
                   </p>
                 )}
                 {notice && (
-                  <div role="status" className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3.5 rounded-xl text-xs">
+                  <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-800 dark:border-emerald-400/30 dark:bg-emerald-400/10 dark:text-emerald-100">
                     {notice}
                   </div>
                 )}
                 
                 {deviceChallenge ? (
                   <>
-                    <p className="text-sm text-slate-700">
+                    <p className="text-sm text-slate-700 dark:text-slate-200">
                       Đây là thiết bị mới. Nhập mã 6 chữ số{' '}
                       {deviceChallenge.emailHint === 'terminal chạy ứng dụng local'
                         ? <>hiển thị trong terminal đang chạy ứng dụng <strong>local</strong>.</>
                         : <>đã gửi đến <strong>{deviceChallenge.emailHint}</strong>.</>}
                     </p>
                     <div>
-                      <label htmlFor="device-verification-code" className="block text-[10px] font-bold uppercase tracking-widest text-[#8c6239] mb-2">Mã xác minh</label>
+                      <label htmlFor="device-verification-code" className="mb-2 block text-[10px] font-bold uppercase tracking-widest text-[#01434e]">Mã xác minh</label>
                       <input
                         id="device-verification-code"
                         type="text"
@@ -349,20 +350,32 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                         maxLength={6}
                         value={verificationCode}
                         onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                        className="w-full px-4 py-3 rounded-xl border border-[#ebd8c8] focus:border-[#c2a278] focus:ring-1 focus:ring-[#c2a278] bg-white text-slate-800 outline-none transition-all text-sm tracking-[0.3em]"
+                        className="w-full rounded-xl border border-[#d5e0df] bg-white px-4 py-3 text-sm tracking-[0.3em] text-slate-800 outline-none transition-all focus:border-[#01434e] focus:ring-1 focus:ring-[#01434e]"
                         placeholder="000000"
                         required
                       />
                     </div>
+                    <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#d5e0df] bg-white/70 px-3.5 py-3 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-900/30 dark:text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={rememberDevice}
+                        onChange={(e) => setRememberDevice(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 accent-[#01434e]"
+                      />
+                      <span>
+                        <strong className="block text-xs">Ghi nhớ thiết bị này</strong>
+                        <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">Không cần nhập mã OTP lần sau khi đăng nhập trên trình duyệt này.</span>
+                      </span>
+                    </label>
                     <button
                       type="submit"
                       disabled={isLoading || verificationCode.length !== 6}
-                      className="w-full py-3.5 bg-[#8c6239] hover:bg-[#734e29] text-white font-bold rounded-xl shadow-md transition-all disabled:opacity-70 disabled:cursor-not-allowed flex justify-center items-center uppercase tracking-widest text-xs"
+                      className="flex w-full items-center justify-center rounded-xl bg-[#01434e] py-3.5 text-xs font-bold uppercase tracking-widest text-white shadow-md transition-all hover:bg-[#0d5b66] disabled:cursor-not-allowed disabled:opacity-70"
                     >
                       {isLoading ? 'Đang xác minh...' : 'Xác minh và đăng nhập'}
                     </button>
                     <div className="flex justify-between gap-3 text-xs">
-                      <button type="button" onClick={handleResendDeviceCode} disabled={isLoading} className="text-[#8c6239] hover:underline disabled:opacity-60">
+                      <button type="button" onClick={handleResendDeviceCode} disabled={isLoading} className="text-[#01434e] hover:underline disabled:opacity-60">
                         Gửi lại mã
                       </button>
                       <button
@@ -383,7 +396,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                 ) : (
                   <>
                     <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-[#8c6239] mb-2">Số điện thoại hoặc tài khoản</label>
+                      <label className="mb-2 block text-[10px] font-bold uppercase tracking-widest text-[#01434e]">Số điện thoại hoặc tài khoản</label>
                       <input
                         type="text"
                         value={username}
@@ -392,12 +405,12 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                           setSessionConflict(false);
                           setNotice('');
                         }}
-                        className="w-full px-4 py-3 rounded-xl border border-[#ebd8c8] focus:border-[#c2a278] focus:ring-1 focus:ring-[#c2a278] bg-white text-slate-800 outline-none transition-all text-sm placeholder:text-slate-400"
+                        className="w-full rounded-xl border border-[#d5e0df] bg-white px-4 py-3 text-sm text-slate-800 placeholder:text-slate-400 outline-none transition-all focus:border-[#01434e] focus:ring-1 focus:ring-[#01434e]"
                         placeholder="Nhập tài khoản..."
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-widest text-[#8c6239] mb-2">Mật khẩu</label>
+                      <label className="mb-2 block text-[10px] font-bold uppercase tracking-widest text-[#01434e]">Mật khẩu</label>
                       <input
                         type="password"
                         value={password}
@@ -406,12 +419,12 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                           setSessionConflict(false);
                           setNotice('');
                         }}
-                        className="w-full px-4 py-3 rounded-xl border border-[#ebd8c8] focus:border-[#c2a278] focus:ring-1 focus:ring-[#c2a278] bg-white text-slate-800 outline-none transition-all text-sm placeholder:text-slate-400"
+                        className="w-full rounded-xl border border-[#d5e0df] bg-white px-4 py-3 text-sm text-slate-800 placeholder:text-slate-400 outline-none transition-all focus:border-[#01434e] focus:ring-1 focus:ring-[#01434e]"
                         placeholder="Nhập mật khẩu..."
                       />
                     </div>
                     <div className="flex items-center justify-between text-xs sm:text-sm">
-                      <label className="flex items-center gap-2 cursor-pointer group text-slate-600">
+                      <label className="group flex cursor-pointer items-center gap-2 text-slate-600">
                         <input
                           type="checkbox"
                           checked={rememberMe}
@@ -420,15 +433,17 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                             setRememberMe(nextValue);
                             persistRememberPreference(nextValue);
                           }}
-                          className="rounded border-[#ebd8c8] bg-white text-[#8c6239] focus:ring-[#c2a278] focus:ring-offset-0 focus:ring-1 cursor-pointer"
+                          className="cursor-pointer rounded border-[#d5e0df] bg-white accent-[#01434e] focus:ring-1 focus:ring-[#01434e] focus:ring-offset-0"
                         />
-                        <span className="group-hover:text-slate-800 transition-colors">Ghi nhớ</span>
+                        <span className="transition-colors group-hover:text-slate-800">Ghi nhớ</span>
                       </label>
                       <button
                         type="button"
-                        className="text-[#8c6239] hover:text-[#c2a278] transition-colors hover:underline font-medium"
+                        className="font-medium text-[#01434e] transition-colors hover:text-[#0d5b66] hover:underline"
                         onClick={() => {
-                          alert("Vui lòng liên hệ quản trị viên hoặc bộ phận hỗ trợ để lấy lại mật khẩu.");
+                          setError('');
+                          setSessionConflict(false);
+                          setNotice('Vui lòng liên hệ quản trị viên hoặc bộ phận hỗ trợ để được cấp lại mật khẩu.');
                         }}
                       >
                         Quên mật khẩu?
@@ -437,7 +452,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                     <button
                       type="submit"
                       disabled={isLoading}
-                      className="w-full py-3.5 bg-[#8c6239] hover:bg-[#734e29] text-white font-bold rounded-xl shadow-md transition-all disabled:opacity-70 disabled:cursor-not-allowed flex justify-center items-center uppercase tracking-widest text-xs active:scale-[0.98]"
+                      className="flex w-full items-center justify-center rounded-xl bg-[#01434e] py-3.5 text-xs font-bold uppercase tracking-widest text-white shadow-md transition-all hover:bg-[#0d5b66] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-70"
                     >
                       {isLoading ? (
                         <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
@@ -453,15 +468,15 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                     type="button"
                     onClick={handleLogoutAll}
                     disabled={isLoading}
-                    className="w-full py-3 border border-red-200 text-red-700 hover:bg-red-50 font-semibold rounded-xl transition-all disabled:opacity-70 disabled:cursor-not-allowed text-xs"
+                    className="w-full rounded-xl border border-red-200 py-3 text-xs font-semibold text-red-700 transition-all hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-70 dark:border-red-400/30 dark:text-red-200 dark:hover:bg-red-400/10"
                   >
                     Thu hồi phiên cũ và chuyển sang trình duyệt này
                   </button>
                 )}
                 
-                <div className="text-center text-xs text-slate-500 mt-4 space-y-1.5 flex flex-col items-center">
-                  <div className="flex items-center gap-2 border border-[#c2a278]/40 bg-[#faf6f0] px-2.5 py-1 rounded-lg text-[10px] font-bold text-[#8c6239] shadow-sm">
-                    <span className="text-[#8c6239] font-semibold">
+                <div className="mt-4 flex flex-col items-center space-y-1.5 text-center text-xs text-slate-500 dark:text-slate-300">
+                  <div className="flex items-center gap-2 rounded-lg border border-[#d7b247]/40 bg-[#fff9e8] px-2.5 py-1 text-[10px] font-bold text-[#775d2b] shadow-sm dark:border-[#d7b247]/35 dark:bg-[#0b3941] dark:text-[#e8c96f]">
+                    <span className="font-semibold">
                       {(() => {
                         const now = new Date();
                         const days = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
@@ -473,7 +488,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }: LoginMod
                       })()}
                     </span>
                   </div>
-                  <p className="text-[10px] text-slate-400">Mật khẩu là chữ cái, số và ký tự đặc biệt</p>
+                  <p className="text-[10px] text-slate-400 dark:text-slate-400">Mật khẩu là chữ cái, số và ký tự đặc biệt</p>
                 </div>
               </form>
             </div>

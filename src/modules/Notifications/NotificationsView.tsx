@@ -342,7 +342,7 @@ export default function NotificationsView({
       return { icon: Calendar, bgGradient: "from-blue-500 to-indigo-500", textClass: "text-blue-600", bgClass: "bg-blue-50" };
     }
     if (lowerTitle.includes("nhắc") || lowerTitle.includes("reminder") || lowerTitle.includes("hạn")) {
-      return { icon: Clock, bgGradient: "from-amber-500 to-orange-500", textClass: "text-amber-600", bgClass: "bg-amber-50" };
+      return { icon: Clock, bgGradient: "from-[#d7b247] to-[#c2a040]", textClass: "text-amber-700", bgClass: "bg-amber-50" };
     }
     if (lowerTitle.includes("trao đổi") || lowerTitle.includes("thảo luận") || lowerTitle.includes("discussion")) {
       return { icon: MessageSquare, bgGradient: "from-purple-500 to-pink-500", textClass: "text-purple-600", bgClass: "bg-purple-50" };
@@ -417,7 +417,7 @@ export default function NotificationsView({
               </button>
               <button
                 onClick={() => setShowAddNotification(true)}
-                className="flex items-center justify-center gap-2 px-5 py-3 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 bg-[length:200%_200%] hover:bg-[100%_0] transition-all duration-500 shadow-lg shadow-indigo-100 hover:shadow-indigo-200 text-white rounded-2xl font-bold text-sm tracking-wide active:scale-95 transform"
+                className="flex items-center justify-center gap-2 px-5 py-3 bg-[#01434e] hover:bg-[#0d5b66] transition-all duration-300 shadow-lg text-white rounded-2xl font-bold text-sm tracking-wide active:scale-95 transform"
               >
                 <Plus size={18} />
                 {t.addNotification}
@@ -723,7 +723,7 @@ export default function NotificationsView({
                 <button
                   onClick={handleAddNotification}
                   disabled={!formData.customTitle || !formData.content}
-                  className="flex items-center gap-2 px-6 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-bold rounded-xl transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-sm"
+                  className="flex items-center gap-2 px-6 py-2.5 bg-[#01434e] hover:bg-[#0d5b66] text-white font-bold rounded-xl transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-sm"
                 >
                   <Send size={18} />
                   {t.sendNotification}

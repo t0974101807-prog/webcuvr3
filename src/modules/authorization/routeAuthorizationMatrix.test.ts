@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -73,7 +74,12 @@ const unauthenticatedRoutePolicies = new Map<string, string>([
   ["src/modules/contact/contact.routes.ts|POST|/record-visitor", "public aggregate visitor counter"],
   ["src/modules/payment/payment.routes.ts|GET|/public/case-qr/:token", "requires a signed case QR capability"],
   ["src/modules/payment/payment.routes.ts|POST|/bank-webhook", "requires a configured bank webhook signature"],
+  ["src/modules/licensing/licensing.routes.ts|GET|/status", "public desktop entitlement status requires a valid installation id"],
+  ["src/modules/licensing/licensing.routes.ts|POST|/trial", "public desktop trial activation is bound to an installation id"],
+  ["src/modules/licensing/licensing.routes.ts|POST|/activate", "public key activation is validated and rate-limited by the API"],
   ["src/modules/system/system.routes.ts|GET|/company-culture/public", "public company-culture content"],
+  ["src/modules/system/system.routes.ts|GET|/brand-theme", "public brand palette contains no private configuration"],
+  ["src/modules/system/system.routes.ts|GET|/releases/latest", "public app update metadata is gated by APP_UPDATES_PUBLIC"],
   ["src/modules/system/system.routes.ts|GET|/prometheus", "requires a configured Prometheus bearer token"],
 ]);
 
@@ -201,7 +207,7 @@ for (const permissionRow of roleRows) {
     VALUES (?, 'unused-test-hash', ?, ?, 'INTERNAL')
   `).run(username, username, permissionRow.role).lastInsertRowid);
   const sessionId = `route-matrix-session-${userId}`;
-  assert.equal(AuthService.claimLoginSession(userId, sessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(userId, sessionId, testNow() + 60_000), true);
   const token = AuthService.generateJwtToken({
     id: userId,
     username,
@@ -217,7 +223,7 @@ for (const permissionRow of roleRows) {
       VALUES (?, 'unused-test-hash', ?, ?, ?)
     `).run(externalUsername, externalUsername, permissionRow.role, accountType).lastInsertRowid);
     const externalSessionId = `route-matrix-session-${externalUserId}`;
-    assert.equal(AuthService.claimLoginSession(externalUserId, externalSessionId, Date.now() + 60_000), true);
+    assert.equal(AuthService.claimLoginSession(externalUserId, externalSessionId, testNow() + 60_000), true);
     externalActors.push({
       token: AuthService.generateJwtToken({
         id: externalUserId,
@@ -237,7 +243,7 @@ const externalAdminId = Number(db.prepare(`
   VALUES ('route-matrix-external-admin', 'unused-test-hash', 'External Admin', 'admin', 'CUSTOMER')
 `).run().lastInsertRowid);
 const externalAdminSessionId = `route-matrix-session-${externalAdminId}`;
-assert.equal(AuthService.claimLoginSession(externalAdminId, externalAdminSessionId, Date.now() + 60_000), true);
+assert.equal(AuthService.claimLoginSession(externalAdminId, externalAdminSessionId, testNow() + 60_000), true);
 const externalAdminToken = AuthService.generateJwtToken({
   id: externalAdminId,
   username: "route-matrix-external-admin",
@@ -311,7 +317,7 @@ test("every permission middleware used by module routes is evaluated for all per
     const file = path.relative(repoRoot, absoluteFile).split(path.sep).join("/");
     const source = ts.createSourceFile(file, readFileSync(absoluteFile, "utf8"), ts.ScriptTarget.Latest, true);
     function visit(node: ts.Node) {
-      if (ts.isCallExpression(node)) {
+      if (ts.isCallExpression(node) && !ts.isCallExpression(node.expression)) {
         const args = stringCallArguments(node, source, "requirePermission");
         if (args) permissionKeys.add(args[0]);
       }

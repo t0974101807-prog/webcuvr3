@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
 import { randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
+import bcrypt from "bcrypt";
 import express from "express";
 import { test, after } from "node:test";
 
@@ -83,19 +85,21 @@ await once(server, "listening");
 const address = server.address();
 if (!address || typeof address === "string") throw new Error("Test server did not bind a TCP port.");
 const baseUrl = `http://127.0.0.1:${address.port}`;
+let sharedFixturePasswordHash: string | undefined;
 
 function createUser(username: string, role: string, accountType = "INTERNAL") {
   const password = "SecureTestPassword#42";
+  sharedFixturePasswordHash ??= bcrypt.hashSync(password, 4);
   const row = db.prepare(`
     INSERT INTO users (username, password, name, role, email, phone, account_type, known_devices)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     username,
-    AuthService.hashPassword(password),
+    sharedFixturePasswordHash,
     username,
     role,
     `${username}@example.test`,
-    `${Date.now()}`,
+    `${testNow()}`,
     accountType,
     JSON.stringify([testDeviceId]),
   );
@@ -113,7 +117,7 @@ async function login(username: string, password: string, deviceId?: string) {
 test("authorization uses the current database role and account type instead of stale token claims", async () => {
   const account = createUser(`stale-role-${randomUUID()}`, "admin");
   const sessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(account.id, sessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(account.id, sessionId, testNow() + 60_000), true);
   const token = AuthService.generateJwtToken({
     id: account.id,
     username: account.username,
@@ -193,11 +197,45 @@ test("new device logins require a one-time email code before a session is create
   AuthService.releaseLoginSession(account.id, sessionId);
 });
 
+test("device verification does not remember a device when explicitly disabled", async () => {
+  const account = createUser(`temporary-device-${randomUUID()}`, "staff");
+  db.prepare("UPDATE users SET known_devices = '[]' WHERE id = ?").run(account.id);
+  const deviceId = `temporary-${randomUUID()}`;
+  let deliveredCode = "";
+  const challenge = await beginDeviceLoginVerification(
+    account.id,
+    `${account.username}@example.test`,
+    deviceId,
+    async (_email, code) => { deliveredCode = code; },
+  );
+
+  const response = await fetch(`${baseUrl}/api/auth/verify-device`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      challengeId: challenge.challengeId,
+      deviceId,
+      code: deliveredCode,
+      rememberDevice: false,
+    }),
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json() as { token: string; isNewDevice: boolean };
+  assert.equal(result.isNewDevice, false);
+  assert.deepEqual(
+    JSON.parse((db.prepare("SELECT known_devices FROM users WHERE id = ?").get(account.id) as { known_devices: string }).known_devices),
+    [],
+  );
+
+  const sessionId = JSON.parse(Buffer.from(result.token.split(".")[1], "base64url").toString()).sid as string;
+  AuthService.releaseLoginSession(account.id, sessionId);
+});
+
 test("a new browser sees the active-session recovery path before receiving an unnecessary device code", async () => {
   const account = createUser(`active-browser-${randomUUID()}`, "staff");
   db.prepare("UPDATE users SET known_devices = '[]' WHERE id = ?").run(account.id);
   const activeSessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(account.id, activeSessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(account.id, activeSessionId, testNow() + 60_000), true);
 
   const response = await login(account.username, account.password, `new-browser-${randomUUID()}`);
   assert.equal(response.status, 409);
@@ -253,7 +291,7 @@ test("resending consumes the previous code and failed attempts remain counted", 
     SELECT COUNT(*) AS count
     FROM device_login_challenges
     WHERE user_id = ? AND created_at > ?
-  `).get(account.id, Date.now() - 60 * 60 * 1000) as { count: number };
+  `).get(account.id, testNow() - 60 * 60 * 1000) as { count: number };
   assert.equal(retained.count, 2);
 
   for (let request = 0; request < 3; request++) {
@@ -532,7 +570,7 @@ test("login accepts a user's phone and email identifiers without widening accoun
 test("browser sessions are authorized only while active and logout destroys the browser session", async () => {
   const account = createUser(`browser-session-${randomUUID()}`, "staff");
   const sessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(account.id, sessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(account.id, sessionId, testNow() + 60_000), true);
   sessions.set(sessionId, {
     user: {
       id: account.id,
@@ -704,7 +742,7 @@ test("unknown accounts and invalid passwords use the same public login response"
 test("login lockout applies stricter thresholds to administrator accounts and blocks logout-all", async () => {
   const staff = createUser(`lockout-staff-${randomUUID()}`, "staff");
   const staffSessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(staff.id, staffSessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(staff.id, staffSessionId, testNow() + 60_000), true);
   db.prepare("UPDATE users SET login_failures = 9 WHERE id = ?").run(staff.id);
 
   const staffFailure = await login(staff.username, "IncorrectPassword#42");
@@ -712,7 +750,7 @@ test("login lockout applies stricter thresholds to administrator accounts and bl
   const staffLock = db.prepare("SELECT login_failures, locked_until FROM users WHERE id = ?")
     .get(staff.id) as { login_failures: number; locked_until: string };
   assert.equal(staffLock.login_failures, 0);
-  assert.ok(Date.parse(staffLock.locked_until) > Date.now());
+  assert.ok(Date.parse(staffLock.locked_until) > testNow());
   const staffLockedLogin = await login(staff.username, staff.password);
   assert.equal(staffLockedLogin.status, 423);
   const lockedLogoutAll = await fetch(`${baseUrl}/api/auth/logout-all`, {
@@ -730,7 +768,7 @@ test("login lockout applies stricter thresholds to administrator accounts and bl
   const administratorLock = db.prepare("SELECT login_failures, locked_until FROM users WHERE id = ?")
     .get(administrator.id) as { login_failures: number; locked_until: string };
   assert.equal(administratorLock.login_failures, 0);
-  assert.ok(Date.parse(administratorLock.locked_until) - Date.now() > 29 * 60 * 1000);
+  assert.ok(Date.parse(administratorLock.locked_until) - testNow() > 29 * 60 * 1000);
 });
 
 test("login releases a claimed session when persistence fails and does not claim one when rotation fails", async () => {
@@ -773,7 +811,7 @@ test("logout-all requires the account password, revokes every token, audits, and
   const firstToken = JSON.parse(Buffer.from(firstResult.token.split(".")[1], "base64url").toString()) as { sid: string };
   const otherSessionId = randomUUID();
   assert.equal(
-    AuthService.claimLoginSession(otherAccount.id, otherSessionId, Date.now() + 60_000),
+    AuthService.claimLoginSession(otherAccount.id, otherSessionId, testNow() + 60_000),
     true
   );
 
@@ -927,7 +965,7 @@ test("the nested auth mount permits required-password-reset accounts to reach se
   const account = createUser(`nested-reset-${randomUUID()}`, "staff");
   db.prepare("UPDATE users SET password_reset_required = 1 WHERE id = ?").run(account.id);
   const sessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(account.id, sessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(account.id, sessionId, testNow() + 60_000), true);
   const token = AuthService.generateJwtToken({
     id: account.id,
     username: account.username,
@@ -962,7 +1000,7 @@ test("the nested auth mount permits required-password-reset accounts to reach se
   const logoutAccount = createUser(`nested-reset-logout-${randomUUID()}`, "staff");
   db.prepare("UPDATE users SET password_reset_required = 1 WHERE id = ?").run(logoutAccount.id);
   const logoutSessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(logoutAccount.id, logoutSessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(logoutAccount.id, logoutSessionId, testNow() + 60_000), true);
   const logoutToken = AuthService.generateJwtToken({
     id: logoutAccount.id,
     username: logoutAccount.username,
@@ -987,7 +1025,7 @@ test("administrator session revocation aliases enforce the same internal-role po
   for (const [index, role] of ["admin", "director", "deputyDirector"].entries()) {
     const operator = createUser(`revoke-operator-${index}-${randomUUID()}`, role);
     const operatorSessionId = randomUUID();
-    assert.equal(AuthService.claimLoginSession(operator.id, operatorSessionId, Date.now() + 60_000), true);
+    assert.equal(AuthService.claimLoginSession(operator.id, operatorSessionId, testNow() + 60_000), true);
     const operatorToken = AuthService.generateJwtToken({
       id: operator.id,
       username: operator.username,
@@ -999,7 +1037,7 @@ test("administrator session revocation aliases enforce the same internal-role po
     for (const endpoint of endpoints) {
       const target = createUser(`revoke-target-${randomUUID()}`, "staff");
       const targetSessionId = randomUUID();
-      assert.equal(AuthService.claimLoginSession(target.id, targetSessionId, Date.now() + 60_000), true);
+      assert.equal(AuthService.claimLoginSession(target.id, targetSessionId, testNow() + 60_000), true);
       const response = await fetch(`${baseUrl}${endpoint(target.id)}`, {
         method: "POST",
         headers: { Authorization: "Bearer " + operatorToken },
@@ -1014,7 +1052,7 @@ test("administrator session revocation aliases enforce the same internal-role po
     createUser(`revoke-denied-external-admin-${randomUUID()}`, "admin", "CUSTOMER"),
   ].entries()) {
     const actorSessionId = randomUUID();
-    assert.equal(AuthService.claimLoginSession(actor.id, actorSessionId, Date.now() + 60_000), true);
+    assert.equal(AuthService.claimLoginSession(actor.id, actorSessionId, testNow() + 60_000), true);
     const actorToken = AuthService.generateJwtToken({
       id: actor.id,
       username: actor.username,
@@ -1026,7 +1064,7 @@ test("administrator session revocation aliases enforce the same internal-role po
     for (const endpoint of endpoints) {
       const target = createUser(`revoke-protected-${randomUUID()}`, "staff");
       const targetSessionId = randomUUID();
-      assert.equal(AuthService.claimLoginSession(target.id, targetSessionId, Date.now() + 60_000), true);
+      assert.equal(AuthService.claimLoginSession(target.id, targetSessionId, testNow() + 60_000), true);
       const response = await fetch(`${baseUrl}${endpoint(target.id)}`, {
         method: "POST",
         headers: { Authorization: "Bearer " + actorToken },
@@ -1042,7 +1080,7 @@ test("administrator session revocation aliases enforce the same internal-role po
   ].entries()) {
     const actor = createUser(`revoke-stale-admin-${index}-${randomUUID()}`, "admin");
     const actorSessionId = randomUUID();
-    assert.equal(AuthService.claimLoginSession(actor.id, actorSessionId, Date.now() + 60_000), true);
+    assert.equal(AuthService.claimLoginSession(actor.id, actorSessionId, testNow() + 60_000), true);
     const staleAdminToken = AuthService.generateJwtToken({
       id: actor.id,
       username: actor.username,
@@ -1052,7 +1090,7 @@ test("administrator session revocation aliases enforce the same internal-role po
     }, actorSessionId);
     const target = createUser(`revoke-stale-admin-target-${randomUUID()}`, "staff");
     const targetSessionId = randomUUID();
-    assert.equal(AuthService.claimLoginSession(target.id, targetSessionId, Date.now() + 60_000), true);
+    assert.equal(AuthService.claimLoginSession(target.id, targetSessionId, testNow() + 60_000), true);
     db.prepare("UPDATE users SET role = ?, account_type = ? WHERE id = ?")
       .run(updatedAccount.role, updatedAccount.accountType, actor.id);
 
@@ -1068,7 +1106,7 @@ test("administrator session revocation aliases enforce the same internal-role po
 
   const operator = createUser(`revoke-input-admin-${randomUUID()}`, "admin");
   const operatorSessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(operator.id, operatorSessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(operator.id, operatorSessionId, testNow() + 60_000), true);
   const operatorToken = AuthService.generateJwtToken({
     id: operator.id,
     username: operator.username,
@@ -1205,10 +1243,10 @@ test("authentication routes fail closed when session and password services fail"
 
   const administrator = createUser(`revoke-service-failure-admin-${randomUUID()}`, "admin");
   const administratorSessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(administrator.id, administratorSessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(administrator.id, administratorSessionId, testNow() + 60_000), true);
   const target = createUser(`revoke-service-failure-target-${randomUUID()}`, "staff");
   const targetSessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(target.id, targetSessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(target.id, targetSessionId, testNow() + 60_000), true);
   const administratorToken = AuthService.generateJwtToken({
     id: administrator.id,
     username: administrator.username,
@@ -1235,10 +1273,10 @@ test("authentication routes fail closed when session and password services fail"
 
   const auditAdministrator = createUser(`revoke-audit-failure-admin-${randomUUID()}`, "admin");
   const auditAdministratorSessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(auditAdministrator.id, auditAdministratorSessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(auditAdministrator.id, auditAdministratorSessionId, testNow() + 60_000), true);
   const auditTarget = createUser(`revoke-audit-failure-target-${randomUUID()}`, "staff");
   const auditTargetSessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(auditTarget.id, auditTargetSessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(auditTarget.id, auditTargetSessionId, testNow() + 60_000), true);
   const auditAdministratorToken = AuthService.generateJwtToken({
     id: auditAdministrator.id,
     username: auditAdministrator.username,
@@ -1346,7 +1384,7 @@ test("logout and administrative revocation disconnect only the intended user ses
   });
   const user = createUser(`socket-logout-${randomUUID()}`, "staff");
   const sessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(user.id, sessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(user.id, sessionId, testNow() + 60_000), true);
   sessions.set(sessionId, {
     user: { id: user.id, username: user.username, role: "staff", account_type: "INTERNAL" },
   });
@@ -1368,10 +1406,10 @@ test("logout and administrative revocation disconnect only the intended user ses
 
     const target = createUser(`socket-revoke-target-${randomUUID()}`, "staff");
     const targetSessionId = randomUUID();
-    assert.equal(AuthService.claimLoginSession(target.id, targetSessionId, Date.now() + 60_000), true);
+    assert.equal(AuthService.claimLoginSession(target.id, targetSessionId, testNow() + 60_000), true);
     const administrator = createUser(`socket-revoke-admin-${randomUUID()}`, "admin");
     const administratorSessionId = randomUUID();
-    assert.equal(AuthService.claimLoginSession(administrator.id, administratorSessionId, Date.now() + 60_000), true);
+    assert.equal(AuthService.claimLoginSession(administrator.id, administratorSessionId, testNow() + 60_000), true);
     const administratorToken = AuthService.generateJwtToken({
       id: administrator.id,
       username: administrator.username,
@@ -1398,7 +1436,7 @@ test("logout and administrative revocation disconnect only the intended user ses
 
     const logoutAllAccount = createUser(`socket-logout-all-${randomUUID()}`, "staff");
     const logoutAllSessionId = randomUUID();
-    assert.equal(AuthService.claimLoginSession(logoutAllAccount.id, logoutAllSessionId, Date.now() + 60_000), true);
+    assert.equal(AuthService.claimLoginSession(logoutAllAccount.id, logoutAllSessionId, testNow() + 60_000), true);
     app.set("io", createIo(new Map([
       ["logout-all-first", createSocket("logout-all-first", logoutAllAccount.id, logoutAllSessionId)],
       ["logout-all-second", createSocket("logout-all-second", logoutAllAccount.id, logoutAllSessionId)],
@@ -1419,7 +1457,7 @@ test("logout and administrative revocation disconnect only the intended user ses
 test("login rotates a same-account browser session and disconnects only its sockets", async () => {
   const account = createUser(`session-replacement-${randomUUID()}`, "staff");
   const previousSessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(account.id, previousSessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(account.id, previousSessionId, testNow() + 60_000), true);
   sessions.set(previousSessionId, {
     user: {
       id: account.id,

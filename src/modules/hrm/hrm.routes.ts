@@ -16,6 +16,8 @@ import bcrypt from "bcrypt";
 import { validatePassword } from "../../utils/password";
 import { syncRowToFirestore } from "../../db/firestore-sync";
 import { canCreateElevatedHrRole, canViewPayroll, isAllowedHrCreatedRole } from "../../utils/hrPermissions";
+import { deriveOrgChartFromUsers } from "../../utils/orgChart";
+import { HR_INSURANCE_EVENT_TYPES } from "./workforceAnalytics";
 
 const router = Router();
 const requireHrManage = (req: any, res: any, next: any) => {
@@ -1026,6 +1028,74 @@ router.post("/kpi/import", requirePermission("manageUsers"), async (req: any, re
 /* ==========================================================================
    10. CONTRACTS, EQUIPMENT, TRAINING, RECRUITMENT
    ========================================================================== */
+router.get("/insurance-events", requirePermission("manageUsers"), (_req: any, res: any) => {
+  try {
+    const events = db.prepare(`
+      SELECT * FROM hr_insurance_events
+      ORDER BY effective_date DESC, created_at DESC, id DESC
+    `).all();
+    res.json({ success: true, data: events });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post("/insurance-events", requirePermission("manageUsers"), (req: any, res: any) => {
+  try {
+    const { employee_id, event_type, effective_date, previous_base, new_base, note } = req.body || {};
+    if (!HR_INSURANCE_EVENT_TYPES.includes(event_type)) {
+      return res.status(400).json({ success: false, error: "Loại biến động BHXH không hợp lệ." });
+    }
+    const parsedEffectiveDate = typeof effective_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(effective_date)
+      ? new Date(`${effective_date}T00:00:00Z`)
+      : null;
+    if (!parsedEffectiveDate || Number.isNaN(parsedEffectiveDate.getTime()) || parsedEffectiveDate.toISOString().slice(0, 10) !== effective_date) {
+      return res.status(400).json({ success: false, error: "Ngày hiệu lực không hợp lệ." });
+    }
+    const parseBase = (value: unknown) => {
+      if (value === undefined || value === null || value === "") return null;
+      const parsed = Number(value);
+      return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : NaN;
+    };
+    const previousBase = parseBase(previous_base);
+    const newBase = parseBase(new_base);
+    if (Number.isNaN(previousBase) || Number.isNaN(newBase)) {
+      return res.status(400).json({ success: false, error: "Mức lương đóng BHXH phải là số không âm." });
+    }
+    if ((event_type === "insurance_join" && (newBase === null || newBase <= 0)) ||
+      (event_type === "insurance_increase" && (previousBase === null || previousBase <= 0 || newBase === null || newBase <= previousBase)) ||
+      (event_type === "insurance_decrease" && (previousBase === null || previousBase <= 0 || newBase === null || newBase <= 0 || newBase >= previousBase)) ||
+      (event_type === "insurance_stop" && (previousBase === null || previousBase <= 0 || newBase !== 0))) {
+      return res.status(400).json({ success: false, error: "Mức đóng trước/sau không phù hợp với loại biến động." });
+    }
+
+    const employee = db.prepare(`
+      SELECT id, name, title, contract_type, start_date
+      FROM users
+      WHERE id = ? AND COALESCE(account_type, 'INTERNAL') = 'INTERNAL'
+    `).get(employee_id) as any;
+    if (!employee) return res.status(404).json({ success: false, error: "Không tìm thấy nhân sự nội bộ." });
+
+    const id = uuidv4();
+    const createdAt = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO hr_insurance_events (
+        id, employee_id, employee_name, event_type, effective_date, previous_base, new_base,
+        contract_type, title, start_date, note, created_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, String(employee.id), employee.name, event_type, effective_date, previousBase, newBase,
+      employee.contract_type || "", employee.title || "", employee.start_date || "",
+      typeof note === "string" ? note.trim().slice(0, 500) : "", String(req.user?.id || ""), createdAt,
+    );
+
+    const event = db.prepare("SELECT * FROM hr_insurance_events WHERE id = ?").get(id);
+    res.status(201).json({ success: true, data: event });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 router.get("/contracts", requireHrRead, (req: any, res: any) => {
   try {
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
@@ -1266,41 +1336,38 @@ router.post("/ai-assistant", auth, requirePermission("manageUsers"), async (req:
    ========================================================================== */
 router.get("/org-chart", requirePermission("manageUsers"), (req: any, res: any) => {
   try {
-    const defaultChart = {
-      name: "Trần Ánh Dương",
-      title: "Luật sư Điều hành / CEO",
-      avatar: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150",
-      children: [
-        {
-          name: "Nguyễn Văn Hùng",
-          title: "Trưởng phòng Tố tụng",
-          avatar: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150",
-          children: [
-            { name: "Lê Minh Tuấn", title: "Luật sư Tranh tụng Senior", avatar: "" },
-            { name: "Phạm Thảo Nhi", title: "Chuyên viên Pháp lý", avatar: "" }
-          ]
-        },
-        {
-          name: "Lê Thị Mai",
-          title: "Trưởng phòng Tư vấn Doanh nghiệp",
-          avatar: "https://images.unsplash.com/photo-1580489944761-15a19d654956?w=150",
-          children: [
-            { name: "Hoàng Đức Anh", title: "Luật sư M&A", avatar: "" }
-          ]
-        },
-        {
-          name: "Trần Bảo Ngọc",
-          title: "Trưởng phòng Hành chính Nhân sự",
-          avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150",
-          children: [
-            { name: "Vũ Hải Đăng", title: "Chuyên viên C&B & Chấm công", avatar: "" }
-          ]
-        }
-      ]
-    };
-    const stored = db.prepare("SELECT value FROM settings WHERE key = ?").get("hr_org_chart") as { value?: string } | undefined;
-    const chart = stored?.value ? JSON.parse(stored.value) : defaultChart;
-    res.json({ success: true, data: chart });
+    const users = db.prepare(`
+      SELECT id, name, username, role, account_type, title, practice_areas, branch, manager_id, avatar
+      FROM users
+      WHERE name IS NOT NULL AND TRIM(name) <> ''
+      ORDER BY id ASC
+    `).all() as any[];
+    const derivedChart = deriveOrgChartFromUsers(users);
+
+    if (derivedChart) {
+      const chart = {
+        ...derivedChart,
+        name: derivedChart.name,
+        title: derivedChart.title,
+        children: derivedChart.children,
+        source: "employee-manager",
+      };
+      return res.json({ success: true, data: chart });
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        id: "empty",
+        name: "Ban Giám đốc",
+        title: "Chưa có nhân sự nội bộ",
+        department: "Chưa phân phòng",
+        branch: "Chưa xác định",
+        avatar: "",
+        children: [],
+        source: "empty",
+      },
+    });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -28,7 +29,7 @@ function createStaff(username: string, role = "lawyer") {
   `).run(username, username, role);
   const id = Number(result.lastInsertRowid);
   const sessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(id, sessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(id, sessionId, testNow() + 60_000), true);
   return {
     id,
     token: AuthService.generateJwtToken({ id, username, name: username, role }, sessionId),
@@ -90,7 +91,7 @@ test("CRM requires internal authentication and isolates leads by owner", async (
 
 test("lead activities preserve timeline and set a follow-up reminder", async () => {
   const leadId = await createLead(lawyerA.token, "Activity lead");
-  const followUpAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const followUpAt = new Date(testNow() + 24 * 60 * 60 * 1000).toISOString();
   const response = await request(`/api/crm/leads/${leadId}/activities`, lawyerA.token, "POST", {
     type: "follow_up",
     title: "Call back",
@@ -114,7 +115,7 @@ test("CRM validates pipeline stages and rejects external accounts", async () => 
   `).run("crm-test-customer", "CRM Customer");
   const externalId = Number(externalResult.lastInsertRowid);
   const sessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(externalId, sessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(externalId, sessionId, testNow() + 60_000), true);
   const customerToken = AuthService.generateJwtToken({
     id: externalId,
     username: "crm-test-customer",

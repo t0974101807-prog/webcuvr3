@@ -41,7 +41,7 @@ export const ModuleFilter: React.FC<ModuleFilterProps> = ({
   const partners = users.filter((u) => u.role !== "client" && u.name);
 
   return (
-    <div className="bg-slate-50 dark:bg-slate-800/40 p-4 border-b border-slate-200 dark:border-slate-700/60 flex flex-wrap items-center gap-3">
+    <div className="m-3 mb-0 rounded-xl border border-[#d6e7e5] bg-[#f7fbfa] p-3 flex flex-wrap items-center gap-3">
       {/* 1. Chọn chi nhánh */}
       <div className="flex flex-col min-w-[140px] flex-1 sm:flex-initial">
         <select
@@ -138,7 +138,7 @@ export const ModuleFilter: React.FC<ModuleFilterProps> = ({
           value={courtFilter}
           onChange={(e) => setCourtFilter(e.target.value)}
           placeholder={language === "vi" ? "Chọn Tòa Án khu vực" : "Select Court Area"}
-          className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md pl-3 pr-8 py-1.5 text-xs text-slate-700 dark:text-slate-200 outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition"
+          className="h-10 w-full bg-white border border-[#d6e7e5] rounded-lg pl-3 pr-8 text-xs font-bold text-[#123447] placeholder:text-[#7a8e96] outline-none focus:border-[#0f766e] focus:ring-2 focus:ring-[#dff3ef] transition"
         />
         <Search size={12} className="absolute right-2.5 top-2.5 text-slate-400" />
       </div>

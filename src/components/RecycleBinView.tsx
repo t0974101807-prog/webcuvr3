@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import DateInput from "./DateInput";
 import { api } from "../lib/api";
-import { io } from "socket.io-client";
+import { io } from "../utils/socket-client";
 import axios from "axios";
 import { clearStoredAuthentication } from "../utils/api";
 import { 
@@ -69,24 +69,35 @@ export const RecycleBinView: React.FC<RecycleBinViewProps> = ({
   user,
   onRestoreSuccess
 }) => {
-  // Theme state: default to light (false) as requested, persistent in localStorage
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem("recycle_bin_theme");
-      return saved ? saved === "dark" : false;
+      const saved = localStorage.getItem("lawfirm_theme_mode") || localStorage.getItem("theme");
+      return saved ? saved === "dark" : document.documentElement.classList.contains("dark");
     } catch {
       return false;
     }
   });
 
+  useEffect(() => {
+    const handleThemeChange = (event: Event) => {
+      const { isDarkMode } = (event as CustomEvent<{ isDarkMode?: boolean }>).detail || {};
+      if (typeof isDarkMode === "boolean") setIsDarkMode(isDarkMode);
+    };
+    window.addEventListener("global-theme-changed", handleThemeChange);
+    return () => window.removeEventListener("global-theme-changed", handleThemeChange);
+  }, []);
+
   const toggleTheme = () => {
-    setIsDarkMode(prev => {
-      const next = !prev;
-      try {
-        localStorage.setItem("recycle_bin_theme", next ? "dark" : "light");
-      } catch {}
-      return next;
-    });
+    const next = !isDarkMode;
+    setIsDarkMode(next);
+    document.documentElement.classList.toggle("dark", next);
+    try {
+      localStorage.setItem("lawfirm_theme_mode", next ? "dark" : "light");
+      localStorage.setItem("theme", next ? "dark" : "light");
+    } catch (error) {
+      console.warn("Could not cache the theme preference locally:", error);
+    }
+    window.dispatchEvent(new CustomEvent("global-theme-changed", { detail: { isDarkMode: next } }));
   };
 
   const [items, setItems] = useState<RecycleBinItem[]>([]);

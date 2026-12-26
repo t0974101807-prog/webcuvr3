@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { testNow } from "../../testUtils/testClock";
+import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
@@ -8,8 +9,11 @@ import { after, test } from "node:test";
 import { hashDeviceApiKey } from "./deviceApiKey";
 
 const isolatedRoot = mkdtempSync(path.join(os.tmpdir(), "lawfirm-iot-http-test-"));
+const originalCwd = process.cwd();
 process.chdir(isolatedRoot);
 process.env.NODE_ENV = "test";
+process.env.SQLITE_DATA_DIR = isolatedRoot;
+process.env.SQLITE_DB_PATH = path.join(isolatedRoot, "lawfirm.db");
 
 const [{ default: db }, { default: iotRouter }, { cleanupExpiredPersonTracks }, { AuthService }] = await Promise.all([
   import("../../db/database"),
@@ -51,7 +55,7 @@ const employeeId = db.prepare(`
   VALUES (?, ?, ?, ?, ?)
 `).run("iot-http-test-user", "not-used", "IoT HTTP Test User", "staff", "IOTTEST001").lastInsertRowid;
 const employeeSessionId = "iot-http-test-employee-session";
-assert.equal(AuthService.claimLoginSession(Number(employeeId), employeeSessionId, Date.now() + 60 * 60 * 1000), true);
+assert.equal(AuthService.claimLoginSession(Number(employeeId), employeeSessionId, testNow() + 60 * 60 * 1000), true);
 const employeeToken = AuthService.generateJwtToken({
   id: Number(employeeId),
   username: "iot-http-test-user",
@@ -65,7 +69,7 @@ const clientUserId = Number(db.prepare(`
   VALUES (?, ?, ?, ?, ?)
 `).run("iot-http-test-client", "not-used", "IoT Test Client", "client", "CUSTOMER").lastInsertRowid);
 const clientSessionId = "iot-http-test-client-session";
-assert.equal(AuthService.claimLoginSession(clientUserId, clientSessionId, Date.now() + 60 * 60 * 1000), true);
+assert.equal(AuthService.claimLoginSession(clientUserId, clientSessionId, testNow() + 60 * 60 * 1000), true);
 const clientToken = AuthService.generateJwtToken({
   id: clientUserId,
   username: "iot-http-test-client",
@@ -77,7 +81,7 @@ const trackingAdminId = Number(db.prepare(`
   INSERT INTO users (username, password, name, role) VALUES (?, ?, ?, ?)
 `).run("iot-tracking-admin", "not-used", "IoT Tracking Admin", "admin").lastInsertRowid);
 const trackingAdminSessionId = "iot-tracking-admin-session";
-assert.equal(AuthService.claimLoginSession(trackingAdminId, trackingAdminSessionId, Date.now() + 24 * 60 * 60 * 1000), true);
+assert.equal(AuthService.claimLoginSession(trackingAdminId, trackingAdminSessionId, testNow() + 24 * 60 * 60 * 1000), true);
 const trackingAdminToken = AuthService.generateJwtToken({
   id: trackingAdminId,
   username: "iot-tracking-admin",
@@ -95,7 +99,13 @@ assert.ok(address && typeof address !== "string");
 const baseUrl = `http://127.0.0.1:${address.port}`;
 
 after(async () => {
-  await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  try {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  } finally {
+    db.close();
+    process.chdir(originalCwd);
+    rmSync(isolatedRoot, { recursive: true, force: true });
+  }
 });
 
 test("MCP diagnostics and permission mappings are restricted while audit logs allow authenticated accounts", async () => {
@@ -373,7 +383,7 @@ test("updates the current track snapshot instead of storing every tracker frame"
       confidence: 0.93,
       center_x: 0.48,
       center_y: 0.72,
-      observed_at: new Date(Date.now() + 1).toISOString(),
+      observed_at: new Date(testNow() + 1).toISOString(),
     }),
   });
   const result = await response.json() as { success: boolean; event?: { id: number; event_type: string } };
@@ -408,7 +418,7 @@ test("returns tracking events to an authenticated administrator", async () => {
 });
 
 test("physically deletes person track events after their retention deadline", () => {
-  const expiredAt = new Date(Date.now() - 60_000).toISOString();
+  const expiredAt = new Date(testNow() - 60_000).toISOString();
   db.prepare(`
     INSERT INTO iot_person_track_events (device_id, track_id, event_type, observed_at, expires_at)
     VALUES (?, ?, 'exited', ?, ?)
@@ -478,7 +488,7 @@ test("rolls back the attendance event if the HR attendance write fails", async (
     VALUES (?, ?, ?, ?, ?)
   `).run("iot-http-rollback-user", "not-used", "IoT Rollback User", "staff", "IOTROLLBACK001").lastInsertRowid);
   const rollbackSessionId = "iot-http-rollback-session";
-  assert.equal(AuthService.claimLoginSession(rollbackEmployeeId, rollbackSessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(rollbackEmployeeId, rollbackSessionId, testNow() + 60_000), true);
   const rollbackToken = AuthService.generateJwtToken({
     id: rollbackEmployeeId,
     username: "iot-http-rollback-user",

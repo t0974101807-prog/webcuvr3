@@ -1,3 +1,5 @@
+import { isCapacitorApp, isTauriApp, getInstallationId, readLicenseToken, TAURI_LICENSE_REQUIRED_EVENT } from "./tauriRuntime";
+
 const isExpectedAuthProbe = (targetUrl: string): boolean => {
   const normalized = targetUrl.toLowerCase();
   return (
@@ -121,11 +123,26 @@ const getSafeFallback = (targetUrl: string): any => {
   return {};
 };
 
+const isLicensingRequest = (url: string): boolean => url.includes("/api/licensing/");
+
+const createApiErrorResponse = (message: string, status = 503): Response =>
+  new Response(JSON.stringify({ success: false, error: message }), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
 export const fetchApi = async (url: string, options: RequestInit = {}) => {
   const viteEnvironment = (import.meta as ImportMeta & {
-    env?: { VITE_API_BASE_URL?: string };
+    env?: { MODE?: string; VITE_API_BASE_URL?: string };
   }).env;
-  const requestUrl = resolveApiUrl(url, viteEnvironment?.VITE_API_BASE_URL);
+  const apiBaseUrl = viteEnvironment?.VITE_API_BASE_URL?.trim()
+    || (isTauriApp() && viteEnvironment?.MODE === "native-dev" ? window.location.origin : "");
+  if ((isTauriApp() || isCapacitorApp()) && url.startsWith("/api/") && !apiBaseUrl) {
+    return createApiErrorResponse(
+      `Chưa cấu hình máy chủ API cho ứng dụng ${isCapacitorApp() ? "mobile" : "desktop"}. Quản trị viên cần thiết lập VITE_API_BASE_URL.`
+    );
+  }
+  const requestUrl = resolveApiUrl(url, apiBaseUrl);
 
   let token: string | null = null;
   try {
@@ -171,6 +188,13 @@ export const fetchApi = async (url: string, options: RequestInit = {}) => {
     }
   }
 
+  if (isTauriApp()) {
+    headers.set("X-App-Platform", "tauri");
+    headers.set("X-App-Installation-Id", getInstallationId());
+    const licenseToken = readLicenseToken();
+    if (licenseToken) headers.set("X-App-License-Token", licenseToken);
+  }
+
   // Prevent aggressive browser caching for all API calls
   try {
     headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -197,6 +221,11 @@ export const fetchApi = async (url: string, options: RequestInit = {}) => {
     if (!options.signal?.aborted && !(err instanceof Error && err.name === "AbortError")) {
       console.warn(`[API] Native fetch failed for ${requestUrl}:`, err);
     }
+    if (isLicensingRequest(url)) {
+      return createApiErrorResponse(
+        `Không thể kết nối máy chủ cấp phép tại ${requestUrl}. Kiểm tra URL API và trạng thái triển khai máy chủ.`
+      );
+    }
     const fallbackData = getSafeFallback(url);
     return {
       ok: false,
@@ -215,6 +244,17 @@ export const fetchApi = async (url: string, options: RequestInit = {}) => {
     bodyText = await response.text();
   } catch (e) {
     console.warn("Failed to read response body:", e);
+  }
+
+  if (response.status === 402 && isTauriApp()) {
+    try {
+      const payload = JSON.parse(bodyText);
+      if (payload?.code === "APP_LICENSE_REQUIRED") {
+        window.dispatchEvent(new Event(TAURI_LICENSE_REQUIRED_EVENT));
+      }
+    } catch {
+      // Other payment-required responses are not licensing events.
+    }
   }
 
   if (response.status === 401) {
@@ -240,6 +280,12 @@ export const fetchApi = async (url: string, options: RequestInit = {}) => {
         trimmed.startsWith("<html") ||
         trimmed.includes("Starting Server...")
       ) {
+        if (isLicensingRequest(url)) {
+          const reason = response.status === 404
+            ? "API cấp phép chưa được triển khai tại máy chủ này (HTTP 404)."
+            : `Máy chủ cấp phép trả về trang không hợp lệ (HTTP ${response.status}).`;
+          return { success: false, error: reason };
+        }
         if (!isExpectedAuthProbe(url)) {
           console.warn(`[API] Intercepted HTML response from ${url}. Returning safe fallback.`);
         }
@@ -248,6 +294,12 @@ export const fetchApi = async (url: string, options: RequestInit = {}) => {
       try {
         return JSON.parse(bodyText);
       } catch (err) {
+        if (isLicensingRequest(url)) {
+          return {
+            success: false,
+            error: `Phản hồi API cấp phép không hợp lệ (HTTP ${response.status}). Kiểm tra API đã được triển khai.`,
+          };
+        }
         console.warn(`[API] JSON parse error for ${url}:`, err);
         return getSafeFallback(url);
       }

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Phone, MessageCircle, X, Send, Paperclip, FileText, Image as ImageIcon, Home, MessageSquare, Search, ChevronRight, ChevronLeft, ThumbsUp, Smile } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { fetchApi } from '../utils/api';
-import { io, Socket } from 'socket.io-client';
+import { io, Socket } from '../utils/socket-client';
 import { useContactSettings } from '../hooks/useContactSettings';
 
 export default function FloatingActions() {

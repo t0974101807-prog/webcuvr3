@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { MessageSquare, X, ImageIcon, Video, Paperclip, FileText, Send } from "lucide-react";
-import { io, Socket } from "socket.io-client";
+import { io, Socket } from "../utils/socket-client";
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { fetchApi } from "../utils/api";

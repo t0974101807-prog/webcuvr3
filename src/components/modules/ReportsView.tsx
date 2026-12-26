@@ -276,8 +276,8 @@ export function ReportsView({
           const Icon = report.icon;
           const accentMap: Record<string, string> = {
             blue: "from-blue-500 to-cyan-500 text-blue-600",
-            amber: "from-amber-500 to-orange-500 text-amber-600",
-            orange: "from-orange-500 to-red-500 text-orange-600",
+            amber: "from-amber-500 to-amber-600 text-amber-700",
+            orange: "from-amber-500 to-rose-500 text-amber-700",
             rose: "from-rose-500 to-purple-500 text-rose-600",
             emerald: "from-emerald-500 to-teal-500 text-emerald-600",
             sky: "from-sky-500 to-indigo-500 text-sky-600",

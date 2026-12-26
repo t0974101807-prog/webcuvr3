@@ -1,7 +1,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import { consumeMcpConfirmation, issueMcpConfirmation } from "../mcp/confirmation";
+import { consumeMcpConfirmation, issueMcpConfirmation } from "../../application/mcp/confirmation";
 
 export type OpenMausBotTool = Pick<Tool, "name" | "inputSchema"> & Partial<Pick<Tool, "title" | "description">>;
 

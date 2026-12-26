@@ -28,7 +28,7 @@ export const ModuleTimeline: React.FC<ModuleTimelineProps> = ({
     <div className="fixed inset-y-0 right-0 w-full max-w-md bg-white dark:bg-slate-900 shadow-2xl z-[90] flex flex-col border-l border-slate-100 dark:border-slate-800 animate-in slide-in-from-right duration-300">
       <div className="p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
         <div className="flex items-center gap-2 text-slate-900 dark:text-slate-100 font-bold text-sm">
-          <Calendar size={16} className="text-[var(--color-primary)] dark:text-[var(--color-accent)]" />
+          <Calendar size={16} className="text-[var(--color-primary)] dark:text-[var(--color-accent)] dark:text-[#F2D27A]" />
           <span>{language === "vi" ? "Lịch trình hồ sơ chuyên môn" : "Specialized Dossier Timeline"}</span>
         </div>
         <button

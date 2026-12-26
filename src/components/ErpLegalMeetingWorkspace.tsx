@@ -371,7 +371,7 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
       title: "Model Context Protocol",
       subtitle: "một chuẩn kết nối cho Claude Code",
       description: "MCP định nghĩa cách thức AI kết nối trực tiếp đến các nguồn dữ liệu bảo mật, biến AI thành trợ lý độc lập có thể đọc tập tin, truy vấn database và gọi API cục bộ.",
-      highlightWords: ["filesystem", "GitHub", "database", "Slack", "Google Docs", "Notion", "Stripe", "API nội bộ"]
+      highlightWords: ["filesystem", "GitHub", "database", "Slack", "Google Docs", "Notion", "API nội bộ"]
     },
     {
       title: "Kiến Trúc Hoạt Động",
@@ -717,16 +717,16 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
     <div className={hideHeader ? "text-slate-100" : "min-h-screen bg-[#070d19] text-slate-100 flex flex-col font-sans leading-relaxed tracking-tight"} id="erp-main-view">
       {/* Modern Top Header Bar */}
       {!hideHeader && (
-        <div className="bg-[#0a1224] border-b border-[#15233d] p-6 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4" id="top_header_bar">
+        <div className="bg-gradient-to-r from-[#eff8f7] to-white border-b border-[#cfe3e1] p-6 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4" id="top_header_bar">
           <div>
-            <h1 className="text-sm font-black text-white uppercase tracking-wider flex items-center space-x-2" id="header_user_greeting">
+            <h1 className="text-sm font-black text-[#123447] uppercase tracking-wider flex items-center space-x-2" id="header_user_greeting">
               <span className="p-1.5 bg-[#e2b13c] text-slate-950 rounded-lg mr-2"><Scale size={14} /></span>
               <span>Không gian Trí tuệ Pháp lý & Giám sát Toàn cầu (Cockpit)</span>
             </h1>
             <p className="text-xs text-slate-400 font-bold mt-1" id="header_current_date">Công ty Luật TNHH Ánh Dương • 24H Radar State</p>
           </div>
           <div className="flex flex-wrap items-center gap-3" id="top_controls_wrapper">
-            <div className="flex flex-wrap items-center gap-1.5 bg-slate-950 p-1.5 rounded-2xl border border-[#15233d]" id="workspace_tab_switcher">
+            <div className="flex flex-wrap items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-[#b9d8d5] shadow-sm" id="workspace_tab_switcher">
               <button 
                 onClick={() => setActiveWorkspaceTab("WORLD_MONITOR")}
                 className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all duration-200 flex items-center space-x-1.5 ${
@@ -759,7 +759,7 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
               <button 
                 onClick={() => setActiveWorkspaceTab("MEETILY_AI")}
                 className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all duration-200 ${
-                  activeWorkspaceTab === "MEETILY_AI" ? "bg-[#e2b13c] text-slate-950 shadow-md shadow-[#e2b13c]/10" : "text-slate-400 hover:text-white"
+                  activeWorkspaceTab === "MEETILY_AI" ? "bg-[#0f766e] text-white shadow-md shadow-[#0f766e]/15" : "text-[#3f5d6c] hover:text-[#0f766e] hover:bg-[#edf7f5]"
                 }`}
                 id="tab_trigger_meetily"
               >
@@ -768,7 +768,7 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
               <button 
                 onClick={() => setActiveWorkspaceTab("VIBEVOICE_SIMULATOR")}
                 className={`px-3 py-1.5 rounded-xl text-xs font-black transition-all duration-200 flex items-center space-x-1.5 ${
-                  activeWorkspaceTab === "VIBEVOICE_SIMULATOR" ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/10" : "text-slate-400 hover:text-white"
+                  activeWorkspaceTab === "VIBEVOICE_SIMULATOR" ? "bg-[#0369a1] text-white shadow-md shadow-[#0369a1]/15" : "text-[#3f5d6c] hover:text-[#0369a1] hover:bg-[#edf5fa]"
                 }`}
                 id="tab_trigger_vibevoice"
               >
@@ -1205,10 +1205,10 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
 
         {/* TAB 3: MICROSOFT VIBEVOICE SIMULATOR */}
         {activeWorkspaceTab === "VIBEVOICE_SIMULATOR" && (
-          <div className="bg-[#0a1224] border border-[#15233d] rounded-3xl p-6 space-y-6 animate-in fade-in duration-300" id="vibevoice_container">
+          <div className="bg-white border border-[#b9d8d5] rounded-3xl p-6 space-y-6 animate-in fade-in duration-300 shadow-sm" id="vibevoice_container">
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-[#15233d] pb-4" id="vibevoice_header">
               <div>
-                <h2 className="text-xs font-black uppercase text-white tracking-widest flex items-center space-x-2" id="vibevoice_title">
+                <h2 className="text-xs font-black uppercase text-[#123447] tracking-widest flex items-center space-x-2" id="vibevoice_title">
                   <Volume2 className="text-emerald-400 animate-pulse" size={16} />
                   <span>Microsoft VibeVoice Multi-Speaker Simulator</span>
                 </h2>
@@ -1216,7 +1216,7 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
               </div>
               <div className="flex items-center space-x-2.5" id="vibevoice_rate_selector">
                 <span className="text-xs text-slate-400 font-bold">Tokenizer Rate:</span>
-                <select value={vibeVoiceRate} onChange={(e: any) => setVibeVoiceRate(e.target.value)} className="bg-slate-950 border border-[#15233d] text-[#e2b13c] text-[10px] font-black rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-[#e2b13c]" id="select_vibevoice_rate">
+                <select value={vibeVoiceRate} onChange={(e: any) => setVibeVoiceRate(e.target.value)} className="bg-white border border-[#9fcac5] text-[#0f766e] text-[10px] font-black rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-[#0f766e]" id="select_vibevoice_rate">
                   <option value="7.5Hz">7.5 Hz (Ultra-Low Cost)</option>
                   <option value="15Hz">15 Hz (High-Fidelity)</option>
                 </select>
@@ -1224,17 +1224,17 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6" id="vibevoice_panels_grid">
-              <div className="bg-slate-950 border border-[#15233d] rounded-2xl p-5 space-y-4" id="speakers_panel">
+              <div className="bg-[#f7fbfa] border border-[#cfe3e1] rounded-2xl p-5 space-y-4" id="speakers_panel">
                 <span className="text-[9px] font-black uppercase text-slate-500 tracking-wider block border-b border-slate-900 pb-2" id="speakers_label">Phân Vai Speakers</span>
                 <div className="space-y-3" id="speakers_list">
                   {speakers.map((spk) => (
-                    <div key={spk.id} className="bg-slate-900/60 border border-[#15233d]/50 rounded-xl p-3 flex justify-between items-center" id={`speaker_item_${spk.id}`}>
+                    <div key={spk.id} className="bg-white border border-[#d6e7e5] rounded-xl p-3 flex justify-between items-center" id={`speaker_item_${spk.id}`}>
                       <div className="space-y-1">
                         <div className="flex items-center space-x-1.5">
                           <span className={`w-2 h-2 rounded-full ${spk.color}`}></span>
-                          <span className="text-xs font-black text-white">{spk.name}</span>
+                          <span className="text-xs font-black text-[#123447]">{spk.name}</span>
                         </div>
-                        <p className="text-[10px] text-slate-400 font-bold">{spk.role} ({spk.tone})</p>
+                        <p className="text-[10px] text-[#5d7380] font-bold">{spk.role} ({spk.tone})</p>
                       </div>
                       <div className="flex items-end space-x-0.5 h-6">
                         {[...Array(5)].map((_, idx) => (
@@ -1247,27 +1247,27 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
               </div>
 
               <div className="lg:col-span-2 space-y-4" id="vibevoice_control_area">
-                <div className="bg-[#15233d]/40 border border-[#15233d] rounded-2xl p-6 space-y-4" id="audio_synthesis_player">
+                <div className="bg-[#edf7f5] border border-[#c8dfdc] rounded-2xl p-6 space-y-4" id="audio_synthesis_player">
                   <div className="flex justify-between items-center" id="player_header">
                     <div>
-                      <span className="text-[9px] bg-indigo-500/10 border border-indigo-500/20 px-2 py-0.5 rounded text-indigo-400 font-black">Conversational Synthesis</span>
-                      <h4 className="text-xs font-black text-white mt-1.5" id="synthesis_script_title">Hòa giải đền bù Dự án Metro số 2</h4>
+                      <span className="text-[9px] bg-[#e3f1ef] border border-[#acd1cd] px-2 py-0.5 rounded text-[#0f766e] font-black">Conversational Synthesis</span>
+                      <h4 className="text-xs font-black text-[#123447] mt-1.5" id="synthesis_script_title">Hòa giải đền bù Dự án Metro số 2</h4>
                     </div>
                     {!vibeVoicePlaying ? (
-                      <button onClick={() => setVibeVoicePlaying(true)} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black rounded-xl transition-all duration-200 flex items-center space-x-1.5 shadow-lg shadow-emerald-600/10" id="btn_play_synthesis">
+                      <button onClick={() => setVibeVoicePlaying(true)} className="px-4 py-2.5 bg-[#0f766e] hover:bg-[#0d625b] text-white text-xs font-black rounded-xl transition-all duration-200 flex items-center space-x-1.5 shadow-lg shadow-[#0f766e]/20" id="btn_play_synthesis">
                         <PlayCircle size={14} />
                         <span>MÔ PHỎNG GIỌNG NÓI</span>
                       </button>
                     ) : (
-                      <button onClick={() => setVibeVoicePlaying(false)} className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-black rounded-xl transition-all duration-200 flex items-center space-x-1.5 shadow-lg shadow-rose-600/10" id="btn_pause_synthesis">
+                      <button onClick={() => setVibeVoicePlaying(false)} className="px-4 py-2.5 bg-[#b91c1c] hover:bg-[#991b1b] text-white text-xs font-black rounded-xl transition-all duration-200 flex items-center space-x-1.5 shadow-lg shadow-rose-600/20" id="btn_pause_synthesis">
                         <PauseCircle size={14} />
                         <span>DỪNG PHÁT THOẠI</span>
                       </button>
                     )}
                   </div>
                   <div className="space-y-1.5" id="synthesis_progress_bar">
-                    <div className="w-full bg-slate-900 rounded-full h-1.5 overflow-hidden flex">
-                      <div className="bg-emerald-400 h-full transition-all duration-100" style={{ width: `${vibeVoiceProgress}%` }}></div>
+                    <div className="w-full bg-[#dcebe8] rounded-full h-1.5 overflow-hidden flex">
+                      <div className="bg-[#0f766e] h-full transition-all duration-100" style={{ width: `${vibeVoiceProgress}%` }}></div>
                     </div>
                     <div className="flex justify-between text-[10px] font-mono font-bold text-slate-500">
                       <span>{formatTime(Math.floor((vibeVoiceProgress / 100) * 17))}</span>
@@ -1275,16 +1275,16 @@ export default function ErpLegalMeetingWorkspace({ language = "vi", user, extern
                     </div>
                   </div>
                   
-                  <div className="bg-slate-950 p-4 rounded-xl border border-slate-900 space-y-3" id="vibevoice_script_subtitle">
-                    <span className="text-[9px] font-black uppercase text-indigo-400">Dòng phụ đề đồng bộ:</span>
+                  <div className="bg-white p-4 rounded-xl border border-[#d6e7e5] space-y-3" id="vibevoice_script_subtitle">
+                    <span className="text-[9px] font-black uppercase text-[#0f766e]">Dòng phụ đề đồng bộ:</span>
                     <div className="text-xs font-bold space-y-1.5" id="script_lines_wrapper">
                       {scriptLines.map((line, idx) => (
                         <p 
                           key={idx} 
                           className={`transition-colors duration-200 p-2 rounded-lg ${
                             vibeVoicePlaying && currentLineIndex === idx 
-                              ? "bg-slate-900 text-[#e2b13c]" 
-                              : "text-slate-500"
+                              ? "bg-[#dff1ed] text-[#123447] ring-1 ring-[#acd1cd]" 
+                              : "text-[#466271]"
                           }`}
                         >
                           <strong>{line.speakerName}:</strong> {line.text}

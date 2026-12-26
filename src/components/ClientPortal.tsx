@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import DateInput from "./DateInput";
-import { Shield, MessageCircle, FileText, Clock, Send, ChevronRight, Paperclip, Download, Calendar, PenTool, Maximize2, Minimize2 } from 'lucide-react';
+import { Shield, MessageCircle, FileText, Clock, Send, ChevronRight, Paperclip, Download, Calendar, PenTool, Maximize2, Minimize2, Users } from 'lucide-react';
 import { fetchApi } from '../utils/api';
 import { motion } from 'motion/react';
-import { io, Socket } from 'socket.io-client';
+import { io, Socket } from '../utils/socket-client';
 import ClientManagement from './ClientManagement';
 import { useContactSettings } from '../hooks/useContactSettings';
 import DocumentSigning from './DocumentSigning';
@@ -11,6 +11,7 @@ import { useFullscreen } from '../hooks/useFullscreen';
 import { matchesClientRecord } from '../utils/clientRecordLink';
 import { getClientCaseSummary, getClientCaseTitle } from '../utils/clientCasePresentation';
 import { isExternalAccount, isInternalManagementAccount } from '../utils/accountType';
+import { getMappedPathId, toRouteSlug } from '../utils/routes';
 
 interface ClientPortalProps {
   user: any;
@@ -26,7 +27,33 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
 
   const [cases, setCases] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'cases' | 'messages' | 'appointments' | 'signing'>('cases');
+  const [activeTab, setActiveTab] = useState<'cases' | 'messages' | 'appointments' | 'signing'>(() => getMappedPathId(window.location.pathname, {
+    'ho-so': 'cases',
+    'tin-nhan': 'messages',
+    'lich-hen': 'appointments',
+    'ky-so': 'signing',
+  }, 'cases') as 'cases' | 'messages' | 'appointments' | 'signing');
+
+  useEffect(() => {
+    const applyUrlTab = () => {
+      setActiveTab(getMappedPathId(window.location.pathname, {
+        'ho-so': 'cases',
+        'tin-nhan': 'messages',
+        'lich-hen': 'appointments',
+        'ky-so': 'signing',
+      }, 'cases') as 'cases' | 'messages' | 'appointments' | 'signing');
+    };
+    applyUrlTab();
+    window.addEventListener('popstate', applyUrlTab);
+    return () => window.removeEventListener('popstate', applyUrlTab);
+  }, []);
+
+  useEffect(() => {
+    if (window.location.pathname === '/client-portal' || window.location.pathname.startsWith('/client-portal/')) {
+      const tabSlug = { cases: 'ho-so', messages: 'tin-nhan', appointments: 'lich-hen', signing: 'ky-so' }[activeTab];
+      window.history.replaceState({}, '', `/client-portal/${tabSlug}`);
+    }
+  }, [activeTab]);
   const [messages, setMessages] = useState<any[]>([]);
   const [newMessage, setNewMessage] = useState('');
   const [showClientManagement, setShowClientManagement] = useState(false);
@@ -191,8 +218,8 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#f7f4ee] font-sans text-[#142333]">
-      <header className="sticky top-0 z-20 border-b border-[#e7e0d5] bg-[#fffdfb]/95 px-4 backdrop-blur-xl sm:px-6 lg:px-10">
+    <div className="client-portal min-h-screen surface-page font-sans text-[#142333]">
+      <header className="client-portal-header sticky top-0 z-20 border-b border-[#e7e0d5] bg-[#fffdfb]/95 px-4 backdrop-blur-xl sm:px-6 lg:px-10">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 sm:h-[68px] sm:gap-4">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
             <img
@@ -233,7 +260,7 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 pb-12 pt-6 sm:px-6 sm:pt-9 lg:px-10">
+      <main className="mx-auto max-w-7xl px-4 pb-28 pt-6 sm:px-6 sm:pb-12 sm:pt-9 lg:px-10">
         <section className="relative isolate overflow-hidden rounded-[26px] bg-[#073b43] px-5 py-7 text-white shadow-[0_24px_70px_-35px_rgba(7,59,67,0.65)] sm:px-8 sm:py-9 lg:px-10">
           <div aria-hidden="true" className="pointer-events-none absolute -right-20 -top-32 h-80 w-80 rounded-full border border-white/10" />
           <div aria-hidden="true" className="pointer-events-none absolute -right-6 -top-20 h-64 w-64 rounded-full border border-[#c89f3c]/25" />
@@ -270,18 +297,30 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
           <div className="flex min-w-max gap-2 rounded-2xl border border-[#e7e0d5] bg-[#fffdfb] p-1.5 shadow-[0_8px_24px_-20px_rgba(20,35,51,0.4)] sm:w-fit sm:gap-1">
           <button
             type="button"
-            aria-pressed={activeTab === 'cases'}
+            aria-pressed={activeTab === 'cases' && !showClientManagement}
             onClick={() => {
+              setShowClientManagement(false);
               setActiveTab('cases');
-              if (isInternalManagementAccount(user)) {
-                setShowClientManagement((current) => !current);
-              }
             }}
-            className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all sm:px-5 sm:text-sm ${activeTab === 'cases' ? 'bg-[#01434e] text-white shadow-sm' : 'text-[#5d6878] hover:bg-[#f3efe8] hover:text-[#142333]'}`}
+            className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all sm:px-5 sm:text-sm ${activeTab === 'cases' && !showClientManagement ? 'bg-[#01434e] text-white shadow-sm' : 'text-[#5d6878] hover:bg-[#f3efe8] hover:text-[#142333]'}`}
           >
             <FileText size={17} />
             Hồ sơ vụ việc
           </button>
+          {isInternalManagementAccount(user) && (
+            <button
+              type="button"
+              aria-pressed={activeTab === 'cases' && showClientManagement}
+              onClick={() => {
+                setActiveTab('cases');
+                setShowClientManagement(true);
+              }}
+              className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all sm:px-5 sm:text-sm ${activeTab === 'cases' && showClientManagement ? 'bg-[#01434e] text-white shadow-sm' : 'text-[#5d6878] hover:bg-[#f3efe8] hover:text-[#142333]'}`}
+            >
+              <Users size={17} />
+              Quản lý Khách hàng & Đối tác
+            </button>
+          )}
           <button
             type="button"
             aria-pressed={activeTab === 'messages'}
@@ -315,7 +354,7 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
             }}
             className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition-all sm:px-5 sm:text-sm ${activeTab === 'signing' ? 'bg-[#f5ecd4] text-[#694c0c] shadow-sm' : 'text-[#5d6878] hover:bg-[#f3efe8] hover:text-[#142333]'}`}
           >
-            <PenTool size={17} className={activeTab === 'signing' ? 'text-[#9b741e]' : 'text-[#b5892f]'} />
+            <PenTool size={17} className={activeTab === 'signing' ? 'text-[#75540b]' : 'text-[#75540b]'} />
             Ký hồ sơ số
           </button>
           </div>
@@ -326,7 +365,7 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
             <section className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="mb-1 text-[11px] font-bold tracking-[0.16em] text-[#9b741e]">CỔNG KHÁCH HÀNG & ĐỐI TÁC</p>
+                  <p className="mb-1 text-[11px] font-bold tracking-[0.16em] text-[#75540b]">CỔNG KHÁCH HÀNG & ĐỐI TÁC</p>
                   <h3 className="font-sans text-2xl font-semibold tracking-tight text-[#142333]">Quản lý Khách hàng & Đối tác</h3>
                 </div>
                 <button
@@ -343,7 +382,7 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
           <div ref={casesTabRef} className={`rounded-2xl ${casesVC}`}>
             <div className="mb-5 flex flex-wrap items-end justify-between gap-3 px-1">
               <div>
-                <p className="mb-1 text-[11px] font-bold tracking-[0.16em] text-[#9b741e]">TỔNG QUAN HỒ SƠ</p>
+                <p className="mb-1 text-[11px] font-bold tracking-[0.16em] text-[#75540b]">TỔNG QUAN HỒ SƠ</p>
                 <h3 className="flex items-center gap-2 font-sans text-2xl font-semibold tracking-tight text-[#142333] sm:text-[28px]">
                   Hồ sơ vụ việc
                   <span className="rounded-full bg-[#e7f2f1] px-2.5 py-1 font-sans text-xs font-bold text-[#01434e]">{cases.length}</span>
@@ -366,7 +405,7 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
                 <p className="text-slate-500">Đang tải dữ liệu hồ sơ...</p>
               </div>
             ) : cases.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[#d7d0c4] bg-[#fffdfb] px-6 py-14 text-center">
+              <div className="rounded-2xl border border-dashed border-[#d7d0c4] bg-[#fffdfb] px-6 pb-28 pt-14 text-center sm:pb-14">
                 <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#e7f2f1] text-[#01434e]">
                   <FileText size={25} />
                 </div>
@@ -552,7 +591,7 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
           <div ref={appointmentsTabRef} className={`rounded-2xl ${apptsVC}`}>
             <div className="mb-5 flex flex-wrap items-end justify-between gap-3 px-1">
               <div>
-                <p className="mb-1 text-[11px] font-bold tracking-[0.16em] text-[#9b741e]">KẾ HOẠCH TƯ VẤN</p>
+                <p className="mb-1 text-[11px] font-bold tracking-[0.16em] text-[#75540b]">KẾ HOẠCH TƯ VẤN</p>
                 <h3 className="flex items-center gap-2 font-sans text-2xl font-semibold tracking-tight text-[#142333] sm:text-[28px]">
                   Lịch hẹn tư vấn
                   <span className="rounded-full bg-[#e7f2f1] px-2.5 py-1 font-sans text-xs font-bold text-[#01434e]">{appointments.length}</span>
@@ -701,7 +740,7 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
             )}
 
             {appointments.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[#d7d0c4] bg-[#fffdfb] px-6 py-14 text-center">
+              <div className="rounded-2xl border border-dashed border-[#d7d0c4] bg-[#fffdfb] px-6 pb-28 pt-14 text-center sm:pb-14">
                 <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#e7f2f1] text-[#01434e]">
                   <Clock size={25} />
                 </div>
@@ -773,9 +812,9 @@ export default function ClientPortal({ user, onBack }: ClientPortalProps) {
           <div ref={signingTabRef} className={`rounded-2xl ${signingVC}`}>
             <div className="mb-5 flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-[#eadfbe] bg-[#fffdf7] p-4 shadow-sm sm:p-5">
               <div>
-                <p className="mb-1 text-[11px] font-bold tracking-[0.16em] text-[#9b741e]">XÁC NHẬN ĐIỆN TỬ</p>
+                <p className="mb-1 text-[11px] font-bold tracking-[0.16em] text-[#75540b]">XÁC NHẬN ĐIỆN TỬ</p>
                 <h3 className="flex items-center gap-2 font-sans text-xl font-semibold tracking-tight text-[#142333] sm:text-2xl">
-                  <PenTool className="text-[#9b741e]" size={20} />
+                  <PenTool className="text-[#75540b]" size={20} />
                   Không gian ký hồ sơ số
                 </h3>
               </div>

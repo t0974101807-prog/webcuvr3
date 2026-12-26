@@ -103,6 +103,17 @@ export const ModuleTable: React.FC<ModuleTableProps> = ({
     return searchedRecords.slice(startIndex, startIndex + pageSize);
   }, [searchedRecords, startIndex, pageSize]);
 
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
+
+  const pageNumbers = useMemo(() => {
+    const maxVisiblePages = 5;
+    const firstPage = Math.max(1, Math.min(currentPage - 2, totalPages - maxVisiblePages + 1));
+    const lastPage = Math.min(totalPages, firstPage + maxVisiblePages - 1);
+    return Array.from({ length: Math.max(0, lastPage - firstPage + 1) }, (_, index) => firstPage + index);
+  }, [currentPage, totalPages]);
+
   // Handle Clipboard Copy
   const handleCopyPhone = (id: string, phone: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -124,10 +135,10 @@ export const ModuleTable: React.FC<ModuleTableProps> = ({
   };
 
   return (
-    <div className="bg-white dark:bg-slate-950 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 overflow-hidden">
+    <div className="m-3 bg-[#fffdfb] rounded-xl shadow-sm border border-[#d6e7e5] overflow-hidden">
       
       {/* 1. Header Toolbar matching Image 2 */}
-      <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-slate-50/50 dark:bg-slate-900/30">
+      <div className="m-3 mb-0 p-3 rounded-xl border border-[#cfe3e1] flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-[#edf7f5]">
         
         {/* Left Side: Page Size Selector & Total Status Text */}
         <div className="flex flex-wrap items-center gap-3">
@@ -141,21 +152,21 @@ export const ModuleTable: React.FC<ModuleTableProps> = ({
                 setPageSize(Number(e.target.value));
                 setCurrentPage(1);
               }}
-              className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-2 py-1 text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:border-emerald-500"
+              className="h-9 bg-white border border-[#d6e7e5] rounded-lg px-3 text-xs font-semibold text-[#123447] focus:outline-none focus:border-[#0f766e] focus:ring-2 focus:ring-[#dff3ef]"
             >
               <option value={10}>10</option>
               <option value={25}>25</option>
               <option value={50}>50</option>
               <option value={100}>100</option>
             </select>
-            <span className="text-xs text-slate-500 dark:text-slate-400">
+            <span className="text-xs font-semibold text-[#5d7380]">
               {language === "vi" ? "mục" : "entries"}
             </span>
           </div>
 
           <div className="h-4 w-px bg-slate-300 dark:bg-slate-700 hidden sm:block"></div>
 
-          <span className="text-xs text-slate-600 dark:text-slate-400 font-medium">
+          <span className="text-xs text-[#123447] font-bold">
             {language === "vi" ? (
               `${totalItems > 0 ? startIndex + 1 : 0} đến ${Math.min(
                 startIndex + pageSize,
@@ -175,7 +186,7 @@ export const ModuleTable: React.FC<ModuleTableProps> = ({
           {/* Export / Import Button Group inside support toolbar */}
           <div className="flex items-center gap-1.5">
             {onImportSuccess && (
-              <label className="px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-bold rounded flex items-center gap-1 cursor-pointer transition">
+              <label className="px-3 py-2 bg-[#0f766e] hover:bg-[#0d625b] text-white text-[11px] font-bold rounded-lg flex items-center gap-1 cursor-pointer transition">
                 <ArrowUpFromLine size={12} />
                 <span>{language === "vi" ? "Nhập Excel" : "Import Excel"}</span>
                 <input
@@ -189,7 +200,7 @@ export const ModuleTable: React.FC<ModuleTableProps> = ({
             {onExportExcel && (
               <button
                 onClick={onExportExcel}
-                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold rounded flex items-center gap-1 cursor-pointer transition"
+                className="px-3 py-2 bg-[#dff3ef] hover:bg-[#cfe9e4] text-[#0f766e] border border-[#cfe3e1] text-[11px] font-bold rounded-lg flex items-center gap-1 cursor-pointer transition"
               >
                 <Download size={12} />
                 <span>{language === "vi" ? "Xuất Excel" : "Export Excel"}</span>
@@ -198,7 +209,7 @@ export const ModuleTable: React.FC<ModuleTableProps> = ({
             {onExportCSV && (
               <button
                 onClick={onExportCSV}
-                className="px-2.5 py-1 bg-slate-600 hover:bg-slate-500 text-white text-[11px] font-bold rounded flex items-center gap-1 cursor-pointer transition"
+                className="px-3 py-2 bg-white hover:bg-[#f7fbfa] text-[#123447] border border-[#d6e7e5] text-[11px] font-bold rounded-lg flex items-center gap-1 cursor-pointer transition"
               >
                 <Download size={12} />
                 <span>{language === "vi" ? "Xuất CSV" : "Export CSV"}</span>
@@ -209,8 +220,8 @@ export const ModuleTable: React.FC<ModuleTableProps> = ({
           <div className="h-4 w-px bg-slate-300 dark:bg-slate-700 hidden md:block"></div>
 
           {/* Search "Tìm:" */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="text-xs font-bold text-[#123447]">
               {language === "vi" ? "Tìm:" : "Search:"}
             </span>
             <input
@@ -220,7 +231,7 @@ export const ModuleTable: React.FC<ModuleTableProps> = ({
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded px-3 py-1 text-xs text-slate-700 dark:text-slate-200 outline-none focus:border-emerald-500 transition"
+              className="h-9 w-full min-w-36 max-w-48 bg-white border border-[#d6e7e5] rounded-lg px-3 text-xs font-semibold text-[#123447] placeholder:text-[#7a8e96] outline-none focus:border-[#0f766e] focus:ring-2 focus:ring-[#dff3ef] transition sm:w-48"
               placeholder={language === "vi" ? "Nhập từ khóa..." : "Keyword..."}
             />
           </div>
@@ -238,38 +249,19 @@ export const ModuleTable: React.FC<ModuleTableProps> = ({
               </button>
 
               {/* Page Number Buttons */}
-              {Array.from({ length: Math.min(5, totalPages) }, (_, idx) => {
-                const pageNum = idx + 1;
-                return (
-                  <button
-                    key={pageNum}
-                    onClick={() => setCurrentPage(pageNum)}
-                    className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
-                      currentPage === pageNum
-                        ? "bg-emerald-600 text-white border border-emerald-600"
-                        : "border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-                    }`}
-                  >
-                    {pageNum}
-                  </button>
-                );
-              })}
-
-              {totalPages > 5 && (
-                <>
-                  <span className="text-xs text-slate-400 px-1">...</span>
-                  <button
-                    onClick={() => setCurrentPage(totalPages)}
-                    className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
-                      currentPage === totalPages
-                        ? "bg-emerald-600 text-white border border-emerald-600"
-                        : "border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-                    }`}
-                  >
-                    {totalPages}
-                  </button>
-                </>
-              )}
+              {pageNumbers.map((pageNum) => (
+                <button
+                  key={pageNum}
+                  onClick={() => setCurrentPage(pageNum)}
+                  className={`px-2.5 py-1 rounded text-xs font-semibold transition cursor-pointer ${
+                    currentPage === pageNum
+                      ? "bg-emerald-600 text-white border border-emerald-600"
+                      : "border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  {pageNum}
+                </button>
+              ))}
 
               {/* Sau */}
               <button
@@ -289,10 +281,10 @@ export const ModuleTable: React.FC<ModuleTableProps> = ({
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse min-w-[2200px]">
           <thead>
-            <tr className="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider select-none">
-              <th className="py-3.5 px-3 text-center w-12 sticky left-0 bg-slate-50 dark:bg-slate-900 z-10">STT</th>
-              <th className="py-3.5 px-3 min-w-[170px] sticky left-12 bg-slate-50 dark:bg-slate-900 z-10">{language === "vi" ? "1. Số HĐ" : "1. Contract ID"}</th>
-              <th className="py-3.5 px-3 min-w-[160px] sticky left-[218px] bg-slate-50 dark:bg-slate-900 z-10 border-r border-slate-200 dark:border-slate-800">{language === "vi" ? "2. Tên KH" : "2. Customer Name"}</th>
+            <tr className="bg-[#edf7f5] border-b border-[#cfe3e1] text-[11px] font-extrabold text-[#123447] uppercase tracking-wide select-none">
+              <th className="py-3 px-3 text-center w-12 sticky left-0 bg-[#edf7f5] z-10">STT</th>
+              <th className="py-3 px-3 min-w-[170px] sticky left-12 bg-[#edf7f5] z-10">{language === "vi" ? "1. Số HĐ" : "1. Contract ID"}</th>
+              <th className="py-3 px-3 min-w-[160px] sticky left-[218px] bg-[#edf7f5] z-10 border-r border-[#d6e7e5]">{language === "vi" ? "2. Tên KH" : "2. Customer Name"}</th>
               <th className="py-3.5 px-3 min-w-[140px]">{language === "vi" ? "3. Điện thoại KH" : "3. Phone"}</th>
               <th className="py-3.5 px-3 min-w-[110px]">{language === "vi" ? "4. Mã Code" : "4. Code"}</th>
               <th className="py-3.5 px-3 min-w-[140px]">{language === "vi" ? "5. Địa chỉ" : "5. Address"}</th>
@@ -308,15 +300,15 @@ export const ModuleTable: React.FC<ModuleTableProps> = ({
               <th className="py-3.5 px-3 min-w-[140px]">{language === "vi" ? "15. Tình trạng khoản vay" : "15. Loan Status"}</th>
               <th className="py-3.5 px-3 min-w-[130px]">{language === "vi" ? "16. Loại hồ sơ" : "16. Category"}</th>
               <th className="py-3.5 px-3 text-center min-w-[140px] font-extrabold">{language === "vi" ? "17. HÀNH ĐỘNG GỌI" : "17. CALL ACTION"}</th>
-              <th className="py-3.5 px-3 text-center min-w-[180px] sticky right-0 bg-slate-50 dark:bg-slate-900 z-10 border-l border-slate-200 dark:border-slate-800">{language === "vi" ? "18. Thao tác" : "18. Action"}</th>
+              <th className="py-3 px-3 text-center min-w-[180px] sticky right-0 bg-[#edf7f5] z-10 border-l border-[#d6e7e5]">{language === "vi" ? "18. Thao tác" : "18. Action"}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-[11px]">
             {paginatedRecords.length === 0 ? (
               <tr>
                 <td colSpan={19} className="py-16 text-center">
-                  <Inbox className="mx-auto h-12 w-12 text-slate-300 dark:text-slate-700" />
-                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mt-4">
+                  <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-[#d6e7e5] bg-[#edf7f5] text-[#0f766e]"><Inbox className="h-5 w-5" /></span>
+                  <p className="text-xs font-bold text-[#5d7380] mt-3">
                     {language === "vi" ? "Không tìm thấy hồ sơ nào phù hợp." : "No matching records found."}
                   </p>
                 </td>

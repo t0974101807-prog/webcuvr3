@@ -49,7 +49,7 @@ export default function ERPRecordContractInfo({
                     setSelectedContractType("HĐDVPL");
                     setShowContractDetailsModal(true);
                   }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-transparent hover:bg-gradient-to-r hover:from-blue-600 hover:to-indigo-600 hover:bg-clip-text transition-all duration-300 active:scale-95"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#01434e] transition-all duration-300 active:scale-95"
                 >
                   <Eye size={16} />
                 </button>
@@ -101,7 +101,7 @@ export default function ERPRecordContractInfo({
                     setSelectedContractType("HĐUQ");
                     setShowContractDetailsModal(true);
                   }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-transparent hover:bg-gradient-to-r hover:from-blue-600 hover:to-indigo-600 hover:bg-clip-text transition-all duration-300 active:scale-95"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#01434e] transition-all duration-300 active:scale-95"
                 >
                   <Eye size={16} />
                 </button>

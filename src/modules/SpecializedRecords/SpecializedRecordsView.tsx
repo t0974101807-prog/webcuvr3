@@ -367,7 +367,7 @@ export const SpecializedRecordsView: React.FC<SpecializedRecordsViewProps> = ({
   };
 
   return (
-    <div className="space-y-6 relative min-h-[70vh]">
+    <div className="specialized-records-workspace space-y-6 relative min-h-[70vh]">
       
       {/* 1. Header with dynamic configuration-driven title & actions */}
       <ModuleHeader
@@ -449,7 +449,7 @@ export const SpecializedRecordsView: React.FC<SpecializedRecordsViewProps> = ({
       )}
 
       {/* 1.5. Scope Switcher and User Assignment Badge */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 bg-slate-50 dark:bg-slate-800/30 rounded-2xl border border-slate-200 dark:border-slate-800/80">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 bg-[#f7fbfa] rounded-xl border border-[#d6e7e5]">
         <div className="flex items-center gap-3">
           <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {language === "vi" ? "Bộ lọc phân bổ:" : "Assignment Scope:"}
@@ -502,7 +502,7 @@ export const SpecializedRecordsView: React.FC<SpecializedRecordsViewProps> = ({
 
       {/* 3. Main Workspace */}
       <div className="w-full space-y-4">
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-850 shadow-sm overflow-hidden">
+        <div className="bg-[#fffdfb] rounded-xl border border-[#d6e7e5] shadow-sm p-1">
           {/* Top dropdown filters matching Image 2 */}
           <ModuleFilter
             activeModule={activeModule}

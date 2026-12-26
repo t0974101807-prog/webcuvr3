@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, ShieldCheck, Upload } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  FileText,
+  ShieldCheck,
+  Upload,
+  Volume2,
+} from "lucide-react";
 import { fetchApi } from "../utils/api";
+import { createMeetingMinutesDocx } from "../utils/meetingMinutesDocx";
 
 interface CaseRecord {
   id: string;
@@ -38,6 +48,8 @@ interface MinutesPage {
 
 const PAGE_SIZE = 20;
 const MAX_FILE_BYTES = 1024 * 1024;
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const MAX_SPEECH_CHUNK_LENGTH = 6000;
 const MEETILY_RELEASES_URL = "https://github.com/Zackriya-Solutions/meeting-minutes/releases/latest";
 
 async function readJson(response: Response): Promise<any> {
@@ -54,6 +66,59 @@ function getErrorMessage(payload: any, fallback: string): string {
   return fallback;
 }
 
+function formatSubtitleTimestamp(seconds: number, separator: string): string {
+  const safeSeconds = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  const secs = safeSeconds % 60;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}${separator}${String(secs).padStart(2, "0")}`;
+}
+
+function parseSubtitleTimestamp(value: string): number {
+  const match = value.match(/^(\d{1,2}):(\d{2})(?:[:.](\d{2}))?$/);
+  if (!match) return 0;
+  const [, hour, minute, second = "0"] = match;
+  return Number(hour) * 3600 + Number(minute) * 60 + Number(second);
+}
+
+function buildSubtitleFile(content: string, format: "srt" | "vtt"): string {
+  const lines = content.split(/\n+/).map((line) => line.trim()).filter(Boolean);
+  const cues: Array<{ start: number; end: number; text: string }> = [];
+  lines.forEach((line, index) => {
+    const timestampMatch = line.match(/(?:^|\s)(\d{1,2}:\d{2}(?:[:.]\d{2})?)\s*(?:-|–|to)?\s*(\d{1,2}:\d{2}(?:[:.]\d{2})?)?/i);
+    const start = timestampMatch ? parseSubtitleTimestamp(timestampMatch[1]) : index * 4;
+    const end = timestampMatch?.[2] ? parseSubtitleTimestamp(timestampMatch[2]) : start + 4;
+    const text = line.replace(timestampMatch?.[0] || "", "").replace(/^[-–]\s*/, "").trim() || line;
+    cues.push({ start: Math.max(0, start), end: Math.max(start + 1, end), text });
+  });
+  if (!cues.length) return format === "vtt" ? "WEBVTT\n\n" : "";
+  if (format === "vtt") {
+    return `WEBVTT\n\n${cues.map((cue) => `${formatSubtitleTimestamp(cue.start, ".")}000 --> ${formatSubtitleTimestamp(cue.end, ".")}000\n${cue.text}`).join("\n\n")}\n`;
+  }
+  return cues.map((cue, index) => `${index + 1}\n${formatSubtitleTimestamp(cue.start, ",")}000 --> ${formatSubtitleTimestamp(cue.end, ",")}000\n${cue.text}`).join("\n\n") + "\n";
+}
+
+function splitSpeechText(text: string): string[] {
+  const chunks: string[] = [];
+  let remaining = text.trim();
+  while (remaining.length > MAX_SPEECH_CHUNK_LENGTH) {
+    const limit = MAX_SPEECH_CHUNK_LENGTH;
+    const boundary = Math.max(
+      remaining.lastIndexOf("\n", limit - 1),
+      remaining.lastIndexOf(". ", limit - 1),
+      remaining.lastIndexOf("? ", limit - 1),
+      remaining.lastIndexOf("! ", limit - 1),
+    );
+    const splitAt = boundary > limit * 0.6
+      ? boundary + 1
+      : Math.max(remaining.lastIndexOf(" ", limit), Math.floor(limit * 0.6));
+    chunks.push(remaining.slice(0, splitAt).trim());
+    remaining = remaining.slice(splitAt).trim();
+  }
+  if (remaining) chunks.push(remaining);
+  return chunks;
+}
+
 export default function MeetingMinutesWorkspace() {
   const [cases, setCases] = useState<CaseRecord[]>([]);
   const [selectedCaseId, setSelectedCaseId] = useState("");
@@ -66,10 +131,20 @@ export default function MeetingMinutesWorkspace() {
   const [title, setTitle] = useState("");
   const [sourceFilename, setSourceFilename] = useState("");
   const [content, setContent] = useState("");
+  const [draftCaseId, setDraftCaseId] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [audioFile, setAudioFile] = useState<File | null>(null);
+  const [hotwords, setHotwords] = useState("");
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [isGeneratingSpeech, setIsGeneratingSpeech] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const audioInputRef = useRef<HTMLInputElement>(null);
+  const speechAudioRef = useRef<HTMLAudioElement | null>(null);
+  const speechObjectUrlRef = useRef<string | null>(null);
+  const speechRequestRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -136,6 +211,18 @@ export default function MeetingMinutesWorkspace() {
     };
   }, [selectedCaseId, minutesOffset, refreshKey]);
 
+  useEffect(() => {
+    setIsSpeaking(false);
+    setIsGeneratingSpeech(false);
+    return () => {
+      speechRequestRef.current?.abort();
+      speechAudioRef.current?.pause();
+      speechAudioRef.current = null;
+      if (speechObjectUrlRef.current) URL.revokeObjectURL(speechObjectUrlRef.current);
+      speechObjectUrlRef.current = null;
+    };
+  }, [selectedCaseId, selectedMinute?.id]);
+
   const handleFileSelection = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
     if (!file) return;
@@ -144,6 +231,9 @@ export default function MeetingMinutesWorkspace() {
     setContent("");
     setSourceFilename("");
     setTitle("");
+    setDraftCaseId("");
+    setAudioFile(null);
+    if (audioInputRef.current) audioInputRef.current.value = "";
 
     if (!/\.(?:txt|md)$/i.test(file.name)) {
       setErrorMessage("Chỉ nhận tệp biên bản .txt hoặc .md; không tải tệp âm thanh lên.");
@@ -164,15 +254,74 @@ export default function MeetingMinutesWorkspace() {
       setSourceFilename(file.name);
       setTitle(file.name.replace(/\.(?:txt|md)$/i, "").slice(0, 150));
       setContent(text);
+      setDraftCaseId(selectedCaseId);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Không thể đọc tệp văn bản UTF-8.");
       event.currentTarget.value = "";
     }
   };
 
+  const handleAudioSelection = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0] || null;
+    setErrorMessage("");
+    setSuccessMessage("");
+    setAudioFile(null);
+    if (!file) return;
+    if (file.size === 0 || file.size > MAX_AUDIO_BYTES) {
+      setErrorMessage("Tệp âm thanh phải có nội dung và không vượt quá 25 MiB.");
+      event.currentTarget.value = "";
+      return;
+    }
+    if (!/\.(?:avi|flac|m4a|mkv|mov|mp3|mp4|ogg|opus|wav|webm)$/i.test(file.name)) {
+      setErrorMessage("Chọn tệp WAV, MP3, M4A, MP4, WebM, OGG, OPUS, FLAC, MOV, MKV hoặc AVI.");
+      event.currentTarget.value = "";
+      return;
+    }
+    setAudioFile(file);
+    setContent("");
+    setSourceFilename("");
+    setTitle("");
+    setDraftCaseId("");
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const handleTranscribeAudio = async () => {
+    if (!selectedCaseId || !audioFile || isTranscribing) return;
+    const transcribingCaseId = selectedCaseId;
+    setErrorMessage("");
+    setSuccessMessage("");
+    setIsTranscribing(true);
+    try {
+      const formData = new FormData();
+      formData.append("audio", audioFile);
+      if (hotwords.trim()) formData.append("hotwords", hotwords.trim().slice(0, 500));
+      const response = await fetchApi(
+        `/api/meetings/cases/${encodeURIComponent(transcribingCaseId)}/transcribe`,
+        { method: "POST", body: formData },
+      );
+      const payload = await readJson(response);
+      if (!response.ok || typeof payload?.transcript !== "string" || !payload.transcript.trim()) {
+        throw new Error(getErrorMessage(payload, "Không thể phiên âm tệp."));
+      }
+      const basename = audioFile.name
+        .replace(/\.[^.]+$/, "")
+        .replace(/[\\/]/g, "_")
+        .slice(0, 240) || "ban-phien-am";
+      setSourceFilename(`${basename}.txt`);
+      setTitle(basename.slice(0, 150));
+      setContent(payload.transcript);
+      setDraftCaseId(transcribingCaseId);
+      setSuccessMessage("Đã phiên âm. Hãy xem lại nội dung và bấm Lưu vào hồ sơ khi sẵn sàng.");
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Không thể phiên âm tệp.");
+    } finally {
+      setIsTranscribing(false);
+    }
+  };
+
   const handleImport = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!selectedCaseId || !sourceFilename || !content || isSaving) return;
+    if (!selectedCaseId || draftCaseId !== selectedCaseId || !sourceFilename || !content || isSaving) return;
     setErrorMessage("");
     setSuccessMessage("");
     setIsSaving(true);
@@ -190,6 +339,9 @@ export default function MeetingMinutesWorkspace() {
       setTitle("");
       setSourceFilename("");
       setContent("");
+      setDraftCaseId("");
+      setAudioFile(null);
+      if (audioInputRef.current) audioInputRef.current.value = "";
       if (fileInputRef.current) fileInputRef.current.value = "";
       setMinutesOffset(0);
       setSuccessMessage("Biên bản đã được lưu vào hồ sơ đã chọn.");
@@ -221,16 +373,116 @@ export default function MeetingMinutesWorkspace() {
     }
   };
 
-  const handleDownloadMinute = () => {
+  const handleDownloadMinute = async (format: "txt" | "srt" | "vtt" | "docx" = "txt") => {
     if (!selectedMinute) return;
-    const downloadUrl = URL.createObjectURL(
-      new Blob([selectedMinute.content], { type: "text/plain;charset=utf-8" }),
-    );
+    const basename = selectedMinute.sourceFilename.replace(/\.(txt|md)$/i, "") || "ban-phien-am";
+    if (format === "docx") {
+      const blob = await createMeetingMinutesDocx({
+        title: selectedMinute.title,
+        sourceFilename: selectedMinute.sourceFilename,
+        createdAt: selectedMinute.createdAt,
+        content: selectedMinute.content,
+      });
+      const downloadUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = `${basename}.docx`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 0);
+      return;
+    }
+    const text = format === "txt"
+      ? selectedMinute.content
+      : buildSubtitleFile(selectedMinute.content, format);
+    const mimeType = format === "txt" ? "text/plain;charset=utf-8" : `application/${format === "vtt" ? "vtt" : "x-subrip"};charset=utf-8`;
+    const downloadUrl = URL.createObjectURL(new Blob([text], { type: mimeType }));
     const link = document.createElement("a");
     link.href = downloadUrl;
-    link.download = selectedMinute.sourceFilename;
+    link.download = `${basename}.${format}`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 0);
+  };
+
+  const handleSpeakMinute = () => {
+    if (speechAudioRef.current || speechRequestRef.current) {
+      speechRequestRef.current?.abort();
+      speechRequestRef.current = null;
+      speechAudioRef.current?.pause();
+      speechAudioRef.current = null;
+      if (speechObjectUrlRef.current) URL.revokeObjectURL(speechObjectUrlRef.current);
+      speechObjectUrlRef.current = null;
+      setIsSpeaking(false);
+      setIsGeneratingSpeech(false);
+      return;
+    }
+    if (!selectedMinute || !selectedCaseId) return;
+
+    const controller = new AbortController();
+    speechRequestRef.current = controller;
+    setErrorMessage("");
+    const chunks = splitSpeechText(selectedMinute.content);
+    const playChunk = async (index: number) => {
+      if (controller.signal.aborted) return;
+      setIsGeneratingSpeech(true);
+      try {
+        const response = await fetchApi(
+          `/api/meetings/cases/${encodeURIComponent(selectedCaseId)}/speech`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: chunks[index] }),
+            signal: controller.signal,
+          },
+        );
+        if (!response.ok) {
+          const payload = await readJson(response);
+          throw new Error(getErrorMessage(payload, "Không thể tạo giọng đọc."));
+        }
+        const objectUrl = URL.createObjectURL(await response.blob());
+        if (controller.signal.aborted) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        const audio = new Audio(objectUrl);
+        speechObjectUrlRef.current = objectUrl;
+        speechAudioRef.current = audio;
+        audio.onended = () => {
+          audio.pause();
+          speechAudioRef.current = null;
+          if (speechObjectUrlRef.current) URL.revokeObjectURL(speechObjectUrlRef.current);
+          speechObjectUrlRef.current = null;
+          if (index + 1 < chunks.length) {
+            void playChunk(index + 1);
+          } else {
+            speechRequestRef.current = null;
+            setIsSpeaking(false);
+          }
+        };
+        audio.onerror = () => {
+          setErrorMessage("Không thể phát tệp giọng đọc.");
+          controller.abort();
+          speechAudioRef.current = null;
+          speechRequestRef.current = null;
+          setIsSpeaking(false);
+          if (speechObjectUrlRef.current) URL.revokeObjectURL(speechObjectUrlRef.current);
+          speechObjectUrlRef.current = null;
+        };
+        await audio.play();
+        setIsSpeaking(true);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setErrorMessage(error instanceof Error ? error.message : "Không thể tạo giọng đọc.");
+          speechAudioRef.current = null;
+          speechRequestRef.current = null;
+          setIsSpeaking(false);
+          if (speechObjectUrlRef.current) URL.revokeObjectURL(speechObjectUrlRef.current);
+          speechObjectUrlRef.current = null;
+        }
+      } finally {
+        setIsGeneratingSpeech(false);
+      }
+    };
+    void playChunk(0);
   };
 
   const currentPage = minutesPage
@@ -240,6 +492,7 @@ export default function MeetingMinutesWorkspace() {
     ? Math.max(1, Math.ceil(minutesPage.pagination.totalItems / minutesPage.pagination.limit))
     : 1;
   const canImportMinutes = Boolean(minutesPage?.permissions.canImport);
+  const contentByteLength = new Blob([content]).size;
 
   return (
     <section className="space-y-5" aria-labelledby="meetily-companion-title">
@@ -249,8 +502,8 @@ export default function MeetingMinutesWorkspace() {
             Meetily · Biên bản họp
           </h2>
           <p className="mt-1 text-xs leading-5 text-slate-400">
-            Dùng Meetily Desktop riêng để ghi âm và phiên âm tại máy; hệ thống này chỉ nhận tệp văn bản,
-            không truy cập micro hoặc nhận âm thanh.
+            Có thể nhập biên bản văn bản hoặc tải bản ghi đã được phép xử lý để phiên âm bằng VibeVoice.
+            Hệ thống không tự truy cập micro hay ghi âm cuộc họp.
           </p>
         </div>
         <a
@@ -271,13 +524,13 @@ export default function MeetingMinutesWorkspace() {
             <div>
               <h3 className="text-sm font-bold text-white">Quy trình riêng tư</h3>
               <ol className="mt-2 list-inside list-decimal space-y-2 text-xs leading-5 text-slate-400">
-                <li>Chạy Meetily Desktop và xử lý cuộc họp theo cấu hình của ứng dụng.</li>
-                <li>Lưu hoặc xuất nội dung biên bản thành tệp .txt hoặc .md.</li>
-                <li>Chọn hồ sơ được cấp quyền rồi nhập tệp văn bản vào hồ sơ đó.</li>
+                <li>Ghi âm bằng công cụ họp đã được cho phép; ứng dụng này không tự bật micro hoặc ghi âm.</li>
+                <li>Tải tệp âm thanh để gửi tới VibeVoice ASR đã cấu hình, hoặc nhập biên bản .txt/.md.</li>
+                <li>Xem lại bản phiên âm rồi chủ động lưu vào hồ sơ được cấp quyền.</li>
               </ol>
               <p className="mt-3 text-xs leading-5 text-slate-500">
-                Không có phiên âm trực tiếp hay tóm tắt AI trong trình duyệt. Hãy xác nhận cấu hình mô hình
-                cục bộ của Meetily trước khi xử lý nội dung mật.
+                Tệp âm thanh không được lưu vào hệ thống. Nội dung âm thanh/văn bản được gửi tới máy chủ VibeVoice
+                do đơn vị triển khai cấu hình; kiểm tra chính sách dữ liệu trước khi xử lý hồ sơ mật.
               </p>
             </div>
           </div>
@@ -288,6 +541,53 @@ export default function MeetingMinutesWorkspace() {
             </p>
           )}
           <form onSubmit={handleImport} className="space-y-3 border-t border-[#15233d] pt-4">
+            <section className="space-y-3 border-b border-[#15233d] pb-4" aria-labelledby="meeting-audio-transcription">
+              <h3 id="meeting-audio-transcription" className="flex items-center gap-2 text-sm font-bold text-white">
+                <FileText size={15} aria-hidden="true" />
+                Phiên âm bằng VibeVoice
+              </h3>
+              <p className="text-[11px] leading-5 text-slate-400">
+                Chỉ gửi bản ghi đã được phép xử lý tới máy chủ VibeVoice được cấu hình. Tệp âm thanh chỉ dùng để phiên âm,
+                không được lưu; bạn có thể xem lại bản chép lời trước khi lưu vào hồ sơ.
+              </p>
+              <input
+                ref={audioInputRef}
+                id="meeting-audio-file"
+                type="file"
+                accept=".avi,.flac,.m4a,.mkv,.mov,.mp3,.mp4,.ogg,.opus,.wav,.webm,audio/*,video/*"
+                onChange={handleAudioSelection}
+                disabled={!canImportMinutes || isTranscribing || isSaving}
+                className="block w-full cursor-pointer rounded-lg border border-[#35445f] bg-[#0a1224] text-xs text-slate-300 file:mr-3 file:border-0 file:bg-slate-800 file:px-3 file:py-2.5 file:font-semibold file:text-slate-100 hover:file:bg-slate-700"
+              />
+              {audioFile && (
+                <p className="break-all text-xs text-slate-500">
+                  Tệp đã chọn: {audioFile.name} · {(audioFile.size / (1024 * 1024)).toFixed(1)} MiB
+                </p>
+              )}
+              <div>
+                <label htmlFor="meeting-audio-hotwords" className="mb-1.5 block text-xs font-semibold text-slate-300">
+                  Tên riêng hoặc thuật ngữ pháp lý (không bắt buộc)
+                </label>
+                <input
+                  id="meeting-audio-hotwords"
+                  value={hotwords}
+                  maxLength={500}
+                  onChange={(event) => setHotwords(event.currentTarget.value)}
+                  disabled={!canImportMinutes || isTranscribing}
+                  placeholder="Ví dụ: tên các bên, mã hồ sơ"
+                  className="w-full rounded-lg border border-[#35445f] bg-[#0a1224] px-3 py-2.5 text-sm text-white outline-none focus:border-[#e2b13c]"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleTranscribeAudio()}
+                disabled={!canImportMinutes || isTranscribing || isSaving || !audioFile || !selectedCaseId}
+                className="inline-flex items-center gap-2 rounded-lg border border-[#e2b13c] px-3 py-2.5 text-xs font-black text-[#e2b13c] transition hover:bg-[#e2b13c]/10 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <FileText size={14} aria-hidden="true" />
+                {isTranscribing ? "ĐANG PHIÊN ÂM..." : "PHIÊN ÂM TỆP"}
+              </button>
+            </section>
             <h3 className="flex items-center gap-2 text-sm font-bold text-white">
               <Upload size={15} aria-hidden="true" />
               Nhập biên bản vào hồ sơ
@@ -304,7 +604,7 @@ export default function MeetingMinutesWorkspace() {
                   setMinutesOffset(0);
                   setSuccessMessage("");
                 }}
-                disabled={cases.length === 0}
+                disabled={cases.length === 0 || isTranscribing || isSaving}
                 className="w-full rounded-lg border border-[#35445f] bg-[#0a1224] px-3 py-2.5 text-sm text-white outline-none focus:border-[#e2b13c] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {cases.length === 0 && <option value="">Không có hồ sơ được phép truy cập</option>}
@@ -333,6 +633,11 @@ export default function MeetingMinutesWorkspace() {
               />
             </div>
 
+            {sourceFilename && draftCaseId !== selectedCaseId && (
+              <p role="alert" className="text-xs text-amber-300">
+                Tệp nháp thuộc hồ sơ khác. Hãy chọn lại hồ sơ đó để tiếp tục lưu.
+              </p>
+            )}
             {sourceFilename && (
               <>
                 <div>
@@ -349,9 +654,25 @@ export default function MeetingMinutesWorkspace() {
                   />
                 </div>
                 <p className="break-all text-xs text-slate-500">Tệp đã chọn: {sourceFilename}</p>
+                <div>
+                  <label htmlFor="meeting-minutes-draft-content" className="mb-1.5 block text-xs font-semibold text-slate-300">
+                    Xem lại và chỉnh sửa nội dung biên bản
+                  </label>
+                  <textarea
+                    id="meeting-minutes-draft-content"
+                    value={content}
+                    onChange={(event) => setContent(event.currentTarget.value)}
+                    disabled={!canImportMinutes || isSaving}
+                    rows={10}
+                    className="w-full rounded-lg border border-[#35445f] bg-[#0a1224] px-3 py-2.5 text-sm leading-6 text-white outline-none focus:border-[#e2b13c] disabled:opacity-60"
+                  />
+                  <p className="mt-1 text-right text-[11px] text-slate-500">
+                    {contentByteLength.toLocaleString("vi-VN")} / 1.048.576 byte
+                  </p>
+                </div>
                 <button
                   type="submit"
-                  disabled={!canImportMinutes || isSaving || !selectedCaseId || !title.trim()}
+                  disabled={!canImportMinutes || isSaving || !selectedCaseId || draftCaseId !== selectedCaseId || !title.trim() || !content.trim() || contentByteLength > MAX_FILE_BYTES}
                   className="inline-flex items-center gap-2 rounded-lg bg-[#e2b13c] px-3 py-2.5 text-xs font-black text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Upload size={14} aria-hidden="true" />
@@ -360,7 +681,7 @@ export default function MeetingMinutesWorkspace() {
               </>
             )}
             <p className="text-[11px] leading-5 text-slate-500">
-              Chỉ khi bấm “Lưu”, nội dung tệp văn bản mới được gửi qua hệ thống để gắn vào hồ sơ; không tải âm thanh.
+              Âm thanh chỉ gửi đi khi bạn bấm “Phiên âm”; bản chép lời chỉ được lưu vào hồ sơ khi bạn bấm “Lưu”.
             </p>
           </form>
         </aside>
@@ -417,14 +738,43 @@ export default function MeetingMinutesWorkspace() {
                     </button>
                     {selectedMinute?.id === minute.id && (
                       <div className="border-t border-[#24334c] p-3">
-                        <div className="mb-2 flex justify-end">
+                        <div className="mb-2 flex flex-wrap justify-end gap-2">
                           <button
+                                    type="button"
+                                    onClick={() => void handleSpeakMinute()}
+                                    className="inline-flex items-center gap-1.5 rounded-md border border-[#35445f] px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-[#e2b13c]"
+                                  >
+                                    <Volume2 size={13} aria-hidden="true" />
+                                    {isGeneratingSpeech ? "DỪNG TẠO GIỌNG" : isSpeaking ? "DỪNG ĐỌC" : "ĐỌC BIÊN BẢN"}
+                                  </button>
+                                  <button
                             type="button"
-                            onClick={handleDownloadMinute}
+                            onClick={() => handleDownloadMinute("txt")}
                             className="inline-flex items-center gap-1.5 rounded-md border border-[#35445f] px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-[#e2b13c]"
                           >
                             <Download size={13} aria-hidden="true" />
-                            Tải xuống
+                            TXT
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadMinute("srt")}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-[#35445f] px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-[#e2b13c]"
+                          >
+                            SRT
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadMinute("vtt")}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-[#35445f] px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-[#e2b13c]"
+                          >
+                            VTT
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadMinute("docx")}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-[#35445f] px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-[#e2b13c]"
+                          >
+                            DOCX
                           </button>
                         </div>
                         <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-slate-950 p-3 text-xs leading-5 text-slate-300">

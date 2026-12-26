@@ -221,7 +221,7 @@ const ERPContractDetailsModal = ({
             </div>
 
             <div className="mt-8 mb-4 border-t border-slate-100 pt-6">
-              <div className="inline-block px-4 py-1.5 bg-orange-100 text-orange-800 font-bold rounded-lg text-sm mb-2 uppercase">
+              <div className="inline-block px-4 py-1.5 bg-[#eef5f4] text-[#01434e] border border-[#d8e7e4] font-bold rounded-lg text-sm mb-2 uppercase">
                 BÊN CUNG CẤP DỊCH VỤ (ĐỐI TÁC)
               </div>
             </div>
@@ -449,7 +449,7 @@ const ERPContractDetailsModal = ({
           <button
             onClick={() => void saveRecord()}
             disabled={isSavingRecord}
-            className="px-6 py-2 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white rounded-lg transition-all duration-300 hover:from-blue-700 hover:to-indigo-700 font-medium active:scale-95"
+            className="px-6 py-2 bg-[#01434e] hover:bg-[#0d5b66] shadow-md text-white rounded-lg transition-all duration-300 font-medium active:scale-95"
           >
             {isSavingRecord ? <Loader2 className="mr-2 inline animate-spin" size={16} /> : null}
             {isSavingRecord ? "Đang lưu hồ sơ..." : "Lưu hồ sơ"}

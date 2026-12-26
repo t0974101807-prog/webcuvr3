@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -29,7 +30,7 @@ function createStaff(username: string, name: string, role = "lawyer") {
   `).run(username, name, role);
   const id = Number(result.lastInsertRowid);
   const sessionId = randomUUID();
-  if (!AuthService.claimLoginSession(id, sessionId, Date.now() + 60_000)) {
+  if (!AuthService.claimLoginSession(id, sessionId, testNow() + 60_000)) {
     throw new Error(`Could not establish test session for ${username}`);
   }
   return {
@@ -45,7 +46,7 @@ function createCustomer(username: string, name: string) {
   `).run(username, name);
   const id = Number(result.lastInsertRowid);
   const sessionId = randomUUID();
-  if (!AuthService.claimLoginSession(id, sessionId, Date.now() + 60_000)) {
+  if (!AuthService.claimLoginSession(id, sessionId, testNow() + 60_000)) {
     throw new Error(`Could not establish test session for ${username}`);
   }
   return AuthService.generateJwtToken({ id, username, name, role: "client", account_type: "CUSTOMER" }, sessionId);

@@ -23,38 +23,22 @@ import { getCanonicalCaseCode } from "../../utils/formatCaseCode";
 import { resolveCaseIdentity } from "../../utils/caseIdentity";
 import { resolveEventCaseLink } from "../../utils/eventCaseLink";
 import { createUniqueSystemId, isCanonicalSystemId, normalizeRecordIdentity } from "../../utils/recordIdentity";
-import { normalizeBranchName } from "../../utils/branch";
 import { summarizeAccessibleUnreadMessages } from "./unreadMessages";
+import { buildLookerSyncPayload } from "./lookerStudioSync";
+import { requireCaseCreationPermission } from "./caseRouteAccess";
+import {
+  encodeCursor,
+  decodeCursor,
+  isAssignedToUser,
+  normalizeIdentityLookup,
+  normalizeIdentityDate,
+} from "./caseRouteUtils";
 import { requireAuditLogAccess, requireInternalAccountAccess } from "./auditLogAccess";
 import {
   getEventWorkReportAvailableAt,
   getEventWorkReportDueAt,
   isEventWorkReportLate,
 } from "./eventWorkReportDeadline";
-
-function encodeCursor(obj: any): string {
-  return Buffer.from(JSON.stringify(obj)).toString("base64")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
-
-function decodeCursor(str: string): any {
-  try {
-    const base64 = str.replace(/-/g, "+").replace(/_/g, "/");
-    return JSON.parse(Buffer.from(base64, "base64").toString("utf8"));
-  } catch (e) {
-    return null;
-  }
-}
-
-function isAssignedToUser(record: any, userName: string | undefined): boolean {
-  if (!record || !userName) return false;
-  const relatedStaff = Array.isArray(record.relatedStaff) ? record.relatedStaff : [];
-  return record.mainAssignee === userName ||
-    record.partner === userName ||
-    relatedStaff.includes(userName);
-}
 
 const router = Router();
 const checkFinancePermission = requirePermission("manageFinance");
@@ -65,45 +49,6 @@ function filterRecordsForUser(records: any[], currentUser: any) {
   return records.filter((record: any) =>
     checkResourceAccess(currentUser, "record", String(record.id || ""), { allowNameFallback })
   );
-}
-
-function normalizeIdentityLookup(value: unknown): string {
-  return String(value || "")
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .replace(/[đĐ]/g, "d")
-    .replace(/[^a-zA-Z0-9]/g, "")
-    .toLowerCase();
-}
-
-function normalizeIdentityDate(value: unknown): string {
-  const text = String(value || "").trim();
-  const dayFirst = text.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);
-  if (dayFirst) return `${dayFirst[3]}${dayFirst[2].padStart(2, "0")}${dayFirst[1].padStart(2, "0")}`;
-  const yearFirst = text.match(/^(\d{4})[/. -](\d{1,2})[/. -](\d{1,2})$/);
-  if (yearFirst) return `${yearFirst[1]}${yearFirst[2].padStart(2, "0")}${yearFirst[3].padStart(2, "0")}`;
-  return normalizeIdentityLookup(text);
-}
-
-function requireCaseCreationPermission(req: any, res: any, next: any) {
-  const user = req.user || req.session?.user;
-  const mappedRole = mapRoleToDb(user?.role);
-  try {
-    const permissions = db.prepare(
-      "SELECT editAllRecords, editPersonalRecords FROM role_permissions WHERE role = ?",
-    ).get(mappedRole) as { editAllRecords?: number; editPersonalRecords?: number } | undefined;
-    if (permissions?.editAllRecords || permissions?.editPersonalRecords) {
-      req.caseCreationPermissions = {
-        canEditAll: Boolean(permissions.editAllRecords),
-        canEditPersonal: Boolean(permissions.editPersonalRecords),
-      };
-      return next();
-    }
-    return res.status(403).json({ error: "Bạn không có quyền tạo hồ sơ vụ án mới." });
-  } catch (error) {
-    console.error("[Authorization] Failed to verify case creation permission:", error);
-    return res.status(503).json({ error: "Không thể xác minh quyền tạo hồ sơ." });
-  }
 }
 
 router.get("/internal-messages/:id", requireInternalAccountAccess, requireResourceAccess("chat", "id"), (req: any, res: any) => {
@@ -2035,79 +1980,8 @@ router.get("/sync/looker-studio-analytics", (req: any, res: any) => {
 
   try {
     const allRecords = SystemDataAccess.getAllRecords() as any[];
-
-    // Group by domain
-    const domainStatsMap: Record<string, { total: number; active: number; closed: number }> = {
-      LITIGATION: { total: 0, active: 0, closed: 0 },
-      ADVISORY: { total: 0, active: 0, closed: 0 },
-      REPRESENTATION: { total: 0, active: 0, closed: 0 },
-      CORPORATE_INTERNAL: { total: 0, active: 0, closed: 0 },
-      ARBITRATION_MEDIATION: { total: 0, active: 0, closed: 0 }
-    };
-
-    allRecords.forEach(r => {
-      const area = r.category || r.practice_area || "";
-      let domain = "LITIGATION";
-      if (area.includes("Hình sự") || area.includes("Dân sự") || area.includes("Hành chính") || area.includes("Hôn nhân") || area.includes("Thừa kế") || area.includes("Lao động")) {
-        domain = "LITIGATION";
-      } else if (area.includes("Tư vấn") || area.includes("Tư văn")) {
-        domain = "ADVISORY";
-      } else if (area.includes("Đại diện")) {
-        domain = "REPRESENTATION";
-      } else if (area.includes("Pháp chế") || area.includes("Nội bộ")) {
-        domain = "CORPORATE_INTERNAL";
-      } else if (area.includes("Trọng tài") || area.includes("Hòa giải")) {
-        domain = "ARBITRATION_MEDIATION";
-      }
-
-      const status = String(r.status || "Active").toLowerCase();
-      const isActive = status === "active" || status === "đang xử lý" || status === "đang giải quyết";
-      const isClosed = status === "closed" || status === "đã đóng" || status === "lưu trữ" || status === "hoàn thành";
-
-      if (!domainStatsMap[domain]) {
-        domainStatsMap[domain] = { total: 0, active: 0, closed: 0 };
-      }
-      domainStatsMap[domain].total++;
-      if (isActive) domainStatsMap[domain].active++;
-      if (isClosed) domainStatsMap[domain].closed++;
-    });
-
-    // Group by branch
-    const offices = SharedDirectoryService.listOfficeNames();
-    const branchStatsMap: Record<string, { total_cases: number; revenue: number }> = {};
-    offices.forEach(off => {
-      branchStatsMap[off.name] = { total_cases: 0, revenue: 0 };
-    });
-
-    allRecords.forEach(r => {
-      const branchName = normalizeBranchName(r.branch) || "Chưa phân chi nhánh";
-      if (!branchStatsMap[branchName]) {
-        branchStatsMap[branchName] = { total_cases: 0, revenue: 0 };
-      }
-      branchStatsMap[branchName].total_cases++;
-      const rev = Number(r.revenue || r.fee || r.feeAmount || 0);
-      branchStatsMap[branchName].revenue += rev;
-    });
-
-    const domainsKeys = Object.keys(domainStatsMap);
-    const lookerPayload = Object.keys(branchStatsMap).map((branchName, index) => {
-      const stat = branchStatsMap[branchName];
-      const domainKey = domainsKeys[index % domainsKeys.length];
-      const dStats = domainStatsMap[domainKey];
-
-      return {
-        id: index + 1,
-        "Chi Nhánh": branchName,
-        "Tổng Số Hồ Sơ": stat.total_cases,
-        "Doanh Thu (Tr VNĐ)": Math.round((stat.revenue / 1000000.0) * 100) / 100,
-        "Lĩnh Vực Pháp Lý": domainKey,
-        "Vụ Việc Đang Xử Lý": dStats.active,
-        "Vụ Việc Đã Đóng": dStats.closed,
-        "Thời Gian Cập Nhật": new Date().toISOString()
-      };
-    });
-
-    res.json(lookerPayload);
+    const officeNames = SharedDirectoryService.listOfficeNames().map((office: any) => office.name);
+    res.json(buildLookerSyncPayload(allRecords, officeNames, new Date().toISOString()));
   } catch (error: any) {
     console.error("[Looker Studio Data Sync Fatal Error]:", error);
     res.status(500).json({ error: "Lỗi trích xuất dữ liệu báo cáo đồng bộ Looker Studio: " + error.message });

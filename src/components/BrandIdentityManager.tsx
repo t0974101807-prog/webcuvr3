@@ -5,7 +5,10 @@ import { jsPDF } from "jspdf";
 import { fetchApi } from "../utils/api";
 import {
   archiveBrandLogo,
+  BRAND_GOLD_COLORS,
   hexToCmyk,
+  type BrandGoldArea,
+  type BrandGoldChoice,
   type BrandAsset,
   type BrandAssetCategory,
   type BrandColor,
@@ -127,6 +130,23 @@ export default function BrandIdentityManager({ logoSettingsPanel }: { logoSettin
 
   const updateDraft = <K extends keyof BrandIdentity>(key: K, value: BrandIdentity[K]) => {
     setDraft(current => ({ ...current, [key]: value }));
+  };
+
+  const updateGoldAssignment = (area: BrandGoldArea, choice: BrandGoldChoice) => {
+    setDraft(current => {
+      const goldAssignments = { ...current.goldAssignments, [area]: choice };
+      if (area !== "collateral") return { ...current, goldAssignments };
+
+      const accentColor = BRAND_GOLD_COLORS[choice].hex;
+      return {
+        ...current,
+        goldAssignments,
+        accentColor,
+        colorPalette: current.colorPalette.map(color => color.id === "accent"
+          ? { ...color, name: "Vàng thương hiệu · màu nhấn", hex: accentColor }
+          : color)
+      };
+    });
   };
 
   const persistBrandIdentity = async (identity: BrandIdentity) => {
@@ -623,6 +643,41 @@ export default function BrandIdentityManager({ logoSettingsPanel }: { logoSettin
           </div>
 
           <section aria-labelledby="brand-colors-title" className="space-y-3">
+            <section aria-labelledby="gold-areas-title" className="space-y-3 rounded-md border border-amber-200 bg-amber-50/50 p-4">
+              <div>
+                <h5 id="gold-areas-title" className="text-sm font-bold text-slate-800">Màu vàng theo khu vực</h5>
+                <p className="mt-0.5 text-xs text-slate-600">Chọn độc lập một trong hai sắc vàng cho giao diện và ấn phẩm. Lựa chọn được lưu cùng bộ nhận diện.</p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {([
+                  ["website", "Website"],
+                  ["application", "Ứng dụng / ERP"],
+                  ["collateral", "Bộ nhận diện / ấn phẩm"],
+                  ["status", "Trạng thái / cảnh báo"]
+                ] as const).map(([area, label]) => (
+                  <label key={area} className="block text-sm font-medium text-slate-700">
+                    {label}
+                    <select
+                      value={draft.goldAssignments[area]}
+                      onChange={event => updateGoldAssignment(area, event.target.value === "heritage" ? "heritage" : "bright")}
+                      className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      {(Object.entries(BRAND_GOLD_COLORS) as [BrandGoldChoice, BrandColor][]).map(([choice, color]) => (
+                        <option key={choice} value={choice}>{color.name} · {color.hex}</option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-3" aria-label="Các sắc vàng khả dụng">
+                {Object.values(BRAND_GOLD_COLORS).map(color => (
+                  <span key={color.id} className="inline-flex items-center gap-2 text-xs text-slate-600">
+                    <span className="h-4 w-4 rounded border border-slate-300" style={{ backgroundColor: color.hex }} />
+                    {color.name} · {color.hex}
+                  </span>
+                ))}
+              </div>
+            </section>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h5 id="brand-colors-title" className="text-sm font-bold text-slate-800">Bảng màu thương hiệu</h5>
@@ -638,6 +693,7 @@ export default function BrandIdentityManager({ logoSettingsPanel }: { logoSettin
                   key={color.id}
                   color={color}
                   isCoreColor={["primary", "accent", "dark"].includes(color.id)}
+                  isReadOnly={["accent", "gold-heritage", "gold-bright"].includes(color.id)}
                   onChange={changes => updatePaletteColor(color.id, changes)}
                   onRemove={() => removePaletteColor(color.id)}
                 />

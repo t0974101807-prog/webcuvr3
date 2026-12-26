@@ -21,11 +21,28 @@ test("SQLite domain database directory honors the configured production director
 });
 
 test("SQLite database path preserves existing defaults and explicit path overrides", () => {
-  assert.equal(resolveSqliteDatabasePath({ NODE_ENV: "production" }, "/app"), "/tmp/data/lawfirm.db");
+  assert.equal(resolveSqliteDatabasePath({ NODE_ENV: "production" }, "/app", "linux"), "/tmp/data/lawfirm.db");
   assert.equal(resolveSqliteDatabasePath({}, "/app"), "/app/lawfirm.db");
   assert.equal(
-    resolveSqliteDatabasePath({ NODE_ENV: "production", SQLITE_DB_PATH: "custom/main.db" }, "/app"),
+    resolveSqliteDatabasePath(
+      { NODE_ENV: "production", SQLITE_DB_PATH: "custom/main.db" },
+      "/app",
+      "darwin"
+    ),
     "/app/custom/main.db"
+  );
+});
+
+test("macOS production database defaults to persistent Application Support storage", () => {
+  const environment = { NODE_ENV: "production", HOME: "/Users/lawyer" };
+
+  assert.equal(
+    resolveSqliteDatabaseDirectory(environment, "/app", "/app", "darwin"),
+    "/Users/lawyer/Library/Application Support/vn.anhduonglaw.desktop/data"
+  );
+  assert.equal(
+    resolveSqliteDatabasePath(environment, "/app", "darwin"),
+    "/Users/lawyer/Library/Application Support/vn.anhduonglaw.desktop/data/lawfirm.db"
   );
 });
 

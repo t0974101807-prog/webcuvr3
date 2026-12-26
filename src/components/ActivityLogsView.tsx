@@ -26,7 +26,7 @@ import {
   ShieldCheck,
   FileSpreadsheet
 } from "lucide-react";
-import { io as socketIo } from "socket.io-client";
+import { io as socketIo } from "../utils/socket-client";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { fetchApi } from "../utils/api";

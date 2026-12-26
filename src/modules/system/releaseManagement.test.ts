@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   compareVersions,
   parseGitHubReleases,
+  summarizeReleaseNotes,
   validateDeploymentInput,
   validateFeatureRequestInput,
   validateFeatureRequestUpdate,
@@ -68,6 +69,15 @@ test("compares semantic versions including prereleases", () => {
   assert.equal(compareVersions("1.2.0-rc.1", "1.2.0"), -1);
   assert.equal(compareVersions("1.2.0-rc.2", "1.2.0-rc.10"), -1);
   assert.equal(compareVersions("latest", "1.2.0"), null);
+});
+
+test("summarizes release notes as a concise first change description", () => {
+  assert.equal(
+    summarizeReleaseNotes("## Cập nhật\n- Tối ưu thông báo và bổ sung lịch sử phiên bản.\n\nChi tiết khác."),
+    "Tối ưu thông báo và bổ sung lịch sử phiên bản.",
+  );
+  assert.equal(summarizeReleaseNotes(`Cải tiến giao diện ${"a".repeat(200)}`).length, 180);
+  assert.equal(summarizeReleaseNotes("## Changelog\n\n"), "");
 });
 
 test("validates release drafts and rejects invalid semantic version tags", () => {

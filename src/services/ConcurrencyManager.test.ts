@@ -16,7 +16,7 @@ test("ConcurrencyLimiter keeps concurrent work within its configured limit", asy
   await Promise.all(Array.from({ length: 3 }, () => limiter.run(async () => {
     active++;
     peakActive = Math.max(peakActive, active);
-    await new Promise((resolve) => setTimeout(resolve, 1));
+    await new Promise<void>((resolve) => setImmediate(resolve));
     active--;
   })));
 

@@ -5,7 +5,9 @@ import { mapRoleToDb } from "../../utils/role";
 import { upload } from "../../middleware/upload";
 import db from "../../db/database";
 import { v4 as uuidv4 } from "uuid";
-import { saveFileToNAS, extractTextFromFile } from "../../utils/file";
+import { getCloudflareR2Key } from "../../services/cloudflareR2";
+import { saveFileToNAS, extractTextFromFile, readStoredFileBuffer } from "../../utils/file";
+import { TrashService } from "../../services/trash.service";
 import fs from "fs";
 import path from "path";
 
@@ -63,7 +65,7 @@ router.post("/upload", auth, upload.any(), async (req: any, res: any) => {
       return res.status(403).json({ error: "Bạn không có quyền tải tài liệu vào hồ sơ này." });
     }
     // Law Firm Case File Upload Logic
-    const savedFile = saveFileToNAS(file, caseId);
+    const savedFile = await saveFileToNAS(file, caseId);
     const id = uuidv4();
     db.prepare(`INSERT INTO files (id, case_id, filename, path, is_deleted) VALUES (?,?,?,?,0)`).run(id, caseId, savedFile.filename, savedFile.path);
     const text = await extractTextFromFile(savedFile.path);
@@ -143,7 +145,6 @@ router.delete("/files/:id", auth, requirePermission("manageLegalDocs"), async (r
 
     // Log audit
     try {
-      const { TrashService } = require("../../services/trash.service");
       TrashService.logAudit({
         action: "DELETE_FILE",
         entityType: "files",
@@ -164,7 +165,7 @@ router.delete("/files/:id", auth, requirePermission("manageLegalDocs"), async (r
   }
 });
 
-router.get("/files/download/:id", auth, (req: any, res: any) => {
+router.get("/files/download/:id", auth, async (req: any, res: any) => {
   try {
     const fileRow = db.prepare(`
       SELECT * FROM files
@@ -173,12 +174,14 @@ router.get("/files/download/:id", auth, (req: any, res: any) => {
     if (!fileRow) {
       return res.status(404).json({ error: "File not found" });
     }
-    const recordAccess = requireResourceAccess("record", "caseId");
-    req.params.caseId = fileRow.case_id;
-    return recordAccess(req, res, () => {
-      if (!fs.existsSync(fileRow.path)) {
-        return res.status(404).json({ error: "File not found" });
-      }
+    const user = req.user || req.session?.user;
+    if (!checkResourceAccess(user, "record", String(fileRow.case_id || ""))) {
+      return res.status(403).json({ error: "permission denied for resource: record/" + fileRow.case_id, success: false });
+    }
+    const r2Key = getCloudflareR2Key(String(fileRow.path || ""));
+    if (!r2Key && (!fileRow.path || !fs.existsSync(fileRow.path))) {
+      return res.status(404).json({ error: "File not found" });
+    }
     const ext = path.extname(fileRow.filename).toLowerCase();
     let contentType = "application/octet-stream";
     if (ext === ".pdf") contentType = "application/pdf";
@@ -192,11 +195,13 @@ router.get("/files/download/:id", auth, (req: any, res: any) => {
     
     res.setHeader("Content-Type", contentType);
     res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(fileRow.filename)}`);
-    
-      fs.createReadStream(fileRow.path).pipe(res);
-    });
+    if (r2Key) {
+      return res.send(await readStoredFileBuffer(fileRow.path));
+    }
+    return fs.createReadStream(fileRow.path).pipe(res);
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    console.error("[Documents] Failed to read authorized case file:", err);
+    res.status(500).json({ error: "Failed to read file" });
   }
 });
 

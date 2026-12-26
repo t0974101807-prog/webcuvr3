@@ -42,7 +42,7 @@ export default function SecurityView({
   const isVi = language === "vi";
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem("security_theme_mode");
+      const saved = localStorage.getItem("lawfirm_theme_mode") || localStorage.getItem("theme");
       if (saved) return saved === "dark";
       return document.documentElement.classList.contains("dark");
     } catch {
@@ -50,12 +50,26 @@ export default function SecurityView({
     }
   });
 
+  useEffect(() => {
+    const handleThemeChange = (event: Event) => {
+      const { isDarkMode: nextMode } = (event as CustomEvent<{ isDarkMode?: boolean }>).detail || {};
+      if (typeof nextMode === "boolean") setIsDarkMode(nextMode);
+    };
+    window.addEventListener("global-theme-changed", handleThemeChange);
+    return () => window.removeEventListener("global-theme-changed", handleThemeChange);
+  }, []);
+
   const toggleTheme = () => {
     const nextMode = !isDarkMode;
     setIsDarkMode(nextMode);
+    document.documentElement.classList.toggle("dark", nextMode);
     try {
-      localStorage.setItem("security_theme_mode", nextMode ? "dark" : "light");
-    } catch {}
+      localStorage.setItem("lawfirm_theme_mode", nextMode ? "dark" : "light");
+      localStorage.setItem("theme", nextMode ? "dark" : "light");
+    } catch (error) {
+      console.warn("Could not cache the theme preference locally:", error);
+    }
+    window.dispatchEvent(new CustomEvent("global-theme-changed", { detail: { isDarkMode: nextMode } }));
   };
   const resolveInitialTab = (tab?: string): "lawfirm_overview" | "hr_dashboard" | "finance_kpi" | "monitor" | "guidelines" => {
     if (tab === 'kpi_monitor') return 'lawfirm_overview';
@@ -81,31 +95,32 @@ export default function SecurityView({
       // Mục 9 (Quản trị hệ thống): Tập trung vào thông tin hệ thống & bảo mật
       return [
         { id: 'monitor', label: isVi ? "Bảo mật & WAF (Audit Logs)" : "Security & Audit Logs", icon: <Shield size={14} />, activeClass: 'bg-gradient-to-r from-emerald-600 to-cyan-600 text-white shadow-md shadow-emerald-500/30' },
-        { id: 'guidelines', label: isVi ? "Cẩm nang Quy tắc" : "Guidelines", icon: <FileText size={14} />, activeClass: 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-500/30' }
+        { id: 'guidelines', label: isVi ? "Cẩm nang Quy tắc" : "Guidelines", icon: <FileText size={14} />, activeClass: 'bg-[#01434e] text-white shadow-md shadow-[#01434e]/30' }
       ];
     } else if ((defaultTab === 'hr_dashboard' || defaultTab === 'kpi_monitor') && mapRoleToDb(user?.role) === 'hr_admin') {
       return [
-        { id: 'hr_dashboard', label: isVi ? "Hồ sơ & Định biên HR" : "Workforce & HR Profiles", icon: <Users size={14} />, activeClass: 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md shadow-indigo-500/30' }
+        { id: 'hr_dashboard', label: isVi ? "Hồ sơ & Định biên HR" : "Workforce & HR Profiles", icon: <Users size={14} />, activeClass: 'bg-[#01434e] text-white shadow-md shadow-[#01434e]/30' }
       ];
     } else if (defaultTab === 'hr_dashboard' || defaultTab === 'kpi_monitor') {
       // Mục 8 (Nhân sự & Tổ chức):
       return [
-        { id: 'lawfirm_overview', label: isVi ? "Tổng quan Nhân sự & KPI" : "HR & KPI Overview", icon: <Building size={14} />, activeClass: 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/30' },
-        { id: 'hr_dashboard', label: isVi ? "Hồ sơ & Định biên HR" : "Workforce & HR Profiles", icon: <Users size={14} />, activeClass: 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md shadow-indigo-500/30' },
-        { id: 'finance_kpi', label: isVi ? "Hiệu năng KPI & Billable Hours" : "KPI & Billable Hours", icon: <BarChart3 size={14} />, activeClass: 'bg-gradient-to-r from-amber-600 to-orange-600 text-white shadow-md shadow-amber-500/30' }
+        { id: 'lawfirm_overview', label: isVi ? "Tổng quan Nhân sự & KPI" : "HR & KPI Overview", icon: <Building size={14} />, activeClass: 'bg-[#01434e] text-white shadow-md shadow-[#01434e]/30' },
+        { id: 'hr_dashboard', label: isVi ? "Hồ sơ & Định biên HR" : "Workforce & HR Profiles", icon: <Users size={14} />, activeClass: 'bg-[#01434e] text-white shadow-md shadow-[#01434e]/30' },
+        { id: 'finance_kpi', label: isVi ? "Hiệu năng KPI & Billable Hours" : "KPI & Billable Hours", icon: <BarChart3 size={14} />, activeClass: 'bg-[#01434e] text-white shadow-md shadow-[#01434e]/30' }
       ];
     } else {
       // Mục 1 (Overview / Executive Dashboard): Thông tin của toàn bộ hệ thống
       return [
-        { id: 'lawfirm_overview', label: isVi ? "Tổng quan Nhân sự & KPI" : "HR & KPI Overview", icon: <Building size={14} />, activeClass: 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-500/30' },
-        { id: 'hr_dashboard', label: isVi ? "Hồ sơ & Định biên HR" : "Workforce & HR Profiles", icon: <Users size={14} />, activeClass: 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md shadow-indigo-500/30' },
-        { id: 'finance_kpi', label: isVi ? "Hiệu năng KPI & Billable Hours" : "KPI & Billable Hours", icon: <BarChart3 size={14} />, activeClass: 'bg-gradient-to-r from-amber-600 to-orange-600 text-white shadow-md shadow-amber-500/30' },
+        { id: 'lawfirm_overview', label: isVi ? "Tổng quan Nhân sự & KPI" : "HR & KPI Overview", icon: <Building size={14} />, activeClass: 'bg-[#01434e] text-white shadow-md shadow-[#01434e]/30' },
+        { id: 'hr_dashboard', label: isVi ? "Hồ sơ & Định biên HR" : "Workforce & HR Profiles", icon: <Users size={14} />, activeClass: 'bg-[#01434e] text-white shadow-md shadow-[#01434e]/30' },
+        { id: 'finance_kpi', label: isVi ? "Hiệu năng KPI & Billable Hours" : "KPI & Billable Hours", icon: <BarChart3 size={14} />, activeClass: 'bg-[#01434e] text-white shadow-md shadow-[#01434e]/30' },
         { id: 'monitor', label: isVi ? "Bảo mật & WAF (Audit Logs)" : "Security & Audit Logs", icon: <Shield size={14} />, activeClass: 'bg-gradient-to-r from-emerald-600 to-cyan-600 text-white shadow-md shadow-emerald-500/30' },
-        { id: 'guidelines', label: isVi ? "Cẩm nang Quy tắc" : "Guidelines", icon: <FileText size={14} />, activeClass: 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-500/30' }
+        { id: 'guidelines', label: isVi ? "Cẩm nang Quy tắc" : "Guidelines", icon: <FileText size={14} />, activeClass: 'bg-[#01434e] text-white shadow-md shadow-[#01434e]/30' }
       ];
     }
   }, [defaultTab, isVi, user?.role]);
   const [systemStatus, setSystemStatus] = useState<any>(null);
+  const [securityPosture, setSecurityPosture] = useState<any>(null);
   const [telephonyGatewayStatus, setTelephonyGatewayStatus] = useState<CallCenterGatewayStatus>("unknown");
   const [cpuHistory, setCpuHistory] = useState<any[]>([]);
   const [selectedAuditFilter, setSelectedAuditFilter] = useState("Tất cả");
@@ -304,11 +319,16 @@ export default function SecurityView({
   const fetchStatus = async () => {
     setIsRefreshing(true);
     try {
-      const res = await fetchApi("/api/system/status");
-      const json = await res.json();
+      const [statusRes, postureRes] = await Promise.all([
+        fetchApi("/api/system/status"),
+        fetchApi("/api/system/security-posture")
+      ]);
+      const [json, postureJson] = await Promise.all([statusRes.json(), postureRes.json()]);
       if (json.success) {
         setSystemStatus(json.data);
         
+        if (postureJson.success) setSecurityPosture(postureJson.data);
+
         setCpuHistory(prev => {
           const newHistory = [
             ...prev,
@@ -663,7 +683,7 @@ export default function SecurityView({
   const ticketStatusData = totalCasesCount > 0 ? [
     { name: "Đã hoàn thành", value: doneCount, color: "#10b981" },
     { name: "Đang xử lý", value: inProgCount, color: "#3b82f6" },
-    { name: "Chờ bổ sung / Tồn đọng", value: pendingCount || 0, color: "#f59e0b" }
+    { name: "Chờ bổ sung / Tồn đọng", value: pendingCount || 0, color: "#D7B247" }
   ] : [];
 
   const coreRules = [
@@ -691,14 +711,22 @@ export default function SecurityView({
   ];
 
   // Dynamic Theme Class Variables
-  const themeBg = isDarkMode ? "bg-[#090D16] text-slate-100" : "bg-slate-50 text-slate-800";
-  const cardBg = isDarkMode ? "bg-[#111827]/90 border-slate-800/80 shadow-2xl shadow-black/50" : "bg-white border-slate-200 shadow-sm";
-  const innerBoxBg = isDarkMode ? "bg-slate-900/80 border-slate-800" : "bg-slate-50 border-slate-200";
-  const headerText = isDarkMode ? "text-slate-100" : "text-slate-800";
-  const subText = isDarkMode ? "text-slate-400" : "text-slate-500";
+  const forceHrLight = activeTab === "hr_dashboard" || activeTab === "lawfirm_overview";
+  const effectiveDarkMode = isDarkMode && !forceHrLight;
+  const themeBg = forceHrLight
+    ? "bg-gradient-to-br from-[#f5faf9] via-white to-[#eef5ff] text-slate-800"
+    : effectiveDarkMode ? "bg-[#090D16] text-slate-100" : "bg-slate-50 text-slate-800";
+  const cardBg = forceHrLight
+    ? "bg-white border-[#d6e7e5] shadow-sm"
+    : effectiveDarkMode ? "bg-[#111827]/90 border-slate-800/80 shadow-2xl shadow-black/50" : "bg-white border-slate-200 shadow-sm";
+  const innerBoxBg = forceHrLight
+    ? "bg-[#f7fbfa] border-[#dcebea]"
+    : effectiveDarkMode ? "bg-slate-900/80 border-slate-800" : "bg-slate-50 border-slate-200";
+  const headerText = effectiveDarkMode ? "text-slate-100" : "text-slate-800";
+  const subText = effectiveDarkMode ? "text-slate-400" : "text-slate-500";
 
   return (
-    <div className={`theme-independent ${isDarkMode ? "theme-dark dark" : "theme-light"} space-y-6 ${defaultTab === "monitor" || defaultTab === "hr_dashboard" ? "" : "p-2 sm:p-4 rounded-2xl"} transition-colors duration-300 ${themeBg}`}>
+    <div id={forceHrLight ? "hr-light-workspace" : "security-workspace"} className={`theme-independent ${effectiveDarkMode ? "theme-dark dark" : "theme-light"} space-y-6 ${defaultTab === "monitor" || defaultTab === "hr_dashboard" ? "" : "p-2 sm:p-4 rounded-2xl"} transition-colors duration-300 ${themeBg}`}>
       
       {/* Top Banner & Control Bar */}
       <div className={`p-5 rounded-2xl border ${cardBg} flex flex-col gap-4 backdrop-blur-md relative overflow-hidden`}>
@@ -710,8 +738,8 @@ export default function SecurityView({
         {/* Row 1: Header Title & Description - Full width horizontal flex */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 w-full relative z-10">
           <div className="flex items-center gap-3.5 min-w-0 flex-1 w-full">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 via-purple-600 to-cyan-500 p-0.5 shadow-lg shadow-indigo-500/20 shrink-0">
-              <div className="w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center text-cyan-400">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#7c3aed] via-[#db2777] to-[#0891b2] p-0.5 shadow-lg shadow-cyan-500/20 shrink-0">
+              <div className="w-full h-full bg-white rounded-[14px] flex items-center justify-center text-[#0f766e]">
                 <ShieldAlert size={26} className="animate-pulse" />
               </div>
             </div>
@@ -862,7 +890,7 @@ export default function SecurityView({
               <button
                 onClick={() => window.print()}
                 title="Mở hộp thoại in để lưu báo cáo thành PDF"
-                className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs shadow-md shadow-blue-500/20 flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                className="px-3 py-1.5 rounded-xl bg-[#01434e] hover:bg-[#0d5b66] text-white font-bold text-xs shadow-md shadow-[#01434e]/20 flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
               >
                 <Download size={14} />
                 <span>In / Lưu PDF</span>
@@ -1240,7 +1268,7 @@ export default function SecurityView({
                       <tr key={u.id} className="hover:bg-slate-800/40 transition-colors">
                         <td className="py-3 px-3">
                           <div className="flex items-center gap-2">
-                            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-indigo-600 to-purple-600 text-white font-bold flex items-center justify-center text-[11px] shrink-0 border border-indigo-400/30">
+                            <div className="w-8 h-8 rounded-full bg-[#01434e] text-white font-bold flex items-center justify-center text-[11px] shrink-0 border border-[#71c6ce]/30">
                               {u.name.split(' ').pop()?.[0] || 'L'}
                             </div>
                             <div>
@@ -1577,7 +1605,30 @@ export default function SecurityView({
         <div className="space-y-6">
           {/* Top Row - Glowing KPI Metric Cards */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-            
+            {securityPosture && (
+              <div className={`p-4 rounded-2xl border ${cardBg} transition-all duration-300 hover:-translate-y-1 hover:border-cyan-500/50 group relative overflow-hidden`}>
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Tư thế bảo mật</span>
+                  <div className={`w-8 h-8 rounded-xl flex items-center justify-center border ${securityPosture.overall === "healthy" ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/30" : securityPosture.overall === "attention" ? "bg-amber-500/20 text-amber-400 border-amber-500/30" : "bg-rose-500/20 text-rose-400 border-rose-500/30"}`}>
+                    <Shield size={18} />
+                  </div>
+                </div>
+                <p className={`text-lg font-extrabold tracking-tight ${securityPosture.overall === "healthy" ? "text-emerald-400" : securityPosture.overall === "attention" ? "text-amber-400" : "text-rose-400"}`}>
+                  {securityPosture.overall === "healthy" ? "AN TOÀN" : securityPosture.overall === "attention" ? "CẦN CHÚ Ý" : "NGUY HIỂM"}
+                </p>
+                <div className="mt-3 space-y-1 border-t border-slate-800/80 pt-2">
+                  {(securityPosture.checks || []).slice(0, 4).map((check: any) => (
+                    <div key={check.id} className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="truncate text-slate-400">{check.title}</span>
+                      <span className={`font-black ${check.status === "pass" ? "text-emerald-400" : check.status === "warn" ? "text-amber-400" : "text-rose-400"}`}>
+                        {check.status === "pass" ? "PASS" : check.status === "warn" ? "WARN" : "FAIL"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* WAF Status */}
             <div className={`p-4 rounded-2xl border ${cardBg} transition-all duration-300 hover:-translate-y-1 hover:border-emerald-500/50 group relative overflow-hidden`}>
               <div className="flex items-center justify-between mb-3">
@@ -2440,7 +2491,7 @@ export default function SecurityView({
                   onClick={() => setHrSubTool(tool.id as any)}
                   className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
                     hrSubTool === tool.id
-                      ? "bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md shadow-indigo-500/30"
+                      ? "bg-[#01434e] text-white shadow-md shadow-[#01434e]/30"
                       : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
                   }`}
                 >
@@ -2459,9 +2510,9 @@ export default function SecurityView({
 
             <button
               onClick={() => showToast("Đã xuất Báo cáo Nhân sự & KPI Toàn diện dạng PDF/Excel!")}
-              className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-xl border border-slate-700 flex items-center gap-1.5 cursor-pointer ml-auto"
+              className="px-3.5 py-2 bg-gradient-to-r from-[#0f766e] via-[#0891b2] to-[#2563eb] hover:brightness-110 text-white text-xs font-bold rounded-xl border border-transparent flex items-center gap-1.5 cursor-pointer ml-auto shadow-md"
             >
-              <Download size={14} className="text-cyan-400" />
+              <Download size={14} className="text-white" />
               <span>Xuất Báo Cáo HR</span>
             </button>
           </div>
@@ -2752,7 +2803,7 @@ export default function SecurityView({
                   </div>
                   <button
                     onClick={() => showToast("Đã mở đợt Xét duyệt Thăng cấp Quý III/2026!")}
-                    className="px-3.5 py-2 bg-gradient-to-r from-amber-600 to-orange-600 text-white font-bold text-xs rounded-xl shadow-md cursor-pointer"
+                    className="px-3.5 py-2 bg-[#01434e] hover:bg-[#0d5b66] text-white font-bold text-xs rounded-xl shadow-md cursor-pointer"
                   >
                     + Mở Đợt Xét Thăng Cấp
                   </button>

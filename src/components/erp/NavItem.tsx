@@ -24,8 +24,8 @@ export function NavItem({
         <span className="absolute left-0 top-1/4 bottom-1/4 w-1 bg-[var(--color-accent)] rounded-full" />
       )}
       {icon && (
-        <span className={`transition-transform duration-300 ${active ? "text-[var(--color-accent)] scale-110" : "text-white/70 group-hover:text-white group-hover:scale-110"}`}>
-          {React.isValidElement(icon) ? React.cloneElement(icon as React.ReactElement<any>, { size: 18 }) : icon}
+        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all duration-300 ${active ? "bg-[var(--color-accent)] text-[var(--color-primary)] shadow-sm dark:bg-[#F2D27A]" : "text-white/70 group-hover:bg-white/10 group-hover:text-white group-hover:scale-105"}`}>
+          {React.isValidElement(icon) ? React.cloneElement(icon as React.ReactElement<any>, { size: 16, strokeWidth: 1.9 }) : icon}
         </span>
       )}
       <span className="transition-all duration-300 group-hover:translate-x-0.5">

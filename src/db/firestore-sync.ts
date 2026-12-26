@@ -70,6 +70,7 @@ const TABLES_TO_SYNC = [
   "hr_leave_requests",
   "hr_payrolls",
   "hr_contracts",
+  "hr_insurance_events",
   "hr_equipment",
   "hr_training",
   "hr_recruitment",

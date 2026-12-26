@@ -179,8 +179,12 @@ export default function ERPRecordHeader({
       <div className="flex max-w-full flex-wrap items-center gap-2 sm:gap-3">
         <div className="flex bg-slate-50 border border-slate-200 rounded-lg overflow-hidden">
           <button
+            type="button"
             onClick={() => setViewMode("grid")}
-            className={`p-2 border-r border-slate-200 transition-all duration-300 active:scale-95 ${
+            aria-label={language === "vi" ? "Dạng lưới" : "Grid view"}
+            title={language === "vi" ? "Dạng lưới" : "Grid view"}
+            aria-pressed={viewMode === "grid"}
+            className={`inline-flex h-10 w-10 items-center justify-center border-r border-slate-200 transition-all duration-300 active:scale-95 ${
               viewMode === "grid"
                 ? "bg-slate-100 text-slate-800"
                 : "bg-slate-50 text-slate-400 hover:text-slate-600"
@@ -189,8 +193,12 @@ export default function ERPRecordHeader({
             <LayoutDashboard size={18} />
           </button>
           <button
+            type="button"
             onClick={() => setViewMode("list")}
-            className={`p-2 border-r border-slate-200 transition-all duration-300 active:scale-95 ${
+            aria-label={language === "vi" ? "Dạng danh sách" : "List view"}
+            title={language === "vi" ? "Dạng danh sách" : "List view"}
+            aria-pressed={viewMode === "list"}
+            className={`inline-flex h-10 w-10 items-center justify-center border-r border-slate-200 transition-all duration-300 active:scale-95 ${
               viewMode === "list"
                 ? "bg-slate-100 text-slate-800"
                 : "bg-slate-50 text-slate-400 hover:text-slate-600"
@@ -199,25 +207,31 @@ export default function ERPRecordHeader({
             <Menu size={18} />
           </button>
           <button
+            type="button"
             onClick={() => setViewMode("kanban")}
-            className={`p-2 transition-all duration-300 active:scale-95 ${
+            aria-label={language === "vi" ? "Dạng Kanban" : "Kanban view"}
+            aria-pressed={viewMode === "kanban"}
+            className={`inline-flex h-10 w-10 items-center justify-center transition-all duration-300 active:scale-95 ${
               viewMode === "kanban"
                 ? "bg-slate-100 text-slate-800"
                 : "bg-slate-50 text-slate-400 hover:text-slate-600"
             }`}
-            title="Kanban"
+            title={language === "vi" ? "Dạng Kanban" : "Kanban view"}
           >
             <Trello size={18} />
           </button>
           {canViewAll && (
             <button
+              type="button"
               onClick={() => setViewMode("admin")}
-              className={`p-2 border-l border-slate-200 transition-all duration-300 active:scale-95 ${
+              aria-label={language === "vi" ? "Góc nhìn quản trị" : "Admin view"}
+              aria-pressed={viewMode === "admin"}
+              className={`inline-flex h-10 w-10 items-center justify-center border-l border-slate-200 transition-all duration-300 active:scale-95 ${
                 viewMode === "admin"
                   ? "bg-slate-100 text-slate-800"
                   : "bg-slate-50 text-slate-400 hover:text-slate-600"
               }`}
-              title={language === "vi" ? "Góc nhìn quản trị" : "Admin View"}
+              title={language === "vi" ? "Góc nhìn quản trị" : "Admin view"}
             >
               <Briefcase size={18} />
             </button>
@@ -234,7 +248,7 @@ export default function ERPRecordHeader({
 
         <button
           onClick={handleAddRecord}
-          className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[#8b5cf6] via-[#d946ef] to-[#9333ea] bg-[length:200%_200%] animate-gradient shadow-md hover:opacity-90 tracking-wide text-white rounded-lg font-medium transition-all duration-300 active:scale-95"
+          className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[#0f766e] via-[#0891b2] to-[#2563eb] hover:brightness-110 shadow-lg shadow-cyan-500/20 tracking-wide text-white rounded-lg font-semibold transition-all duration-300 active:scale-95"
         >
           <Plus size={18} />
           {t.addRecord}
@@ -242,7 +256,7 @@ export default function ERPRecordHeader({
 
         <button
           onClick={() => fileInputRef.current?.click()}
-          className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[#10b981] via-[#14b8a6] to-[#059669] bg-[length:200%_200%] animate-gradient shadow-md hover:opacity-90 tracking-wide text-white rounded-lg font-medium transition-all duration-300 active:scale-95"
+          className="flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 active:scale-[0.98]"
         >
           <Download size={18} className="rotate-180" />
           <span className="hidden sm:inline">{t.importExcel}</span>
@@ -250,7 +264,7 @@ export default function ERPRecordHeader({
 
         <button
           onClick={handleExport}
-          className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 via-sky-500 to-blue-600 bg-[length:200%_200%] animate-gradient shadow-md hover:opacity-90 tracking-wide text-white rounded-lg font-medium transition-all duration-300 active:scale-95"
+          className="flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 active:scale-[0.98]"
           title={language === "vi" ? "Xuất Excel" : "Export Excel"}
         >
           <FileSpreadsheet size={16} />
@@ -259,7 +273,7 @@ export default function ERPRecordHeader({
 
         <button
           onClick={handleExportCSV}
-          className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-slate-500 via-slate-600 to-slate-700 bg-[length:200%_200%] animate-gradient shadow-md hover:opacity-90 tracking-wide text-white rounded-lg font-medium transition-all duration-300 active:scale-95"
+          className="flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 active:scale-[0.98]"
           title={language === "vi" ? "Xuất CSV" : "Export CSV"}
         >
           <FileText size={16} />
@@ -268,7 +282,7 @@ export default function ERPRecordHeader({
 
         <button
           onClick={() => setShowCccdScanner(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-indigo-500 via-blue-600 to-indigo-700 bg-[length:200%_200%] shadow-md hover:opacity-90 tracking-wide text-white rounded-lg font-medium transition-all duration-300 active:scale-95 animate-gradient"
+          className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[#db2777] via-[#f97316] to-[#f59e0b] hover:brightness-110 shadow-lg shadow-pink-500/20 tracking-wide text-white rounded-lg font-semibold transition-all duration-300 active:scale-95"
         >
           <Camera size={18} />
           {language === "vi" ? "Quét CCCD Thêm Hồ Sơ" : "Scan ID Card for New Dossier"}

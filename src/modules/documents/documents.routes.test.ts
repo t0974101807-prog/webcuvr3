@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
@@ -100,7 +101,7 @@ function authHeader(role = "consultant") {
   const name = isExternalAdmin ? "External Admin" : isAdmin ? "Document Route Admin" : "Document AI Test User";
   const sessionId = `document-ai-test-session-${userId}`;
   if (!AuthService.isLoginSessionActive(userId, sessionId)) {
-    assert.equal(AuthService.claimLoginSession(userId, sessionId, Date.now() + 60 * 60 * 1000), true);
+    assert.equal(AuthService.claimLoginSession(userId, sessionId, testNow() + 60 * 60 * 1000), true);
   }
   const token = AuthService.generateJwtToken({
     id: userId,

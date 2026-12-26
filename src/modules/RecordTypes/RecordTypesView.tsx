@@ -184,12 +184,12 @@ export default function RecordTypesView({
     const colorMap: any = {
       "bg-blue-500": { bg: "bg-blue-100", text: "text-blue-700" },
       "bg-rose-500": { bg: "bg-[rgb(255,228,230)]", text: "text-rose-700" },
-      "bg-orange-500": { bg: "bg-[#ffedd5]", text: "text-orange-700" },
+      "bg-orange-500": { bg: "bg-amber-100", text: "text-amber-800" },
       "bg-pink-500": { bg: "bg-pink-100", text: "text-pink-700" },
       "bg-purple-500": { bg: "bg-[#f3e8ff]", text: "text-purple-700" },
       "bg-emerald-500": { bg: "bg-[#d1fae5]", text: "text-emerald-700" },
       "bg-amber-500": { bg: "bg-[#fef3c7]", text: "text-amber-700" },
-      "bg-indigo-500": { bg: "bg-[#e0e7ff]", text: "text-indigo-700" },
+      "bg-indigo-500": { bg: "bg-gradient-to-br from-[#dff3ef] via-[#dbeafe] to-[#ede9fe]", text: "text-[#0f766e]" },
       "bg-gray-500": { bg: "bg-[#f1f5f9]", text: "text-slate-700" },
     };
     return (
@@ -236,10 +236,10 @@ export default function RecordTypesView({
         badgeBg: "bg-rose-50 text-rose-600 border-rose-100"
       },
       "bg-orange-500": {
-        bgGradient: "from-amber-500 to-orange-500 shadow-orange-100",
-        accentColor: "text-orange-600",
-        hoverBorder: "hover:border-orange-200",
-        badgeBg: "bg-orange-50 text-orange-600 border-orange-100"
+        bgGradient: "from-[#01434e] to-[#0d6870] shadow-[#01434e]/20",
+        accentColor: "text-[#01434e]",
+        hoverBorder: "hover:border-[#d8e7e4]",
+        badgeBg: "bg-[#eef5f4] text-[#01434e] border-[#d8e7e4]"
       },
       "bg-pink-500": {
         bgGradient: "from-pink-500 to-purple-500 shadow-pink-100",
@@ -267,9 +267,9 @@ export default function RecordTypesView({
       },
       "bg-indigo-500": {
         bgGradient: "from-indigo-500 to-blue-600 shadow-indigo-100",
-        accentColor: "text-indigo-600",
+        accentColor: "text-[#0f766e]",
         hoverBorder: "hover:border-indigo-200",
-        badgeBg: "bg-indigo-50 text-indigo-600 border-indigo-100"
+        badgeBg: "bg-[#edf7f5] text-[#0f766e] border-[#cfe3e1]"
       },
       "bg-gray-500": {
         bgGradient: "from-slate-400 to-slate-600 shadow-slate-100",
@@ -368,7 +368,7 @@ export default function RecordTypesView({
         <div className="p-6 md:p-8 border-b border-slate-100 bg-gradient-to-r from-white via-slate-50/50 to-white">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 shadow-inner">
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#dff3ef] to-[#dbeafe] flex items-center justify-center text-[#0f766e] shadow-inner">
                 <FileType size={24} className="animate-pulse" />
               </div>
               <div>
@@ -382,7 +382,7 @@ export default function RecordTypesView({
             </div>
             <button
               onClick={() => setShowAddType(true)}
-              className="flex items-center justify-center gap-2 px-5 py-3 bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 bg-[length:200%_200%] hover:bg-[100%_0] transition-all duration-500 shadow-lg shadow-indigo-100 hover:shadow-indigo-200 text-white rounded-2xl font-bold text-sm tracking-wide active:scale-95 transform"
+              className="flex items-center justify-center gap-2 px-5 py-3 bg-gradient-to-r from-[#7c3aed] via-[#db2777] to-[#f97316] hover:brightness-110 transition-all duration-300 shadow-lg shadow-fuchsia-500/20 text-white rounded-2xl font-bold text-sm tracking-wide active:scale-95 transform"
             >
               <Plus size={18} />
               {t.addRecordType}
@@ -524,7 +524,7 @@ export default function RecordTypesView({
                 <button
                   onClick={handleCreateOrUpdate}
                   disabled={!formData.type_code || !formData.type_name}
-                  className="px-5 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 shadow-md shadow-indigo-100 text-white text-sm font-bold transition-all rounded-xl active:scale-95 disabled:opacity-50"
+                  className="px-5 py-2.5 bg-gradient-to-r from-[#0f766e] via-[#0891b2] to-[#2563eb] hover:brightness-110 shadow-md shadow-cyan-500/20 text-white text-sm font-bold transition-all rounded-xl active:scale-95 disabled:opacity-50"
                 >
                   {t.save}
                 </button>
@@ -556,7 +556,7 @@ export default function RecordTypesView({
                         <>
                           <button
                             onClick={() => handleEdit(type)}
-                            className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-all active:scale-95"
+                            className="p-2 text-slate-500 hover:text-[#0f766e] hover:bg-[#edf7f5] rounded-xl transition-all active:scale-95"
                           >
                             <Edit2 size={15} />
                           </button>
@@ -572,7 +572,7 @@ export default function RecordTypesView({
                   </div>
 
                   {/* Card Body */}
-                  <h5 className="text-lg font-black text-slate-800 tracking-tight mb-2 group-hover:text-indigo-600 transition-colors duration-200">
+                  <h5 className="text-lg font-black text-slate-800 tracking-tight mb-2 group-hover:text-[#0f766e] transition-colors duration-200">
                     {type.type_name}
                   </h5>
                   <p className="text-slate-400 text-xs leading-relaxed mb-6 line-clamp-3">

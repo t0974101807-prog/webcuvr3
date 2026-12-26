@@ -25,14 +25,14 @@ export function FaceRecognitionSettings({
   return (
     <section
       aria-labelledby="face-recognition-settings-heading"
-      className="bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-xl space-y-4"
+      className="bg-white border border-[#d6e7e5] p-5 rounded-2xl shadow-sm space-y-4"
     >
-      <div className="flex justify-between items-center border-b border-slate-800 pb-3">
-        <h4 id="face-recognition-settings-heading" className="font-bold text-white text-sm flex items-center gap-2">
+      <div className="flex justify-between items-center border-b border-[#d6e7e5] pb-3">
+        <h4 id="face-recognition-settings-heading" className="font-bold text-[#123447] text-sm flex items-center gap-2">
           <Settings aria-hidden="true" className="w-4 h-4 text-indigo-400" />
           Cấu hình tham số Faceplugin SDK
         </h4>
-        <span className="text-[10px] font-mono text-indigo-200 bg-indigo-500/10 px-2 py-0.5 rounded-full">
+        <span className="text-[10px] font-mono text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
           {language === "vi" ? "Độ trễ: Chưa đo" : "Latency: not measured"}
         </span>
       </div>
@@ -41,7 +41,7 @@ export function FaceRecognitionSettings({
         <div className="space-y-1.5">
           <div className="flex justify-between items-center text-xs text-slate-200 font-semibold">
             <label htmlFor="face-min-size">Kích thước khuôn mặt tối thiểu (Min Face Size)</label>
-            <output htmlFor="face-min-size" className="font-mono text-indigo-300">{minFaceSize} px</output>
+            <output htmlFor="face-min-size" className="font-mono text-indigo-700">{minFaceSize} px</output>
           </div>
           <input
             id="face-min-size"
@@ -53,7 +53,7 @@ export function FaceRecognitionSettings({
             aria-describedby="face-min-size-help"
             className={rangeClassName}
           />
-          <p id="face-min-size-help" className="text-[10px] text-slate-300">
+          <p id="face-min-size-help" className="text-[10px] text-slate-600">
             Kích thước pixel tối thiểu để SDK thực hiện trích xuất và nhận dạng.
           </p>
         </div>
@@ -63,7 +63,7 @@ export function FaceRecognitionSettings({
             <label htmlFor="face-confidence-threshold">
               Ngưỡng tin cậy đối sánh (Verification Threshold)
             </label>
-            <output htmlFor="face-confidence-threshold" className="font-mono text-indigo-300">
+            <output htmlFor="face-confidence-threshold" className="font-mono text-indigo-700">
               {confidenceThreshold}%
             </output>
           </div>
@@ -77,7 +77,7 @@ export function FaceRecognitionSettings({
             aria-describedby="face-confidence-help"
             className={rangeClassName}
           />
-          <p id="face-confidence-help" className="text-[10px] text-slate-300">
+          <p id="face-confidence-help" className="text-[10px] text-slate-600">
             Ngưỡng chính xác cần đạt để xác nhận danh tính thành công (FAR &lt; 0.001%).
           </p>
         </div>
@@ -87,7 +87,7 @@ export function FaceRecognitionSettings({
             <label htmlFor="face-liveness-threshold">
               Ngưỡng chống giả mạo (Liveness Threshold)
             </label>
-            <output htmlFor="face-liveness-threshold" className="font-mono text-indigo-300">
+            <output htmlFor="face-liveness-threshold" className="font-mono text-indigo-700">
               {livenessThreshold}%
             </output>
           </div>
@@ -101,7 +101,7 @@ export function FaceRecognitionSettings({
             aria-describedby="face-liveness-help"
             className={rangeClassName}
           />
-          <p id="face-liveness-help" className="text-[10px] text-slate-300">
+          <p id="face-liveness-help" className="text-[10px] text-slate-600">
             Ngưỡng phát hiện ảnh chụp, video giả mạo để vượt qua chấm công FaceID.
           </p>
         </div>

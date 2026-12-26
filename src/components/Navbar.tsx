@@ -7,6 +7,7 @@ import { navigateTo, fetchApi } from '../utils/api';
 import { mapRoleToDb } from '../utils/role';
 import { useContactSettings } from '../hooks/useContactSettings';
 import { useLanguage } from '../hooks/useLanguage';
+import { toRouteSlug } from '../utils/routes';
 
 interface NavbarProps {
   onLoginClick: () => void;
@@ -213,32 +214,23 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
   }, []);
 
   const handleSrvClick = (srvName: string) => {
-    navigateTo(`/dich-vu?item=${encodeURIComponent(srvName)}`);
+    navigateTo(`/dich-vu/${toRouteSlug(srvName)}`);
   };
 
   const handleActivityClick = (actName: string) => {
-    navigateTo(`/linh-vuc-hoat-dong?item=${encodeURIComponent(actName)}`);
+    navigateTo(`/linh-vuc-hoat-dong/${toRouteSlug(actName)}`);
   };
 
   const handleAboutClick = (tabName: string, toSection: string) => {
-    navigateTo('/gioi-thieu');
-    setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('open-about-tab', { detail: { tab: tabName } }));
-    }, 150);
+    navigateTo(`/gioi-thieu/${toRouteSlug(tabName)}`);
   };
 
   const handleRecruitmentClick = (tabName: string, toSection: string) => {
-    navigateTo('/tuyen-dung');
-    setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('open-recruitment-tab', { detail: { tab: tabName } }));
-    }, 150);
+    navigateTo(`/tuyen-dung/${toRouteSlug(tabName)}`);
   };
 
   const handleToolsClick = (tabName: string, toSection: string) => {
-    navigateTo('/cong-cu');
-    setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('open-tool-tab', { detail: { tab: tabName } }));
-    }, 150);
+    navigateTo(`/cong-cu/${toRouteSlug(tabName)}`);
   };
 
   const handleLinkClick = (e: React.MouseEvent | undefined, link: { name: string; to: string; key?: string }) => {
@@ -411,28 +403,29 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
       >
         <div className="flex items-center gap-6">
           <span className="flex items-center gap-1.5">
-            <Phone size={11} className="text-[var(--color-accent)] fill-transparent" />
-            {t('nav.freeConsultation', 'Tổng đài tư vấn miễn phí:')} <strong className="text-[var(--color-accent)] font-semibold">{settings.hotline_consult}</strong>
+            <Phone size={11} className="text-[var(--color-accent)] dark:text-[#F2D27A] fill-transparent" />
+            {t('nav.freeConsultation', 'Tổng đài tư vấn miễn phí:')} <strong className="text-[var(--color-accent)] dark:text-[#F2D27A] font-semibold">{settings.hotline_consult}</strong>
           </span>
           <span className="flex items-center gap-1.5">
-            <Mail size={11} className="text-[var(--color-accent)]" />
+            <Mail size={11} className="text-[var(--color-accent)] dark:text-[#F2D27A]" />
             Email: <a href={`mailto:${settings.email}`} className="hover:text-white transition-colors">{settings.email}</a>
           </span>
         </div>
         <div className="flex items-center gap-6">
-          <Link to="network" smooth={true} duration={500} className="flex items-center gap-1.5 cursor-pointer hover:text-[var(--color-accent)] transition-colors">
-            <MapPin size={11} className="text-[var(--color-accent)]" />
+          <Link to="network" smooth={true} duration={500} className="flex items-center gap-1.5 cursor-pointer hover:text-[var(--color-accent)] dark:text-[#F2D27A] transition-colors">
+            <MapPin size={11} className="text-[var(--color-accent)] dark:text-[#F2D27A]" />
             {branchLabel}
           </Link>
           <span className="text-white/20">|</span>
-          <span className="text-[var(--color-accent)] font-bold tracking-wider uppercase">{t('nav.consultation247', 'Tư vấn Pháp luật 24/7')}</span>
+          <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold tracking-wider uppercase">{t('nav.consultation247', 'Tư vấn Pháp luật 24/7')}</span>
         </div>
       </div>
 
       <nav
+        data-navbar-state={shouldShowSolid ? 'solid' : 'transparent'}
         className={`fixed left-0 right-0 z-50 transition-all duration-300 ${
           shouldShowSolid 
-            ? 'top-0 bg-[#fffdfb]/90 dark:bg-slate-900/90 backdrop-blur-xl shadow-[0_18px_45px_rgba(15,47,61,0.08)] py-2 border-b border-[#eae1d5] dark:border-slate-800'
+            ? 'top-0 bg-[#fffdfb] dark:bg-[#0A0E17] backdrop-blur-xl shadow-[0_18px_45px_rgba(15,47,61,0.10)] py-2 border-b border-[#dfe8e6] dark:border-slate-800'
             : 'top-0 md:top-8 bg-[#081d2b]/20 backdrop-blur-md py-3.5 border-b border-white/10'
         }`}
       >
@@ -452,9 +445,9 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
             <a 
               href="/"
               onClick={(e) => { e.preventDefault(); navigateTo('/'); }}
-              className={`font-serif text-sm sm:text-base lg:text-md xl:text-lg 2xl:text-xl font-bold tracking-wider ${shouldShowSolid ? 'text-[var(--color-primary)] dark:text-white' : 'text-white'} whitespace-nowrap`}
+              className={`font-serif text-sm sm:text-base lg:text-md xl:text-lg 2xl:text-xl font-bold tracking-[0] ${shouldShowSolid ? 'text-[var(--color-primary)] dark:text-white' : 'text-white'} whitespace-nowrap`}
             >
-              ÁNH DƯƠNG <span className="text-[var(--color-accent)]">LAW</span>
+              ÁNH DƯƠNG <span className="text-[var(--color-accent)] dark:text-[#F2D27A]">LAW</span>
             </a>
           </div>
 
@@ -472,9 +465,9 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                       offset={-70}
                       duration={500}
                       onClick={() => handleLinkClick(undefined, link)}
-                      activeClass="!text-[var(--color-primary)] font-extrabold"
+                      activeClass="!text-white font-extrabold"
                       className={`relative cursor-pointer text-[11px] xl:text-xs 2xl:text-sm font-semibold transition-colors duration-300 py-1 flex items-center gap-1 ${
-                        shouldShowSolid ? 'text-[var(--color-text-dark)] hover:text-[var(--color-primary)]' : 'text-white hover:text-[var(--color-accent)]'
+                        shouldShowSolid ? 'text-[var(--color-text-dark)] hover:text-[var(--color-primary)] dark:text-white' : 'text-white hover:text-white dark:text-white dark:hover:text-white'
                       } whitespace-nowrap`}
                     >
                       <span>{link.name}</span>
@@ -514,9 +507,9 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                       offset={-70}
                       duration={500}
                       onClick={() => handleLinkClick(undefined, link)}
-                      activeClass="!text-[var(--color-primary)] font-extrabold"
+                      activeClass="!text-white font-extrabold"
                       className={`relative cursor-pointer text-[11px] xl:text-xs 2xl:text-sm font-semibold transition-colors duration-300 py-1 flex items-center gap-1 ${
-                        shouldShowSolid ? 'text-[var(--color-text-dark)] hover:text-[var(--color-primary)]' : 'text-white hover:text-[var(--color-accent)]'
+                        shouldShowSolid ? 'text-[var(--color-text-dark)] hover:text-[var(--color-primary)] dark:text-white' : 'text-white hover:text-white dark:text-white dark:hover:text-white'
                       } whitespace-nowrap`}
                     >
                       <span>{link.name}</span>
@@ -567,9 +560,9 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                       offset={-70}
                       duration={500}
                       onClick={() => handleLinkClick(undefined, link)}
-                      activeClass="!text-[var(--color-primary)] font-extrabold"
+                      activeClass="!text-white font-extrabold"
                       className={`relative cursor-pointer text-[11px] xl:text-xs 2xl:text-sm font-semibold transition-colors duration-300 py-1 flex items-center gap-1 ${
-                        shouldShowSolid ? 'text-[var(--color-text-dark)] hover:text-[var(--color-primary)]' : 'text-white hover:text-[var(--color-accent)]'
+                        shouldShowSolid ? 'text-[var(--color-text-dark)] hover:text-[var(--color-primary)] dark:text-white' : 'text-white hover:text-white dark:text-white dark:hover:text-white'
                       } whitespace-nowrap`}
                     >
                       <span>{link.name}</span>
@@ -620,9 +613,9 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                       offset={-70}
                       duration={500}
                       onClick={() => handleLinkClick(undefined, link)}
-                      activeClass="!text-[var(--color-primary)] font-extrabold"
+                      activeClass="!text-white font-extrabold"
                       className={`relative cursor-pointer text-[11px] xl:text-xs 2xl:text-sm font-semibold transition-colors duration-300 py-1 flex items-center gap-1 ${
-                        shouldShowSolid ? 'text-[var(--color-text-dark)] hover:text-[var(--color-primary)]' : 'text-white hover:text-[var(--color-accent)]'
+                        shouldShowSolid ? 'text-[var(--color-text-dark)] hover:text-[var(--color-primary)] dark:text-white' : 'text-white hover:text-white dark:text-white dark:hover:text-white'
                       } whitespace-nowrap`}
                     >
                       <span>{link.name}</span>
@@ -661,9 +654,9 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                       offset={-70}
                       duration={500}
                       onClick={() => handleLinkClick(undefined, link)}
-                      activeClass="!text-[var(--color-primary)] font-extrabold"
+                      activeClass="!text-white font-extrabold"
                       className={`relative cursor-pointer text-[11px] xl:text-xs 2xl:text-sm font-semibold transition-colors duration-300 py-1 flex items-center gap-1 ${
-                        shouldShowSolid ? 'text-[var(--color-text-dark)] hover:text-[var(--color-primary)]' : 'text-white hover:text-[var(--color-accent)]'
+                        shouldShowSolid ? 'text-[var(--color-text-dark)] hover:text-[var(--color-primary)] dark:text-white' : 'text-white hover:text-white dark:text-white dark:hover:text-white'
                       } whitespace-nowrap`}
                     >
                       <span>{link.name}</span>
@@ -704,9 +697,9 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                   offset={-70}
                   duration={500}
                   onClick={() => handleLinkClick(undefined, link)}
-                  activeClass="!text-[var(--color-primary)] after:!scale-x-100 font-extrabold"
+                  activeClass="!text-white after:!scale-x-100 font-extrabold"
                   className={`relative cursor-pointer text-[11px] xl:text-xs 2xl:text-sm font-semibold transition-colors duration-300 py-1 ${
-                    shouldShowSolid ? 'text-[var(--color-text-dark)] hover:text-[var(--color-primary)]' : 'text-white hover:text-[var(--color-accent)]'
+                    shouldShowSolid ? 'text-[var(--color-text-dark)] hover:text-[var(--color-primary)] dark:text-white dark:hover:text-white' : 'text-white hover:text-white dark:text-white dark:hover:text-white'
                   } whitespace-nowrap after:content-[''] after:absolute after:-bottom-1 after:left-0 after:w-full after:h-0.5 after:bg-current after:transform after:scale-x-0 after:origin-left after:transition-transform after:duration-300 after:ease-out hover:after:scale-x-100`}
                 >
                   {link.name}
@@ -718,34 +711,28 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
             {/* Language Switcher Button */}
             <button
               id="navbar-language-toggle-desktop"
+              style={{ backgroundColor: '#F1F5F9', borderColor: '#CBD5E1', color: '#334155' }}
               onClick={() => setLanguage(language === 'vi' ? 'en' : 'vi')}
-              className={`px-2.5 py-1 rounded-full border text-[11px] font-bold tracking-wider transition-all duration-300 flex items-center gap-1.5 cursor-pointer ${
-                shouldShowSolid
-                  ? 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                  : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
-              }`}
+              className="public-navbar-control px-2.5 py-1 rounded-full border text-[11px] font-bold tracking-wider transition-all duration-300 flex items-center gap-1.5 cursor-pointer"
               title={language === 'vi' ? "Switch to English" : "Chuyển sang Tiếng Việt"}
             >
-              <Globe size={13} className="text-[var(--color-accent)] shrink-0" />
+              <Globe size={13} className="text-[var(--color-accent)] dark:text-[#F2D27A] shrink-0" />
               <span>{language === 'vi' ? 'VI' : 'EN'}</span>
             </button>
 
             {/* Theme Toggle Button */}
             <button
               id="navbar-theme-toggle-desktop"
+              style={{ backgroundColor: '#F1F5F9', borderColor: '#CBD5E1', color: '#334155' }}
               onClick={toggleTheme}
-              className={`p-2 rounded-full border transition-all duration-300 flex items-center justify-center cursor-pointer shadow-sm hover:scale-105 active:scale-95 ${
-                shouldShowSolid
-                  ? 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                  : 'border-white/30 bg-white/10 text-white hover:bg-white/20'
-              }`}
+              className="public-navbar-control p-2 rounded-full border transition-all duration-300 flex items-center justify-center cursor-pointer shadow-sm hover:scale-105 active:scale-95"
               title={isDarkMode ? (language === 'vi' ? "Chuyển sang Giao diện Sáng (Light Mode)" : "Switch to Light Mode") : (language === 'vi' ? "Chuyển sang Giao diện Tối (Dark Mode)" : "Switch to Dark Mode")}
               aria-label={isDarkMode ? "Switch to light mode" : "Switch to dark mode"}
             >
               {isDarkMode ? (
                 <Sun size={15} className="text-amber-400 fill-amber-400/20 transition-transform duration-300 hover:rotate-45" />
               ) : (
-                <Moon size={15} className="text-indigo-200 transition-transform duration-300 hover:-rotate-12" />
+                <Moon size={15} className="text-slate-700 transition-transform duration-300 hover:-rotate-12" />
               )}
             </button>
 
@@ -778,7 +765,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                 <div className="relative group ml-0.5 shrink-0">
                   <button
                     className={`flex items-center gap-1 text-[11px] xl:text-xs 2xl:text-sm font-semibold py-1.5 transition-all duration-300 ${
-                      shouldShowSolid ? 'text-gray-700 hover:text-[var(--color-primary)]' : 'text-white hover:text-white/80'
+                      shouldShowSolid ? 'text-gray-700 dark:text-slate-200 hover:text-[var(--color-primary)] dark:hover:text-[var(--color-accent)] dark:text-[#F2D27A]' : 'text-white hover:text-white/80'
                     }`}
                   >
                     {user?.avatar ? (
@@ -856,8 +843,8 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                     : 'border-white text-white bg-white/5'
                 }`}
               >
-                <User size={14} />
-                <span className="text-[11px] xl:text-xs 2xl:text-sm font-semibold">Đăng nhập</span>
+                <User size={14} className={shouldShowSolid ? 'text-[var(--color-primary)]' : 'text-white'} />
+                <span className={`text-[11px] xl:text-xs 2xl:text-sm font-semibold ${shouldShowSolid ? 'text-[var(--color-primary)]' : 'text-white'}`}>Đăng nhập</span>
               </button>
             )}
             </div>
@@ -902,40 +889,43 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
             {/* Mobile Theme Toggle Button */}
             <button
               id="navbar-theme-toggle-mobile"
+              style={{ backgroundColor: '#F1F5F9', borderColor: '#CBD5E1', color: '#334155' }}
               onClick={toggleTheme}
-              className={`p-2 rounded-full border transition-all duration-300 flex items-center justify-center cursor-pointer shadow-sm active:scale-95 ${
-                shouldShowSolid
-                  ? 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                  : 'border-white/20 bg-white/10 text-white hover:bg-white/20'
-              }`}
+              className="public-navbar-control p-2 rounded-full border transition-all duration-300 flex items-center justify-center cursor-pointer shadow-sm active:scale-95"
               title={isDarkMode ? (language === 'vi' ? "Chuyển sang Giao diện Sáng (Light Mode)" : "Switch to Light Mode") : (language === 'vi' ? "Chuyển sang Giao diện Tối (Dark Mode)" : "Switch to Dark Mode")}
               aria-label={isDarkMode ? "Switch to light mode" : "Switch to dark mode"}
             >
               {isDarkMode ? (
                 <Sun size={15} className="text-amber-400 fill-amber-400/20" />
               ) : (
-                <Moon size={15} className="text-indigo-200" />
+                <Moon size={15} className="text-slate-700" />
               )}
             </button>
 
             {/* Mobile Language Switcher Button */}
             <button
               id="navbar-language-toggle-mobile"
+              style={{ backgroundColor: '#F1F5F9', borderColor: '#CBD5E1', color: '#334155' }}
               onClick={() => setLanguage(language === 'vi' ? 'en' : 'vi')}
-              className={`px-2.5 py-1 rounded-full border text-[11px] font-bold tracking-wider transition-all duration-300 flex items-center gap-1.5 cursor-pointer ${
-                shouldShowSolid
-                  ? 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
-                  : 'border-white/20 bg-white/10 text-white hover:bg-white/20'
-              }`}
+              className="public-navbar-control px-2.5 py-1 rounded-full border text-[11px] font-bold tracking-wider transition-all duration-300 flex items-center gap-1.5 cursor-pointer"
               title={language === 'vi' ? "Switch to English" : "Chuyển sang Tiếng Việt"}
             >
-              <Globe size={13} className="text-[var(--color-accent)] shrink-0" />
+              <Globe size={13} className="text-[var(--color-accent)] dark:text-[#F2D27A] shrink-0" />
               <span>{language === 'vi' ? 'VI' : 'EN'}</span>
             </button>
             <button
+              type="button"
               id="navbar-hamburger-btn"
               onClick={() => setIsOpen(!isOpen)}
-              className={`p-2 rounded-lg ${shouldShowSolid ? 'text-gray-700 dark:text-gray-200' : 'text-white'}`}
+              aria-label={isOpen
+                ? (language === 'vi' ? 'Đóng menu điều hướng' : 'Close navigation menu')
+                : (language === 'vi' ? 'Mở menu điều hướng' : 'Open navigation menu')}
+              aria-expanded={isOpen}
+              aria-controls={isOpen ? "navbar-mobile-menu" : undefined}
+              title={isOpen
+                ? (language === 'vi' ? 'Đóng menu điều hướng' : 'Close navigation menu')
+                : (language === 'vi' ? 'Mở menu điều hướng' : 'Open navigation menu')}
+              className={`p-2 rounded-lg ${shouldShowSolid ? 'text-gray-700 dark:text-slate-200' : 'text-white'}`}
             >
               {isOpen ? <X size={24} /> : <Menu size={24} />}
             </button>
@@ -947,19 +937,20 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
       <AnimatePresence>
         {isOpen && (
           <motion.div
+            id="navbar-mobile-menu"
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            className={`${isLoggedIn ? 'xl:hidden' : 'lg:hidden'} bg-white dark:bg-slate-900 shadow-lg overflow-hidden max-h-[85vh] overflow-y-auto border-b border-slate-100 dark:border-slate-800`}
+            className={`${isLoggedIn ? 'xl:hidden' : 'lg:hidden'} bg-white dark:bg-[#151A20] shadow-xl overflow-hidden max-h-[85vh] overflow-y-auto border-b border-slate-200 dark:border-slate-700`}
           >
-            <div className="px-4 pt-2 pb-6 space-y-2">
+            <div className="px-4 pt-2 pb-24 space-y-2">
               {/* Mobile Drawer Theme Quick Switcher */}
-              <div className="flex items-center justify-between px-3 py-2.5 mb-2 bg-slate-50 dark:bg-slate-800/70 rounded-xl border border-slate-100 dark:border-slate-700/60">
+              <div className="flex items-center justify-between px-3 py-2.5 mb-2 bg-slate-50 dark:bg-[#1D242B] rounded-xl border border-slate-200 dark:border-slate-700">
                 <div className="flex items-center gap-2">
                   {isDarkMode ? (
                     <Sun size={16} className="text-amber-400 fill-amber-400/20" />
                   ) : (
-                    <Moon size={16} className="text-indigo-400" />
+                    <Moon size={16} className="text-slate-700" />
                   )}
                   <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                     {isDarkMode ? (language === 'vi' ? 'Giao diện Tối' : 'Dark Mode') : (language === 'vi' ? 'Giao diện Sáng' : 'Light Mode')}
@@ -968,7 +959,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                 <button
                   id="navbar-theme-toggle-drawer"
                   onClick={toggleTheme}
-                  className="px-3 py-1 text-xs font-bold rounded-lg bg-white dark:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-600 shadow-sm hover:bg-slate-50 dark:hover:bg-slate-600 transition-colors flex items-center gap-1.5 cursor-pointer active:scale-95"
+                  className="px-3 py-1 text-xs font-bold rounded-lg bg-white dark:bg-[#10151A] text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 shadow-sm hover:bg-slate-50 dark:hover:bg-[#24304A] transition-colors flex items-center gap-1.5 cursor-pointer active:scale-95"
                 >
                   {isDarkMode ? (
                     <>
@@ -977,7 +968,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                     </>
                   ) : (
                     <>
-                      <Moon size={13} className="text-indigo-400" />
+                      <Moon size={13} className="text-slate-700" />
                       <span>{language === 'vi' ? 'Chuyển Tối' : 'Dark'}</span>
                     </>
                   )}
@@ -1081,7 +1072,8 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                             initial={{ opacity: 0, height: 0 }}
                             animate={{ opacity: 1, height: 'auto' }}
                             exit={{ opacity: 0, height: 0 }}
-                            className="pl-4 pr-2 py-1 bg-slate-50/50 rounded-lg border border-slate-100 max-h-80 overflow-y-auto space-y-1"
+                            style={{ backgroundColor: '#10151A', borderColor: '#29313A' }}
+                            className="pl-4 pr-2 py-1 rounded-lg border max-h-80 overflow-y-auto space-y-1"
                           >
                             {activeServices.map((act) => (
                               <button
@@ -1119,7 +1111,8 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                             initial={{ opacity: 0, height: 0 }}
                             animate={{ opacity: 1, height: 'auto' }}
                             exit={{ opacity: 0, height: 0 }}
-                            className="pl-4 pr-2 py-1 bg-slate-50/50 rounded-lg border border-slate-100 max-h-80 overflow-y-auto space-y-1"
+                            style={{ backgroundColor: '#10151A', borderColor: '#29313A' }}
+                            className="pl-4 pr-2 py-1 rounded-lg border max-h-80 overflow-y-auto space-y-1"
                           >
                             {activeLegalServices.map((srv) => (
                               <button
@@ -1157,7 +1150,8 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                             initial={{ opacity: 0, height: 0 }}
                             animate={{ opacity: 1, height: 'auto' }}
                             exit={{ opacity: 0, height: 0 }}
-                            className="pl-4 pr-2 py-1 bg-slate-50/50 rounded-lg border border-slate-100 space-y-1"
+                            style={{ backgroundColor: '#10151A', borderColor: '#29313A' }}
+                            className="pl-4 pr-2 py-1 rounded-lg border space-y-1"
                           >
                             {[
                               { label: "Cơ hội nghề nghiệp", tab: "jobs" },
@@ -1200,7 +1194,8 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                             initial={{ opacity: 0, height: 0 }}
                             animate={{ opacity: 1, height: 'auto' }}
                             exit={{ opacity: 0, height: 0 }}
-                            className="pl-4 pr-2 py-1 bg-slate-50/50 rounded-lg border border-slate-100 space-y-1"
+                            style={{ backgroundColor: '#10151A', borderColor: '#29313A' }}
+                            className="pl-4 pr-2 py-1 rounded-lg border space-y-1"
                           >
                             {[
                               { label: "Tính án phí Tòa án", tab: "fee" },
@@ -1240,7 +1235,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                     duration={500}
                     activeClass="!text-[var(--color-primary)] bg-gray-50"
                     onClick={() => { setIsOpen(false); handleLinkClick(undefined, link); }}
-                    className="block px-3 py-3 text-base font-medium text-gray-700 transition-all duration-300 hover:text-[var(--color-primary)] hover:bg-gray-50 rounded-lg cursor-pointer"
+                    className="block px-3 py-3 text-base font-medium text-gray-700 dark:text-white transition-all duration-300 hover:text-[var(--color-accent)] hover:bg-gray-50 dark:hover:bg-[#1D242B] rounded-lg cursor-pointer"
                   >
                     {link.name}
                   </Link>
@@ -1255,7 +1250,7 @@ export default function Navbar({ onLoginClick, isLoggedIn = false, user, onLogou
                   className="w-full mt-4 flex items-center justify-center gap-2 px-4 py-3 rounded-full bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-light)] transition-colors"
                 >
                   <User size={18} />
-                  <span>{t('nav.login', 'Đăng nhập')}</span>
+                  <span className="text-white">{t('nav.login', 'Đăng nhập')}</span>
                 </button>
               )}
             </div>

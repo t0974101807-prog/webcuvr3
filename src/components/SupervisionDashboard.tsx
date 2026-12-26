@@ -8,7 +8,7 @@ import {
   normalizeBlacklistKeywords,
   parseBlacklistKeywords
 } from "./erp/blacklist";
-import { io } from "socket.io-client";
+import { io } from "../utils/socket-client";
 import {
   Users,
   Briefcase,

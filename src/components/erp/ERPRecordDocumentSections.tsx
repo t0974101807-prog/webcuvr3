@@ -419,7 +419,7 @@ const ERPRecordDocumentSections = ({
             <div className="flex justify-end mt-4">
               <button
                 onClick={handleUpdateReport}
-                className="px-6 py-2 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white rounded-lg font-medium transition-all duration-300 hover:from-blue-700 hover:to-indigo-700 active:scale-95 flex items-center gap-2"
+                className="px-6 py-2 bg-[#01434e] hover:bg-[#0d5b66] shadow-md text-white rounded-lg font-medium transition-all duration-300 active:scale-95 flex items-center gap-2"
               >
                 <Check size={18} />
                 Cập nhật báo cáo

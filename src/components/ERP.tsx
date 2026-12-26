@@ -44,13 +44,12 @@ import {
   IotSmartGateway,
   GlobalSearch,
   SyncStatusDashboard,
-  CompanySettingsView,
   ErpLegalMeetingWorkspace,
   MemoryMonitorView,
   LiveChatModal,
   InternalChatModal,
 } from "./erp/ERPModuleRegistry";
-import { io } from "socket.io-client";
+import { io } from "../utils/socket-client";
 import { motion, AnimatePresence } from "motion/react";
 import type { DashboardFinanceSummary, DashboardRecordSummary } from "../modules/system/dashboardStats";
 import {
@@ -141,6 +140,7 @@ import {
   Bot,
   History,
   Network,
+  Mail,
 } from "lucide-react";
 import { useFullscreen } from "../hooks/useFullscreen";
 import { mapRoleToDb } from "../utils/role";
@@ -273,13 +273,15 @@ const LazyERPRecordsView = lazy(() => import("../modules/Records/RecordsView"));
 const LazyVideoMeetingWorkspace = lazy(() => import("../modules/VideoMeeting/VideoMeetingWorkspace"));
 
 const ModuleLoadingFallback = ({ label }: { label: string }) => (
-  <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+  <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
     <div className="flex items-center gap-3">
       <div className="h-5 w-5 animate-spin rounded-full border-2 border-slate-200 border-t-blue-600" />
       <p className="text-sm font-semibold text-slate-600">Đang tải {label}...</p>
     </div>
   </div>
 );
+
+import { getMappedPathId, toRouteSlug } from '../utils/routes';
 
 interface ERPProps {
   onBack: () => void;
@@ -321,7 +323,144 @@ function getGreetingText(user: any, language: string = 'vi') {
 }
 
 export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onManageUsers }: ERPProps) {
-  const [activeTab, setActiveTab] = useState("dashboard");
+  const [activeTab, setActiveTab] = useState(() => getMappedPathId(window.location.pathname, {
+    'tong-quan': 'dashboard',
+    'trung-tam-dieu-hanh': 'executive_center',
+    'giam-sat': 'supervision',
+    'bao-cao': 'reports',
+    'kenh-chat': 'kenh_chat',
+    'thong-ke-cuoc-goi': 'call_center_analytics',
+    'tu-van': 'consultation_center',
+    'crm': 'crm',
+    'lich': 'calendar',
+    'su-kien': 'events',
+    'thong-bao': 'notifications',
+    'hop-truc-tuyen': 'video_meeting',
+    'meetily-ai': 'meetily_ai',
+    'vibevoice': 'vibevoice',
+    'dao-tao-ai': 'ai_training',
+    'tro-ly-ai': 'ai',
+    'bang-luong': 'payroll',
+    'tai-chinh': 'finance',
+    'nhan-su': 'employees',
+    'ho-so': 'records',
+    'ho-so-chuyen-biet': 'specialized_records',
+    'hop-dong': 'contracts',
+    'thong-ke': 'statistics',
+    'thu-vien-loai-ho-so': 'record_types',
+    'loai-ho-so': 'record_types',
+    'tim-kiem': 'global_search',
+    'phan-cong-ho-so': 'case_assignment',
+    'dong-bo': 'sync_management',
+    'nhat-ky-hoat-dong': 'activity_logs',
+    'activity-logs': 'activity_logs',
+    'memory-monitor': 'memory_monitor',
+    'lan-topology': 'lan_topology',
+    'company-settings': 'company_settings',
+    'iot': 'iot_gateway',
+    'thung-rac': 'recycle_bin',
+  }, 'dashboard'));
+
+  const getERPModuleTone = (tab: string): "overview" | "records" | "communication" | "documents" | "schedule" | "ai" | "finance" | "administration" => {
+    if (["records", "specialized_records", "contracts", "case_assignment", "record_types", "qr_profiles", "dossier_brain", "statistics"].includes(tab)) return "records";
+    if (["kenh_chat", "call_center_analytics", "consultation_center", "crm", "notifications", "video_meeting", "meetily_ai", "vibevoice"].includes(tab)) return "communication";
+    if (["legal_tools", "data_analysis", "document_scanner", "document_registry", "legal_docs", "global_search"].includes(tab)) return "documents";
+    if (["calendar", "events"].includes(tab)) return "schedule";
+    if (["ai_training", "ai"].includes(tab)) return "ai";
+    if (["payroll", "finance", "finance_kpi"].includes(tab)) return "finance";
+    if (["company_settings", "activity_logs", "security", "memory_monitor", "lan_topology", "iot_gateway", "sync_management", "recycle_bin", "supervision", "reports"].includes(tab)) return "administration";
+    if (["executive_center"].includes(tab)) return "overview";
+    return "overview";
+  };
+
+  const erpModuleTone = getERPModuleTone(activeTab);
+
+  useEffect(() => {
+    const applyUrlTab = () => {
+      const tabSlugs: Record<string, string> = {
+        'tong-quan': 'dashboard',
+        'trung-tam-dieu-hanh': 'executive_center',
+        'giam-sat': 'supervision',
+        'bao-cao': 'reports',
+        'kenh-chat': 'kenh_chat',
+        'thong-ke-cuoc-goi': 'call_center_analytics',
+        'tu-van': 'consultation_center',
+        'crm': 'crm',
+        'lich': 'calendar',
+        'su-kien': 'events',
+        'thong-bao': 'notifications',
+        'hop-truc-tuyen': 'video_meeting',
+        'meetily-ai': 'meetily_ai',
+        'vibevoice': 'vibevoice',
+        'dao-tao-ai': 'ai_training',
+        'tro-ly-ai': 'ai',
+        'bang-luong': 'payroll',
+        'tai-chinh': 'finance',
+        'nhan-su': 'employees',
+        'ho-so': 'records',
+        'ho-so-chuyen-biet': 'specialized_records',
+        'hop-dong': 'contracts',
+        'thong-ke': 'statistics',
+        'thu-vien-loai-ho-so': 'record_types',
+        'loai-ho-so': 'record_types',
+        'tim-kiem': 'global_search',
+        'phan-cong-ho-so': 'case_assignment',
+        'dong-bo': 'sync_management',
+        'nhat-ky-hoat-dong': 'activity_logs',
+        'activity-logs': 'activity_logs',
+        'memory-monitor': 'memory_monitor',
+        'lan-topology': 'lan_topology',
+        'company-settings': 'company_settings',
+        'iot': 'iot_gateway',
+        'thung-rac': 'recycle_bin',
+      };
+      setActiveTab(getMappedPathId(window.location.pathname, tabSlugs, 'dashboard'));
+    };
+    applyUrlTab();
+    window.addEventListener('popstate', applyUrlTab);
+    return () => window.removeEventListener('popstate', applyUrlTab);
+  }, []);
+
+  useEffect(() => {
+    if (window.location.pathname === '/erp' || window.location.pathname.startsWith('/erp/')) {
+      const tabSlugs: Record<string, string> = {
+        dashboard: 'tong-quan',
+        executive_center: 'trung-tam-dieu-hanh',
+        supervision: 'giam-sat',
+        reports: 'bao-cao',
+        kenh_chat: 'kenh-chat',
+        call_center_analytics: 'thong-ke-cuoc-goi',
+        consultation_center: 'tu-van',
+        crm: 'crm',
+        calendar: 'lich',
+        events: 'su-kien',
+        notifications: 'thong-bao',
+        video_meeting: 'hop-truc-tuyen',
+        meetily_ai: 'hop-truc-tuyen/meetily-ai',
+        vibevoice: 'hop-truc-tuyen/vibevoice',
+        ai_training: 'dao-tao-ai',
+        ai: 'tro-ly-ai',
+        payroll: 'bang-luong',
+        finance: 'tai-chinh',
+        employees: 'nhan-su',
+        records: 'ho-so',
+        specialized_records: 'ho-so-chuyen-biet',
+        contracts: 'hop-dong',
+        statistics: 'thong-ke',
+        record_types: 'loai-ho-so',
+        global_search: 'tim-kiem',
+        case_assignment: 'phan-cong-ho-so',
+        sync_management: 'dong-bo',
+        activity_logs: 'nhat-ky-hoat-dong',
+        memory_monitor: 'memory-monitor',
+        lan_topology: 'lan-topology',
+        company_settings: 'company-settings',
+        iot_gateway: 'iot',
+        recycle_bin: 'thung-rac',
+      };
+      window.history.replaceState({}, '', `/erp/${tabSlugs[activeTab] || toRouteSlug(activeTab)}`);
+    }
+  }, [activeTab]);
   const [activeModule, setActiveModule] = useState<string>("tranh_tung");
   const [isTabFS, setIsTabFS] = useState(false);
 
@@ -801,7 +940,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                   setAutoLoadCount(0); // Reset count so they can scroll again
                   fetchRecords(false);
                 }}
-                className="px-6 py-2.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient hover:opacity-90 active:scale-95 text-white rounded-xl shadow-md font-semibold text-sm transition-all duration-300 flex items-center gap-2 cursor-pointer"
+                className="px-6 py-2.5 bg-[#01434e] hover:bg-[#0d5b66] active:scale-95 text-white rounded-xl shadow-md font-semibold text-sm transition-all duration-300 flex items-center gap-2 cursor-pointer"
               >
                 {language === "vi" ? "Tải thêm hồ sơ" : "Load More Records"}
               </button>
@@ -1720,17 +1859,17 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
       )}
       
       {/* Sidebar */}
-      <aside className={[
+      <aside id="erp_sidebar" className={[
         'fixed inset-y-0 left-0 z-50 w-64 bg-[var(--color-primary)] text-white flex flex-col flex-shrink-0 transform transition-transform duration-300 ease-in-out',
         isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full',
         'lg:translate-x-0 lg:static lg:inset-auto lg:left-auto lg:right-auto'
       ].join(' ')} onClick={() => setIsMobileMenuOpen(false)}>
         <div className="p-6 flex items-center gap-3 border-b border-white/5 bg-black/10">
-          <div className="w-10 h-10 bg-gradient-to-tr from-[var(--color-accent)] to-amber-300 rounded-xl flex items-center justify-center shadow-[0_4px_12px_rgba(212,175,55,0.25)] border border-white/10 transition-transform duration-300 hover:rotate-3">
+          <div className="w-10 h-10 bg-gradient-to-tr from-[var(--color-accent)] to-amber-300 rounded-xl flex items-center justify-center shadow-[0_4px_12px_rgba(212,175,55,0.25)] border border-white/10 transition-transform duration-300 hover:rotate-3" style={{ backgroundColor: "var(--color-accent)" }}>
             <Gavel size={20} className="text-[var(--color-primary)] font-bold" />
           </div>
           <div className="flex flex-col">
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-[var(--color-accent)] font-extrabold text-base tracking-wider uppercase leading-none">
+            <span className="font-extrabold text-base tracking-wider uppercase leading-none text-white">
               LawFirm ERP
             </span>
             <span className="text-[10px] text-white/50 font-bold uppercase tracking-widest mt-1">
@@ -1742,7 +1881,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
         <div className="flex-1 overflow-y-auto py-4 px-3 space-y-1 scrollbar-thin scrollbar-thumb-[var(--color-primary-light)] hover:scrollbar-thumb-[var(--color-primary-light)]/80">
           {/* 1. DASHBOARD & ANALYTICS */}
           <div className="pt-2 pb-1 px-3">
-            <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
+            <p className="text-[10px] font-extrabold text-[var(--color-accent)] dark:text-[#F2D27A] tracking-widest uppercase">
               1. {language === "vi" ? "DASHBOARD & ĐIỀU HÀNH" : "DASHBOARD & ANALYTICS"}
             </p>
           </div>
@@ -1786,25 +1925,27 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
           )}
           {/* 2. LEGAL CASES */}
           <div className="pt-4 pb-1 px-3">
-            <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
+            <p className="text-[10px] font-extrabold text-[var(--color-accent)] dark:text-[#F2D27A] tracking-widest uppercase">
               2. {language === "vi" ? "HỒ SƠ VỤ VIỆC & TỐ TỤNG" : "LEGAL CASES"}
             </p>
           </div>
-          {legalCaseNavItems.map((item) => (
-            <NavItem
-              key={item.key}
-              icon={item.icon}
-              label={item.sortLabel}
-              active={item.active}
-              onClick={item.onClick}
-            />
-          ))}
+          <div className="mx-2 mb-2 mt-1">
+            {legalCaseNavItems.map((item) => (
+              <NavItem
+                key={item.key}
+                icon={item.icon}
+                label={item.sortLabel}
+                active={item.active}
+                onClick={item.onClick}
+              />
+            ))}
+          </div>
 
           {/* 3. CONSULTATION CENTER */}
           {(["consultant", "lawyer", "specialist", "head_of_department", "manager", "prosecutor", "director", "deputyDirector", "admin", "legal_associate"].includes(mapRoleToDb(user?.role)) || myPermissions?.viewAllRecords) && (
             <>
               <div className="pt-4 pb-1 px-3">
-                <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
+                <p className="text-[10px] font-extrabold text-[var(--color-accent)] dark:text-[#F2D27A] tracking-widest uppercase">
                   3. {language === "vi" ? "TRUNG TÂM TƯ VẤN" : "CONSULTATION CENTER"}
                 </p>
               </div>
@@ -1837,7 +1978,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
 
           {/* 4. DOCUMENT CENTER */}
           <div className="pt-4 pb-1 px-3">
-            <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
+            <p className="text-[10px] font-extrabold text-[var(--color-accent)] dark:text-[#F2D27A] tracking-widest uppercase">
               4. {language === "vi" ? "TRUNG TÂM TÀI LIỆU" : "DOCUMENT CENTER"}
             </p>
           </div>
@@ -1888,7 +2029,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
 
           {/* 5. WORKFLOW & SCHEDULE */}
           <div className="pt-4 pb-1 px-3">
-            <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
+            <p className="text-[10px] font-extrabold text-[var(--color-accent)] dark:text-[#F2D27A] tracking-widest uppercase">
               5. {language === "vi" ? "QUY TRÌNH & LỊCH BIỂU" : "WORKFLOW & SCHEDULE"}
             </p>
           </div>
@@ -1913,13 +2054,13 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
 
           {/* 6. AI PLATFORM */}
           <div className="pt-4 pb-1 px-3">
-            <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
+            <p className="text-[10px] font-extrabold text-[var(--color-accent)] dark:text-[#F2D27A] tracking-widest uppercase">
               6. {language === "vi" ? "NỀN TẢNG TRÍ TUỆ AI & TRUYỀN THÔNG" : "AI PLATFORM & MEETING"}
             </p>
           </div>
           <NavItem
             icon={<Camera />}
-            label={language === "vi" ? "Họp Trực Tuyến (Live Meeting)" : "Online Video Meeting"}
+            label={language === "vi" ? "Họp trực tuyến" : "Online Meeting"}
             active={activeTab === "video_meeting"}
             onClick={() => {
               setActiveTab("video_meeting");
@@ -1943,7 +2084,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
           {(myPermissions?.viewPersonalRecords || myPermissions?.manageFinance || ["director", "admin"].includes(mapRoleToDb(user?.role))) && (
             <>
               <div className="pt-4 pb-1 px-3">
-                <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
+                <p className="text-[10px] font-extrabold text-[var(--color-accent)] dark:text-[#F2D27A] tracking-widest uppercase">
                   7. {language === "vi" ? "TÀI CHÍNH & KẾ TOÁN" : "FINANCE & PAYROLL"}
                 </p>
               </div>
@@ -1970,7 +2111,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
           {(myPermissions?.manageUsers || myPermissions?.manageHR || ["admin", "director", "deputyDirector", "controller", "head_of_department", "manager"].includes(mapRoleToDb(user?.role))) && (
             <>
               <div className="pt-4 pb-1 px-3">
-                <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
+                <p className="text-[10px] font-extrabold text-[var(--color-accent)] dark:text-[#F2D27A] tracking-widest uppercase">
                   8. {language === "vi" ? "NHÂN SỰ & TỔ CHỨC" : "HUMAN RESOURCES"}
                 </p>
               </div>
@@ -1985,7 +2126,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
 
           {/* 9. INFRASTRUCTURE & DATA */}
           <div className="pt-4 pb-1 px-3">
-            <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
+            <p className="text-[10px] font-extrabold text-[var(--color-accent)] dark:text-[#F2D27A] tracking-widest uppercase">
               9. {language === "vi" ? "HẠ TẦNG & DỮ LIỆU" : "INFRASTRUCTURE & DATA"}
             </p>
           </div>
@@ -2023,7 +2164,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
           {(myPermissions?.manageWeb || ["admin", "director", "deputyDirector", "editor"].includes(mapRoleToDb(user?.role))) && (
             <>
               <div className="pt-4 pb-1 px-3">
-                <p className="text-[10px] font-extrabold text-[var(--color-accent)] tracking-widest uppercase">
+                <p className="text-[10px] font-extrabold text-[var(--color-accent)] dark:text-[#F2D27A] tracking-widest uppercase">
                   10. {language === "vi" ? "QUẢN TRỊ HỆ THỐNG" : "SYSTEM ADMINISTRATION"}
                 </p>
               </div>
@@ -2061,8 +2202,8 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                       },
                       {
                         key: "company_settings",
-                        sortLabel: language === "vi" ? "Tạo Gmail Hàng loạt" : "Gmail Creator Pro",
-                        icon: <Bot />,
+                        sortLabel: "Mail Center",
+                        icon: <Mail />,
                       },
                     ]
                   : []),
@@ -2109,7 +2250,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
               <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-500 border-2 border-[var(--color-primary)] rounded-full shadow-[0_0_8px_rgba(16,185,129,0.6)]" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold text-white truncate group-hover:text-[var(--color-accent)] transition-colors duration-300">
+              <p className="text-sm font-semibold text-white truncate group-hover:text-[var(--color-accent)] dark:text-[#F2D27A] transition-colors duration-300">
                 {formatUserDisplayName(user) || "Administrator"}
               </p>
               <p className="text-xs text-white/70 truncate flex items-center gap-1.5 mt-0.5">
@@ -2128,6 +2269,9 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
           <div className="flex w-full min-w-0 flex-col gap-1 sm:w-auto sm:flex-1 sm:flex-row sm:items-center sm:gap-4">
             <button
               onClick={() => setIsMobileMenuOpen(true)}
+              aria-label="Mở menu điều hướng"
+              aria-expanded={isMobileMenuOpen}
+              aria-controls="erp_sidebar"
               className="lg:hidden p-2 -ml-2 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors"
             >
               <Menu size={24} />
@@ -2249,7 +2393,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
         </header>
 
         {/* Scrollable Content Area */}
-        <main className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto p-4 md:p-6 bg-slate-50/50">
+        <main className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto p-4 md:p-6 surface-page">
           {activeUserWarnings.length > 0 && (
             <div className="mb-6 space-y-4">
               {activeUserWarnings.map((warn) => (
@@ -2287,7 +2431,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
             </div>
           )}
 
-          <div className={`erp-shell ${
+          <div data-erp-tone={erpModuleTone} className={`erp-shell ${
             isTabFS
               ? "fixed inset-0 z-[9999] w-screen h-screen overflow-y-auto surface-page text-primary-token flex flex-col animate-in fade-in duration-300"
               : "min-h-full relative"
@@ -2299,7 +2443,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -12 }}
                 transition={{ duration: 0.25, ease: "easeInOut" }}
-                className="w-full min-w-0 min-h-full rounded-2xl border border-slate-200 bg-white p-[10px] shadow-sm"
+                className="w-full min-w-0 min-h-full rounded-xl border border-slate-200 bg-white p-[10px] shadow-sm"
               >
                 <ModuleErrorBoundary moduleName={getERPTabTitle(activeTab, language)}>
                 {[
@@ -2575,8 +2719,12 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
             )}
             {["iot_gateway", "company_settings", "activity_logs", "security", "memory_monitor", "lan_topology"].includes(activeTab) && (
               <AdminModule
-                title={language === "vi" ? "Quản trị hệ thống" : "System administration"}
-                subtitle={language === "vi" ? "Thiết lập · bảo mật · giám sát" : "Configuration · security · monitoring"}
+                title={activeTab === "company_settings"
+                  ? "Mail Center"
+                  : (language === "vi" ? "Quản trị hệ thống" : "System administration")}
+                subtitle={activeTab === "company_settings"
+                  ? (language === "vi" ? "Quản lý hộp thư chung và cá nhân · gửi và nhận thư" : "Manage shared and personal mailboxes · send and receive")
+                  : (language === "vi" ? "Thiết lập · bảo mật · giám sát" : "Configuration · security · monitoring")}
                 actions={workspaceFullscreenAction}
               >
                 <Suspense fallback={<ModuleLoadingFallback label="quản trị" />}>
@@ -2588,7 +2736,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                     users={users}
                     events={events}
                     offices={offices}
-                    isFullscreen={isTabFS}
+                    canManageAccounts={Boolean(myPermissions?.manageUsers) || mapRoleToDb(user?.role) === "admin"}
                   />
                 </Suspense>
               </AdminModule>
@@ -2764,14 +2912,19 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                 />
               </Suspense>
             )}
-            {activeTab === "video_meeting" && (
+            {["video_meeting", "meetily_ai", "vibevoice"].includes(activeTab) && (
               <AIPlatformModule
                 title={language === "vi" ? "Họp trực tuyến" : "Video meeting"}
                 subtitle={language === "vi" ? "Cuộc họp · phòng họp · liên lạc" : "Meetings · rooms · communication"}
                 actions={workspaceFullscreenAction}
               >
                 <Suspense fallback={<ModuleLoadingFallback label="phòng họp trực tuyến" />}>
-                  <LazyVideoMeetingWorkspace
+                  {activeTab === "meetily_ai" ? (
+                    <ErpLegalMeetingWorkspace externalActiveTab="MEETILY_AI" language={language} user={user} hideHeader />
+                  ) : activeTab === "vibevoice" ? (
+                    <ErpLegalMeetingWorkspace externalActiveTab="VIBEVOICE_SIMULATOR" language={language} user={user} hideHeader />
+                  ) : (
+                    <LazyVideoMeetingWorkspace
                     language={language}
                     videoMeetingTheme={videoMeetingTheme}
                     setVideoMeetingTheme={setVideoMeetingTheme}
@@ -2797,6 +2950,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
                       setMeetingAppointmentToast(null);
                     }}
                   />
+                  )}
                 </Suspense>
               </AIPlatformModule>
             )}
@@ -3048,7 +3202,7 @@ export default function ERP({ onBack, user, onProfileClick, onUpdateUser, onMana
           {trashToast.type === 'delete' && trashToast.recordData && (
             <button
               onClick={() => handleUndoTrash(trashToast.recordId, trashToast.recordData)}
-              className="px-3 py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:opacity-95 text-white text-xs font-bold rounded-lg transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
+              className="px-3 py-1.5 bg-[#01434e] hover:bg-[#0d5b66] text-white text-xs font-bold rounded-lg transition-all active:scale-95 flex items-center gap-1 cursor-pointer"
             >
               <RotateCcw size={12} />
               <span>{language === "vi" ? "Hoàn tác" : "Undo"}</span>
@@ -3121,7 +3275,7 @@ const renderTaxDetails = (row: any, language: string) => {
 
       <div className="overflow-x-auto border border-slate-200 rounded-lg custom-scrollbar touch-pan-x">
         <table className="w-full min-w-max text-left bg-white text-sm">
-          <thead className="bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white">
+          <thead className="bg-[#01434e] shadow-md text-white">
             <tr>
               <th className="px-4 py-3 border-r border-[#1a6681]">
                 {language === "vi" ? "Mức chịu thuế" : "Tax Bracket"}

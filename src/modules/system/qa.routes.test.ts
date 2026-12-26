@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -70,7 +71,7 @@ function authHeader(userId: number, username: string, role: string) {
       db.prepare(`
         INSERT INTO account_login_sessions (user_id, session_id, expires_at)
         VALUES (?, ?, ?)
-      `).run(userId, sessionId, Date.now() + 60 * 60 * 1000);
+      `).run(userId, sessionId, testNow() + 60 * 60 * 1000);
     }
     testSessionIds.set(userId, sessionId);
   }

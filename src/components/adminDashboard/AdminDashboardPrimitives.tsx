@@ -46,12 +46,16 @@ export function NavItem({
   return (
     <button
       onClick={onClick}
-      className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-colors ${
-        active ? 'bg-[var(--color-primary)] text-white' : 'text-gray-600 hover:bg-gray-50'
+      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-all ${
+        active
+          ? 'border border-[var(--color-primary)]/10 bg-[var(--color-primary)] text-white shadow-sm dark:border-[#F2D27A]/20 dark:bg-[#1D242B] dark:text-[#F2D27A]'
+          : 'text-slate-600 hover:bg-[var(--color-primary)]/5 hover:text-[var(--color-primary)] dark:text-slate-300 dark:hover:bg-white/5 dark:hover:text-[#F2D27A]'
       }`}
     >
-      {React.cloneElement(icon as React.ReactElement<any>, { size: 18 })}
-      {label}
+      <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${active ? 'bg-white/12 text-white dark:bg-[#F2D27A]/10 dark:text-[#F2D27A]' : 'text-slate-500 dark:text-slate-400'}`}>
+        {React.cloneElement(icon as React.ReactElement<any>, { size: 16, strokeWidth: 1.9 })}
+      </span>
+      <span className="min-w-0 flex-1 text-left">{label}</span>
     </button>
   );
 }

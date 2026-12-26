@@ -9,11 +9,16 @@ import { doc, getDoc, setDoc } from "firebase/firestore";
 
 const projectId = "demo-anh-duong-rbac";
 const rules = await readFile(new URL("../firestore.rules", import.meta.url), "utf8");
+const emulatorAddress = process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8080";
+const emulatorUrl = new URL(`http://${emulatorAddress}`);
+if (!["127.0.0.1", "localhost", "[::1]", "::1"].includes(emulatorUrl.hostname) || !emulatorUrl.port) {
+  throw new Error("FIRESTORE_EMULATOR_HOST must specify a loopback host and explicit port.");
+}
 const testEnv = await initializeTestEnvironment({
   projectId,
   firestore: {
-    host: "127.0.0.1",
-    port: 8080,
+    host: emulatorUrl.hostname.replace(/^\[|\]$/g, ""),
+    port: Number(emulatorUrl.port),
     rules
   }
 });

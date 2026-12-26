@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import { test } from "node:test";
+
+if (process.env.NODE_ENV === "test" && process.env.SQLITE_DATA_DIR && !process.env.SQLITE_DB_PATH) {
+  process.env.SQLITE_DB_PATH = path.resolve(process.env.SQLITE_DATA_DIR, "lawfirm.db");
+}
 
 if (process.env.NODE_ENV !== "test" || !process.env.SQLITE_DATA_DIR || !process.env.SQLITE_DB_PATH) {
   throw new Error("Payment repository tests require isolated SQLite test paths.");

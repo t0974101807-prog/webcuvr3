@@ -263,7 +263,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
       docCtx.fillRect(0, 0, 800, 1050);
 
       // Draw elegant decorative gold border
-      docCtx.strokeStyle = '#c2a278';
+      docCtx.strokeStyle = '#01434e';
       docCtx.lineWidth = 4;
       docCtx.strokeRect(20, 20, 760, 1010);
       docCtx.lineWidth = 1;
@@ -276,7 +276,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
       docCtx.fillText('CÔNG TY LUẬT TNHH ÁNH DƯƠNG', 400, 75);
       
       docCtx.font = 'italic 12px "Times New Roman", serif';
-      docCtx.fillStyle = '#c2a278';
+      docCtx.fillStyle = '#01434e';
       docCtx.fillText('ĐỒNG HÀNH PHÁP LÝ VỮNG CHẮC CÙNG DOANH NGHIỆP VÀ CÁ NHÂN', 400, 95);
       
       docCtx.strokeStyle = '#e2e8f0';
@@ -299,7 +299,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
       docCtx.textAlign = 'center';
       docCtx.fillText(selectedTemplate.titleVi, 400, 185);
       
-      docCtx.fillStyle = '#c2a278';
+      docCtx.fillStyle = '#01434e';
       docCtx.font = 'bold italic 13px "Times New Roman", serif';
       docCtx.fillText(selectedTemplate.titleEn, 400, 205);
 
@@ -387,7 +387,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
       docCtx.fillText('(Bản nháp - chưa được xác nhận)', 130, signBaseY + 20);
 
       // Draft marker; this is not a law-firm seal.
-      docCtx.strokeStyle = '#d97706';
+      docCtx.strokeStyle = '#D7B247';
       docCtx.lineWidth = 1.5;
       docCtx.strokeRect(100, signBaseY + 35, 110, 50);
       docCtx.font = 'bold 11px "Times New Roman", serif';
@@ -511,7 +511,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
       <div className="lg:col-span-7 space-y-6">
         <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
           <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
-            <FileText className="text-[var(--color-accent)]" size={20} />
+            <FileText className="text-[var(--color-accent)] dark:text-[#F2D27A]" size={20} />
             1. Chọn mẫu tài liệu xem trước
           </h3>
           <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs leading-relaxed text-amber-950">
@@ -545,13 +545,13 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
         {/* Illustrative draft preview */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-md p-6 sm:p-10 relative overflow-hidden aspect-[1/1.41] flex flex-col justify-between max-w-[650px] mx-auto ring-1 ring-slate-100">
           {/* Subtle gold formal grid paper design */}
-          <div className="absolute inset-4 border border-[#c2a278]/25 pointer-events-none rounded"></div>
+          <div className="absolute inset-4 border border-[#01434e]/25 pointer-events-none rounded"></div>
           
           <div className="space-y-6 z-10">
             {/* Header */}
             <div className="text-center border-b border-slate-200 pb-4 relative">
               <h4 className="font-serif text-base sm:text-lg font-bold text-slate-900 tracking-wide uppercase">CÔNG TY LUẬT TNHH ÁNH DƯƠNG</h4>
-              <p className="text-[10px] text-[#c2a278] uppercase tracking-widest font-medium mt-1">Đồng hành pháp lý vững chắc cùng doanh nghiệp và cá nhân</p>
+              <p className="text-[10px] text-[#01434e] uppercase tracking-widest font-medium mt-1">Đồng hành pháp lý vững chắc cùng doanh nghiệp và cá nhân</p>
               <div className="flex justify-between text-[10px] text-slate-400 font-mono mt-4">
                 <span>Số: {selectedTemplate.code}</span>
                 <span>Bản xem trước: {new Date().toLocaleDateString('vi-VN')}</span>
@@ -561,7 +561,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
             {/* Title */}
             <div className="text-center space-y-1.5 py-2">
               <h2 className="font-serif text-lg sm:text-xl font-bold text-slate-800 tracking-wide uppercase">{selectedTemplate.titleVi}</h2>
-              <p className="text-[11px] text-[#c2a278] font-bold italic tracking-wider uppercase">{selectedTemplate.titleEn}</p>
+              <p className="text-[11px] text-[#01434e] font-bold italic tracking-wider uppercase">{selectedTemplate.titleEn}</p>
             </div>
 
             {/* Dynamic Metadata Section */}
@@ -652,7 +652,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
         <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm flex flex-col justify-between">
           <div>
             <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
-              <PenTool className="text-[var(--color-accent)]" size={20} />
+              <PenTool className="text-[var(--color-accent)] dark:text-[#F2D27A]" size={20} />
               2. Bản xem trước chữ ký
             </h3>
 
@@ -805,7 +805,7 @@ export default function DocumentSigning({ user }: DocumentSigningProps) {
                     href={rec.signedUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="p-2 bg-white hover:bg-amber-50 hover:text-[var(--color-accent)] text-slate-500 border border-slate-200 hover:border-[var(--color-accent)]/40 rounded-lg transition-all"
+                    className="p-2 bg-white hover:bg-amber-50 hover:text-[var(--color-accent)] dark:text-[#F2D27A] text-slate-500 border border-slate-200 hover:border-[var(--color-accent)]/40 rounded-lg transition-all"
                     title="Mở tài liệu đã lưu; chữ ký điện tử chưa được xác minh"
                   >
                     <ExternalLink size={14} />

@@ -27,7 +27,7 @@ import DatePickerInput from './DatePickerInput';
 import PasswordStrengthMeter from './PasswordStrengthMeter';
 import { AiProviderManager } from './AiProviderManager';
 import DashboardOverview from './DashboardOverview';
-import { io } from 'socket.io-client';
+import { io } from '../utils/socket-client';
 import { numberToWords } from '../utils/numberToWords';
 import { PROVINCES_DATA } from '../data/provinces';
 import RolePermissionsMatrix from './RolePermissionsMatrix';
@@ -40,6 +40,7 @@ export { DEFAULT_DEPARTMENT_PERMISSIONS, PERMISSION_KEYS } from './adminDashboar
 import { getFilteredPracticeAreas, PRACTICE_AREAS, ROLE_NAMES } from './adminDashboard/personnelConfig';
 export { getFilteredPracticeAreas, PRACTICE_AREAS, ROLE_NAMES } from './adminDashboard/personnelConfig';
 import { getGreetingText } from './adminDashboard/greeting';
+import { getMappedPathId, toRouteSlug } from '../utils/routes';
 import ClientTestimonialsTab from './adminDashboard/ClientTestimonialsTab';
 import NewsList from './adminDashboard/NewsList';
 import NewsEditorForm from './adminDashboard/NewsEditorForm';
@@ -58,13 +59,14 @@ import MonthlyDemandChart from './adminDashboard/MonthlyDemandChart';
 import ServicePerformanceCharts from './adminDashboard/ServicePerformanceCharts';
 import UsersManagementTab from './adminDashboard/UsersManagementTab';
 import AdminReleaseManager from './AdminReleaseManager';
+import LicenseManager from './adminDashboard/LicenseManager';
 import CompanyCultureManager from './CompanyCultureManager';
 
 interface AdminDashboardProps {
   onBack: () => void;
   user: User | null;
   onUpdateUser?: (user: any) => void;
-  initialTab?: 'services' | 'legal_services' | 'news' | 'recruitment' | 'team' | 'users' | 'clients' | 'messages' | 'stats' | 'profile' | 'settings' | 'offices' | 'contacts' | 'tools' | 'dashboard_overview' | 'releases' | 'company_culture';
+  initialTab?: 'services' | 'legal_services' | 'news' | 'recruitment' | 'team' | 'users' | 'clients' | 'messages' | 'stats' | 'profile' | 'settings' | 'offices' | 'contacts' | 'tools' | 'dashboard_overview' | 'releases' | 'licenses' | 'company_culture';
 }
 
 interface Service {
@@ -123,6 +125,7 @@ interface User {
   username: string;
   name: string;
   role: string;
+  account_type?: string;
   title?: string;
   staff_code?: string;
   branch?: string;
@@ -171,7 +174,85 @@ import { mapRoleToDb } from '../utils/role';
 export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab = 'dashboard_overview' }: AdminDashboardProps) {
   const cmsContentRef = useRef<HTMLElement | null>(null);
   const { isFullscreen: isCmsFullscreen, toggleFullscreen: toggleCmsFullscreen, virtualClass: cmsFullscreenClass } = useFullscreen(cmsContentRef);
-  const [activeTab, setActiveTab] = useState<'services' | 'legal_services' | 'news' | 'recruitment' | 'team' | 'users' | 'clients' | 'messages' | 'stats' | 'profile' | 'settings' | 'offices' | 'contacts' | 'brand' | 'tools' | 'dashboard_overview' | 'releases' | 'company_culture'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'services' | 'legal_services' | 'news' | 'recruitment' | 'team' | 'users' | 'clients' | 'messages' | 'stats' | 'profile' | 'settings' | 'offices' | 'contacts' | 'brand' | 'tools' | 'dashboard_overview' | 'releases' | 'licenses' | 'company_culture'>(() => getMappedPathId(window.location.pathname, {
+    'tong-quan': 'dashboard_overview',
+    'thong-ke': 'stats',
+    'tin-nhan': 'messages',
+    'tin-tuc-su-kien': 'news',
+    'linh-vuc-hoat-dong': 'services',
+    'dich-vu': 'legal_services',
+    'doi-ngu': 'team',
+    'tuyen-dung': 'recruitment',
+    'cong-cu': 'tools',
+    'quan-ly-danh-gia': 'clients',
+    'nguoi-dung': 'users',
+    'van-phong': 'offices',
+    'phien-ban': 'releases',
+    'ban-quyen': 'licenses',
+    'cms-logo': 'contacts',
+    'thuong-hieu': 'brand',
+    'van-hoa-doanh-nghiep': 'company_culture',
+    'cai-dat': 'settings',
+    'thong-tin-ca-nhan': 'profile',
+  }, initialTab) as any);
+
+  useEffect(() => {
+    const applyUrlTab = () => {
+      setActiveTab(getMappedPathId(window.location.pathname, {
+        'tong-quan': 'dashboard_overview',
+        'thong-ke': 'stats',
+        'tin-nhan': 'messages',
+        'tin-tuc-su-kien': 'news',
+        'linh-vuc-hoat-dong': 'services',
+        'dich-vu': 'legal_services',
+        'doi-ngu': 'team',
+        'tuyen-dung': 'recruitment',
+        'cong-cu': 'tools',
+        'quan-ly-danh-gia': 'clients',
+        'nguoi-dung': 'users',
+        'van-phong': 'offices',
+        'phien-ban': 'releases',
+        'ban-quyen': 'licenses',
+        'cms-logo': 'contacts',
+        'thuong-hieu': 'brand',
+        'van-hoa-doanh-nghiep': 'company_culture',
+        'cai-dat': 'settings',
+        'thong-tin-ca-nhan': 'profile',
+      }, initialTab) as any);
+    };
+    applyUrlTab();
+    window.addEventListener('popstate', applyUrlTab);
+    return () => window.removeEventListener('popstate', applyUrlTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (window.location.pathname === '/cms' || window.location.pathname.startsWith('/cms/')) {
+      const tabSlugs: Record<string, string> = {
+        dashboard_overview: 'tong-quan',
+        stats: 'thong-ke',
+        messages: 'tin-nhan',
+        news: 'tin-tuc-su-kien',
+        services: 'linh-vuc-hoat-dong',
+        legal_services: 'dich-vu',
+        team: 'doi-ngu',
+        recruitment: 'tuyen-dung',
+        tools: 'cong-cu',
+        clients: 'quan-ly-danh-gia',
+        users: 'nguoi-dung',
+        offices: 'van-phong',
+        releases: 'phien-ban',
+        licenses: 'ban-quyen',
+        contacts: 'cms-logo',
+        brand: 'thuong-hieu',
+        company_culture: 'van-hoa-doanh-nghiep',
+        settings: 'cai-dat',
+        profile: 'thong-tin-ca-nhan',
+      };
+      window.history.replaceState({}, '', `/cms/${tabSlugs[activeTab] || toRouteSlug(activeTab)}`);
+    }
+  }, [activeTab]);
+
+  const [mobileCmsMenuOpen, setMobileCmsMenuOpen] = useState(false);
   const [messages, setMessages] = useState<any[]>([]);
   const [formMessages, setFormMessages] = useState<any[]>([]);
   const [activeMessageTab, setActiveMessageTab] = useState<'live' | 'form'>('live');
@@ -255,6 +336,18 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
     }
     return DEFAULT_DEPARTMENT_PERMISSIONS;
   });
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchApi('/api/department-permissions')
+      .then(async response => {
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload?.success) return;
+        if (!cancelled && payload.permissions) setDepartmentPermissions(payload.permissions);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   const [legalForms, setLegalForms] = useState<any[]>([]);
   const [judgments, setJudgments] = useState<any[]>([]);
@@ -644,6 +737,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
   const normalizedRole = mapRoleToDb(String(user?.role || ''));
   const isSystemAdminOrDirector = ['admin', 'director', 'deputyDirector'].includes(normalizedRole);
   const canManageReleases = ['admin', 'director'].includes(normalizedRole);
+  const canManageLicenses = ['admin', 'director'].includes(normalizedRole);
   const canManageCompanyCulture = ['admin', 'director'].includes(normalizedRole);
     const canManageBrandIdentity = ['admin', 'director'].includes(normalizedRole);
   const canManageUsers = isSystemAdminOrDirector || Boolean(myPermissions?.manageUsers) || ['admin', 'director', 'deputyDirector', 'manager', 'head_of_department', 'controller'].includes(normalizedRole);
@@ -654,7 +748,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
 
   // Users without edit content access will only have access to allowed tabs
   useEffect(() => {
-    if (!canEditContent && canAccessUserWorkspace && !['users', 'settings', 'profile', 'contacts'].includes(activeTab)) {
+    if (!canEditContent && canAccessUserWorkspace && !['users', 'settings', 'profile', 'contacts', 'licenses'].includes(activeTab)) {
       setActiveTab('users');
     } else if (!canEditContent && !canAccessUserWorkspace && activeTab !== 'profile') {
       setActiveTab('profile');
@@ -864,6 +958,31 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
     } catch (error: any) {
       console.error('Failed to update profile', error);
       alert(error.message);
+    }
+  };
+
+  const handleDeleteOwnAccount = async () => {
+    if (!window.confirm("Xác nhận xóa tài khoản và dữ liệu cá nhân của bạn? Hành động này không thể hoàn tác.")) return;
+    if (!window.confirm("Hành động cuối cùng: tài khoản sẽ bị xóa và bạn sẽ tự động đăng xuất.")) return;
+
+    try {
+      const response = await fetchApi("/api/users/me", { method: "DELETE" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success !== true) {
+        throw new Error(data.error || data.message || "Không thể xóa tài khoản.");
+      }
+      try {
+        await fetchApi("/api/auth/logout", { method: "POST" });
+      } catch {}
+      try {
+        localStorage.removeItem("token");
+        localStorage.removeItem("current_user");
+      } catch {}
+      alert("Tài khoản của bạn đã được xóa.");
+      window.location.href = "/";
+    } catch (error: any) {
+      console.error("Failed to delete own account:", error);
+      alert(error?.message || "Không thể xóa tài khoản.");
     }
   };
 
@@ -1954,7 +2073,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
   );
 
   return (
-    <div className="h-screen flex flex-col bg-slate-50 font-sans text-slate-900 overflow-hidden">
+    <div className="h-screen flex flex-col surface-page font-sans text-slate-900 overflow-hidden">
 
       {/* Confirm Dialog */}
       {confirmDialog && confirmDialog.isOpen && (
@@ -2010,13 +2129,24 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-4">
-              <button 
-                onClick={onBack}
-                className="flex items-center gap-2 px-3.5 py-2 border border-slate-200 hover:border-slate-300 text-slate-600 hover:text-slate-800 hover:bg-slate-50 rounded-xl transition-all duration-300 active:scale-95 group font-medium text-xs sm:text-sm"
+            <div className="flex items-center gap-2 sm:gap-4">
+              <button
+                type="button"
+                onClick={() => setMobileCmsMenuOpen(true)}
+                className="md:hidden flex items-center gap-2 px-3 py-2 border border-slate-200 text-slate-600 hover:bg-slate-50 rounded-xl transition-all duration-300 font-medium text-xs"
               >
-                <ArrowLeft size={16} className="transition-transform group-hover:-translate-x-0.5" />
-                <span>Quay lại trang chủ</span>
+                <LayoutDashboard size={16} />
+                <span>Menu</span>
+              </button>
+              <button
+                type="button"
+                onClick={onBack}
+                title="Quay lại trang chủ"
+                aria-label="Quay lại trang chủ"
+                className="flex shrink-0 items-center justify-center gap-2 h-10 px-2.5 sm:px-3.5 border border-slate-200 hover:border-slate-300 text-slate-600 hover:text-slate-800 hover:bg-slate-50 rounded-xl transition-all duration-300 active:scale-95 group font-medium text-xs sm:text-sm"
+              >
+                <ArrowLeft size={16} className="shrink-0 transition-transform group-hover:-translate-x-0.5" />
+                <span className="hidden sm:inline whitespace-nowrap">Quay lại trang chủ</span>
               </button>
             </div>
           </div>
@@ -2025,7 +2155,18 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
 
       <div className="min-h-0 flex-1 flex max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-col md:flex-row gap-6 overflow-y-auto md:overflow-hidden">
           {/* Sidebar Navigation */}
-          <aside className="h-[38vh] min-h-44 max-h-[420px] w-full flex-shrink-0 flex flex-col bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden md:h-auto md:max-h-none md:w-64">
+          {mobileCmsMenuOpen && (
+            <button
+              type="button"
+              aria-label="Đóng menu quản trị"
+              onClick={() => setMobileCmsMenuOpen(false)}
+              className="fixed inset-0 z-[65] bg-slate-950/35 md:hidden"
+            />
+          )}
+          <aside
+            onClick={() => setMobileCmsMenuOpen(false)}
+            className={`${mobileCmsMenuOpen ? 'fixed left-4 right-4 top-[88px] bottom-4 z-[70] flex' : 'hidden'} w-auto flex-col bg-white rounded-lg shadow-xl border border-slate-200 overflow-hidden md:relative md:left-auto md:right-auto md:top-auto md:bottom-auto md:z-auto md:flex md:h-auto md:w-64 md:max-h-none md:shadow-sm`}
+          >
           <nav className="min-h-0 flex-1 overflow-y-auto space-y-1 p-4 custom-scrollbar">
             {canEditContent && (
               <>
@@ -2053,7 +2194,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                 <NavItem icon={<Users2 />} label="Đội Ngũ" active={activeTab === 'team'} onClick={() => { setActiveTab('team'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingRecruitment(null); setEditingTeam(null); setEditingUser(null); setIsAdding(false); }} />
                 <NavItem icon={<UserPlus />} label="Tuyển Dụng" active={activeTab === 'recruitment'} onClick={() => { setActiveTab('recruitment'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingRecruitment(null); setEditingTeam(null); setEditingUser(null); setIsAdding(false); }} />
                 <NavItem icon={<Calculator />} label="Công cụ pháp lý" active={activeTab === 'tools'} onClick={() => { setActiveTab('tools'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingRecruitment(null); setEditingTeam(null); setEditingUser(null); setIsAdding(false); }} />
-                <NavItem icon={<Award />} label="Đối tác & Khách hàng" active={activeTab === 'clients'} onClick={() => { setActiveTab('clients'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingRecruitment(null); setEditingTeam(null); setEditingUser(null); setIsAdding(false); }} />
+                <NavItem icon={<Award />} label="Quản lý đánh giá" active={activeTab === 'clients'} onClick={() => { setActiveTab('clients'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingRecruitment(null); setEditingTeam(null); setEditingUser(null); setIsAdding(false); }} />
               </>
             )}
 
@@ -2063,6 +2204,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                 <NavItem icon={<Users />} label="Người dùng" active={activeTab === 'users'} onClick={() => { setActiveTab('users'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(createOnlyUserAccounts ? { id: 0, username: '', name: '', role: 'specialist', title: 'Chuyên viên pháp lý', password: '', practice_areas: '' } : null); setEditingOffice(null); setIsAdding(createOnlyUserAccounts); }} />
                 {canManageUsers && <NavItem icon={<Building2 />} label="Hệ thống văn phòng" active={activeTab === 'offices'} onClick={() => { setActiveTab('offices'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
                 {canManageReleases && <NavItem icon={<History />} label="Phiên bản & cập nhật" active={activeTab === 'releases'} onClick={() => { setActiveTab('releases'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
+                {canManageLicenses && <NavItem icon={<Key />} label="Bản quyền ứng dụng" active={activeTab === 'licenses'} onClick={() => { setActiveTab('licenses'); setEditingLegalService(null); setEditingService(null); setEditingNews(null); setEditingTeam(null); setEditingUser(null); setEditingOffice(null); setIsAdding(false); }} />}
               </>
             )}
 
@@ -2308,7 +2450,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                   <div className="border-t border-slate-100 pt-4 mt-5 flex items-center justify-between gap-3 w-full">
                                     <button
                                       onClick={() => setEditingLegalForm(form)}
-                                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-xl transition-colors"
+                                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#e7f0ef] hover:bg-[#d2e3e1] text-[#01434e] text-xs font-bold rounded-xl transition-colors"
                                     >
                                       <Edit2 size={13} /> HIỆU CHỈNH
                                     </button>
@@ -2460,7 +2602,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                   <div className="border-t border-slate-100 pt-4 mt-5 flex items-center justify-between gap-3 w-full">
                                     <button
                                       onClick={() => setEditingJudgment(judgment)}
-                                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-xl transition-colors"
+                                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#e7f0ef] hover:bg-[#d2e3e1] text-[#01434e] text-xs font-bold rounded-xl transition-colors"
                                     >
                                       <Edit2 size={13} /> HIỆU CHỈNH
                                     </button>
@@ -2596,7 +2738,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                   <div className="border-t border-slate-100 pt-4 mt-5 flex items-center justify-between gap-3 w-full">
                                     <button
                                       onClick={() => setEditingPrecedent(precedent)}
-                                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-xl transition-colors"
+                                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#e7f0ef] hover:bg-[#d2e3e1] text-[#01434e] text-xs font-bold rounded-xl transition-colors"
                                     >
                                       <Edit2 size={13} /> HIỆU CHỈNH
                                     </button>
@@ -2626,7 +2768,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                       <>
                         {/* AI Scanner Panel for Land Prices */}
                         {!isAdding && !editingLandPrice && (
-                          <div className="bg-gradient-to-r from-amber-50 to-orange-50 p-6 rounded-xl border border-amber-200/80 shadow-sm mb-6 space-y-4">
+                          <div className="bg-amber-50 p-6 rounded-xl border border-amber-200/80 shadow-sm mb-6 space-y-4">
                             <div className="flex items-center gap-3">
                               <div className="p-2 bg-amber-600 text-white rounded-lg">
                                 <Cpu size={20} />
@@ -2945,7 +3087,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                   <div className="border-t border-slate-100 pt-4 mt-5 flex items-center justify-between gap-3 w-full">
                                     <button
                                       onClick={() => setEditingLandPrice(item)}
-                                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-xl transition-colors"
+                                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#e7f0ef] hover:bg-[#d2e3e1] text-[#01434e] text-xs font-bold rounded-xl transition-colors"
                                     >
                                       <Edit2 size={13} /> HIỆU CHỈNH
                                     </button>
@@ -3233,7 +3375,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                   <div className="border-t border-slate-100 pt-4 mt-5 flex items-center justify-between gap-3 w-full">
                                     <button
                                       onClick={() => setEditingSubdivisionLimit(item)}
-                                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-xl transition-colors"
+                                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#e7f0ef] hover:bg-[#d2e3e1] text-[#01434e] text-xs font-bold rounded-xl transition-colors"
                                     >
                                       <Edit2 size={13} /> HIỆU CHỈNH
                                     </button>
@@ -3262,7 +3404,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                   </div>
                 )}
 
-                {/* Testimonials / Clients Tab (Đối tác và Khách hàng) */}
+                {/* Testimonials / Clients Tab (Quản lý đánh giá) */}
                 {activeTab === 'clients' && (
                   <ClientTestimonialsTab
                     isAdding={isAdding}
@@ -3635,7 +3777,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                     <div className="border-t border-gray-100 pt-4 mt-5 flex items-center justify-between gap-3 w-full">
                                       <button
                                         onClick={() => setEditingRecruitment(job)}
-                                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-xl transition-colors"
+                                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#e7f0ef] hover:bg-[#d2e3e1] text-[#01434e] text-xs font-bold rounded-xl transition-colors"
                                       >
                                         <Edit2 size={13} /> HIỆU CHỈNH
                                       </button>
@@ -5288,7 +5430,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                   {contactSettings.hero_subtitle || 'Công ty Luật TNHH Ánh Dương'}
                                 </span>
                                 <h5 className="text-sm font-serif font-bold text-white">
-                                  {contactSettings.hero_title_1 || 'Vững Pháp Lý'} <span className="text-amber-300">{contactSettings.hero_title_2 || 'Sáng Tương Lai'}</span>
+                                  {contactSettings.hero_title_1 || 'Vững Pháp Lý'} <span className="text-[var(--color-hero-gold)]">{contactSettings.hero_title_2 || 'Sáng Tương Lai'}</span>
                                 </h5>
                               </div>
                             </div>
@@ -5345,9 +5487,9 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                     </section>
                   )}
                   {activeTab === 'company_culture' && canManageCompanyCulture && <CompanyCultureManager />}
-
 {/* Settings Tab */}
                   {activeTab === 'releases' && canManageReleases && <AdminReleaseManager />}
+                  {activeTab === 'licenses' && canManageLicenses && <LicenseManager />}
                   {activeTab === 'settings' && (canManageUsers || canEditContent) && (
                     <div className="space-y-6">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -5399,8 +5541,8 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                             </div>
 
                             {/* Dark Mode */}
-                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex items-center justify-between border border-slate-100">
-                              <div>
+                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border border-slate-100">
+                              <div className="min-w-0">
                                 <h5 className="text-base font-medium text-slate-800">Giao diện tối (Dark Mode)</h5>
                                 <p className="text-sm text-slate-500 mt-0.5">Chuyển sang nền tối</p>
                               </div>
@@ -5413,8 +5555,8 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                             </div>
 
                             {/* Email Notifications */}
-                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex items-center justify-between border border-slate-100">
-                              <div>
+                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border border-slate-100">
+                              <div className="min-w-0">
                                 <h5 className="text-base font-medium text-slate-800">Thông báo Email</h5>
                                 <p className="text-sm text-slate-500 mt-0.5">Nhận email khi có cập nhật</p>
                               </div>
@@ -5427,8 +5569,8 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                             </div>
 
                             {/* Language */}
-                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex items-center justify-between border border-slate-100">
-                              <div>
+                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border border-slate-100">
+                              <div className="min-w-0">
                                 <h5 className="text-base font-medium text-slate-800">Ngôn ngữ</h5>
                                 <p className="text-sm text-slate-500 mt-0.5">Ngôn ngữ hiển thị</p>
                               </div>
@@ -5436,7 +5578,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                 <select 
                                   value={language}
                                   onChange={(e) => setLanguage(e.target.value)}
-                                  className="appearance-none bg-white border border-slate-200 text-slate-700 py-2 pl-3 pr-8 rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] focus:border-transparent cursor-pointer font-medium text-sm shadow-sm"
+                                  className="min-w-0 max-w-full appearance-none bg-white border border-slate-200 text-slate-700 py-2 pl-3 pr-8 rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] focus:border-transparent cursor-pointer font-medium text-sm shadow-sm"
                                 >
                                   <option value="vi">Tiếng Việt</option>
                                   <option value="en">English</option>
@@ -5455,12 +5597,12 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
 
                           <div className="p-6 space-y-6">
                             {/* 2FA */}
-                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex items-center justify-between border border-slate-100">
-                              <div className="flex items-start gap-4">
+                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border border-slate-100">
+                              <div className="flex min-w-0 items-start gap-4">
                                 <div className="bg-blue-100 p-2.5 rounded-lg text-blue-600 mt-0.5 shrink-0">
                                   <Smartphone size={20} />
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <h5 className="text-base font-medium text-slate-800">Xác thực 2 bước (2FA)</h5>
                                   <p className="text-sm text-slate-500 mt-0.5 max-w-[200px] leading-snug">Bảo vệ tài khoản bằng mã OTP gửi về điện thoại</p>
                                 </div>
@@ -5474,12 +5616,12 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                             </div>
 
                             {/* Cảnh báo đăng nhập lạ */}
-                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex items-center justify-between border border-slate-100">
-                              <div className="flex items-start gap-4">
+                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border border-slate-100">
+                              <div className="flex min-w-0 items-start gap-4">
                                 <div className="bg-amber-100 p-2.5 rounded-lg text-amber-600 mt-0.5 shrink-0">
                                   <Info size={20} />
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <h5 className="text-base font-medium text-slate-800">Cảnh báo đăng nhập</h5>
                                   <p className="text-sm text-slate-500 mt-0.5 max-w-[200px] leading-snug">Thông báo khi có thiết bị mới đăng nhập</p>
                                 </div>
@@ -5493,12 +5635,12 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                             </div>
 
                             {/* Auto logout */}
-                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex items-center justify-between border border-slate-100">
-                              <div className="flex items-start gap-4">
+                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border border-slate-100">
+                              <div className="flex min-w-0 items-start gap-4">
                                 <div className="bg-purple-100 p-2.5 rounded-lg text-purple-600 mt-0.5 shrink-0">
                                   <Clock size={20} />
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <h5 className="text-base font-medium text-slate-800">Tự động đăng xuất</h5>
                                   <p className="text-sm text-slate-500 mt-0.5 max-w-[200px] leading-snug">Sau khoảng thời gian không hoạt động</p>
                                 </div>
@@ -5507,7 +5649,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                 <select 
                                   value={autoLogout}
                                   onChange={(e) => setAutoLogout(e.target.value)}
-                                  className="appearance-none bg-white border border-slate-200 text-slate-700 py-2 pl-3 pr-8 rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] focus:border-transparent cursor-pointer font-medium text-sm shadow-sm"
+                                  className="min-w-0 max-w-full appearance-none bg-white border border-slate-200 text-slate-700 py-2 pl-3 pr-8 rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] focus:border-transparent cursor-pointer font-medium text-sm shadow-sm"
                                 >
                                   <option value="15">15 Phút</option>
                                   <option value="30">30 Phút</option>
@@ -5518,19 +5660,19 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                             </div>
                             
                             {/* Phân quyền Data backup */}
-                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex items-center justify-between border border-slate-100">
-                              <div className="flex items-start gap-4">
+                            <div className="bg-[var(--color-text-light)] rounded-lg p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border border-slate-100">
+                              <div className="flex min-w-0 items-start gap-4">
                                 <div className="bg-emerald-100 p-2.5 rounded-lg text-emerald-600 mt-0.5 shrink-0">
                                   <Key size={20} />
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <h5 className="text-base font-medium text-slate-800">Cập nhật mật khẩu</h5>
                                   <p className="text-sm text-slate-500 mt-0.5 max-w-[200px] leading-snug">Đổi mật khẩu định kỳ để an toàn hơn</p>
                                 </div>
                               </div>
                               <button 
                                 onClick={() => setActiveTab('profile')}
-                                className="px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 font-medium transition-colors text-sm shadow-sm whitespace-nowrap shrink-0"
+                                className="px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 font-medium transition-colors text-sm shadow-sm whitespace-nowrap sm:shrink-0"
                               >
                                 Đổi mật khẩu
                               </button>
@@ -5541,13 +5683,13 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
 
                         {/* Cấu hình AI Module & API Keys */}
                         <div className="lg:col-span-2 bg-white rounded-lg shadow-sm border border-indigo-100 overflow-hidden mt-2">
-                          <div className="p-6 border-b border-indigo-100 flex items-center justify-between bg-gradient-to-r from-indigo-50/80 to-purple-50/80">
-                            <div className="flex items-center gap-3">
+                          <div className="p-6 border-b border-indigo-100 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between bg-gradient-to-r from-indigo-50/80 to-purple-50/80">
+                            <div className="flex min-w-0 items-center gap-3">
                               <div className="p-2.5 bg-indigo-600 text-white rounded-xl shadow-md">
                                 <Cpu size={24} />
                               </div>
-                              <div>
-                                <h4 className="text-xl font-bold text-slate-800 font-serif flex items-center gap-2">
+                              <div className="min-w-0">
+                                <h4 className="text-xl font-bold text-slate-800 font-serif flex flex-wrap items-center gap-2">
                                   <span>Cấu hình AI Module & Gateway API</span>
                                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700 uppercase tracking-wide">
                                     Legal OS AI
@@ -5645,7 +5787,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                                 <select
                                   value={aiSettings.model}
                                   onChange={(e) => setAiSettings({ ...aiSettings, model: e.target.value, provider: e.target.value })}
-                                  className="w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 text-sm bg-white font-medium"
+                                  className="w-full min-w-0 max-w-full px-3 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 text-sm bg-white font-medium"
                                 >
                                   <option value="gemini-2.5-flash">Google Gemini 2.5 Flash (Tối ưu tốc độ & phản hồi nhanh)</option>
                                   <option value="gemini-2.5-pro">Google Gemini 2.5 Pro (Phân tích chuyên sâu & pháp lý)</option>
@@ -5776,6 +5918,7 @@ export default function AdminDashboard({ onBack, user, onUpdateUser, initialTab 
                             profileForm={profileForm}
                             setProfileForm={setProfileForm}
                             onSubmit={handleSaveProfile}
+                            onDeleteAccount={handleDeleteOwnAccount}
                           />
                         </div>
                       </div>

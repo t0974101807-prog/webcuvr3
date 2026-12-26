@@ -148,7 +148,7 @@ export default function UnderstandAnything() {
     switch (type) {
       case "file": return "#6366f1"; // Indigo
       case "class": return "#10b981"; // Emerald
-      case "function": return "#f59e0b"; // Amber
+      case "function": return "#D7B247";
       case "dependency": return "#ec4899"; // Pink
       default: return "#64748b"; // Slate
     }
@@ -295,7 +295,7 @@ export default function UnderstandAnything() {
               <div className="flex items-center space-x-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#6366f1]"></span> <span>File</span>
                 <span className="w-1.5 h-1.5 rounded-full bg-[#10b981] ml-2"></span> <span>Class</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-[#f59e0b] ml-2"></span> <span>Func</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-[#D7B247] ml-2"></span> <span>Func</span>
               </div>
               <p>💡 Click vào nút để xem thông tin chi tiết quan hệ phụ thuộc.</p>
             </div>

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -31,7 +32,7 @@ function createUser(username: string, role: string, accountType = "INTERNAL") {
   `).run(username, username, role, accountType);
   const id = Number(result.lastInsertRowid);
   const sessionId = `event-report-test-session-${id}`;
-  if (!AuthService.claimLoginSession(id, sessionId, Date.now() + 60_000)) {
+  if (!AuthService.claimLoginSession(id, sessionId, testNow() + 60_000)) {
     throw new Error(`Could not establish test session for ${username}`);
   }
   return {

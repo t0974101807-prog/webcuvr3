@@ -59,7 +59,7 @@ Sử dụng các định dạng Markdown tiêu chuẩn như tiêu đề (#, ##),
     <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
       <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
         <div className="flex items-center gap-2">
-          <Brain className="w-5 h-5 text-[var(--color-primary)] dark:text-[var(--color-accent)] animate-pulse" />
+          <Brain className="w-5 h-5 text-[var(--color-primary)] dark:text-[var(--color-accent)] dark:text-[#F2D27A] animate-pulse" />
           <span className="font-bold text-sm text-slate-900 dark:text-slate-100 uppercase tracking-wider">
             {language === "vi" ? "Trợ lý AI - Đánh giá rủi ro" : "AI Advisor - Risk Assessment"}
           </span>
@@ -67,7 +67,7 @@ Sử dụng các định dạng Markdown tiêu chuẩn như tiêu đề (#, ##),
         {analysis && !loading && (
           <button
             onClick={runAnalysis}
-            className="text-slate-400 hover:text-[var(--color-primary)] dark:hover:text-[var(--color-accent)] p-1 rounded-lg transition shrink-0 cursor-pointer"
+            className="text-slate-400 hover:text-[var(--color-primary)] dark:hover:text-[var(--color-accent)] dark:text-[#F2D27A] p-1 rounded-lg transition shrink-0 cursor-pointer"
             title={language === "vi" ? "Phân tích lại" : "Analyze again"}
           >
             <RefreshCw size={14} />
@@ -77,7 +77,7 @@ Sử dụng các định dạng Markdown tiêu chuẩn như tiêu đề (#, ##),
 
       {!analysis && !loading && !error && (
         <div className="py-8 text-center space-y-4">
-          <div className="mx-auto w-12 h-12 rounded-full bg-[var(--color-primary)]/5 dark:bg-[var(--color-accent)]/5 flex items-center justify-center text-[var(--color-primary)] dark:text-[var(--color-accent)]">
+          <div className="mx-auto w-12 h-12 rounded-full bg-[var(--color-primary)]/5 dark:bg-[var(--color-accent)]/5 flex items-center justify-center text-[var(--color-primary)] dark:text-[var(--color-accent)] dark:text-[#F2D27A]">
             <Sparkles size={20} className="animate-pulse" />
           </div>
           <div>
@@ -102,7 +102,7 @@ Sử dụng các định dạng Markdown tiêu chuẩn như tiêu đề (#, ##),
 
       {loading && (
         <div className="py-12 flex flex-col items-center justify-center space-y-3">
-          <Loader2 className="w-8 h-8 text-[var(--color-primary)] dark:text-[var(--color-accent)] animate-spin" />
+          <Loader2 className="w-8 h-8 text-[var(--color-primary)] dark:text-[var(--color-accent)] dark:text-[#F2D27A] animate-spin" />
           <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium animate-pulse">
             {language === "vi"
               ? "Trí tuệ nhân tạo đang phân tích hồ sơ pháp lý..."

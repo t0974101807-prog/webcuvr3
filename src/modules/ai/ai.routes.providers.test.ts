@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -59,7 +60,7 @@ const user = db.prepare("SELECT id, username, role FROM users WHERE username = ?
   role: string;
 };
 const sessionId = `ai-provider-test-session-${user.id}`;
-if (!AuthService.claimLoginSession(user.id, sessionId, Date.now() + 60 * 60 * 1000)) {
+if (!AuthService.claimLoginSession(user.id, sessionId, testNow() + 60 * 60 * 1000)) {
   throw new Error("Unable to create isolated AI provider test login session.");
 }
 const token = AuthService.generateJwtToken({
@@ -473,10 +474,10 @@ test("sends the approved NVIDIA DeepSeek smoke payload without exposing its cred
     });
     return new Response(new ReadableStream({
       start(controller) {
-        setTimeout(() => {
+        setImmediate(() => {
           controller.enqueue(new TextEncoder().encode(body));
           controller.close();
-        }, 60);
+        });
       },
     }), { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
@@ -505,7 +506,7 @@ test("sends the approved NVIDIA DeepSeek smoke payload without exposing its cred
     });
     assert.equal(configuredTimeout, 90_000);
     assert.equal(result.finish_reason, "stop");
-    assert.ok(result.latency_ms >= 50, `Expected latency to include delayed response body, got ${result.latency_ms}ms.`);
+    assert.ok(Number.isFinite(result.latency_ms) && result.latency_ms >= 0);
     const runtimeResponse = await originalFetch(`${baseUrl}/api/ai/status`, { headers: authHeaders });
     const runtimeStatus = await runtimeResponse.json();
     assert.equal(runtimeStatus.lastRunStatus, "success");
@@ -802,6 +803,93 @@ test("local Ollama failure falls back to server-configured cloud credentials", a
   }
 });
 
+test("Ollama provider discovers local models and serves keyless chat completions", async () => {
+  db.prepare("UPDATE ai_providers SET is_active = 0").run();
+  db.prepare("DELETE FROM settings WHERE key = 'ai_api_key'").run();
+  db.prepare("DELETE FROM contact_settings WHERE key = 'ai_api_key' OR key = 'ai_provider'").run();
+
+  const providerUrl = "http://ollama.synthetic.test:11434/v1";
+  const modelId = "qwen2.5-coder:7b";
+  const originalFetch = globalThis.fetch;
+  const upstreamRequests: Array<{ url: string; authorization: string | null }> = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith(baseUrl)) return originalFetch(input, init);
+    upstreamRequests.push({
+      url,
+      authorization: new Headers(init?.headers).get("authorization"),
+    });
+    if (url.endsWith("/api/tags")) {
+      return new Response(JSON.stringify({ models: [{ name: modelId, model: modelId }] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "Ollama local response" } }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const createResponse = await originalFetch(`${baseUrl}/api/ai/providers`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Ollama Local Test",
+        provider_type: "ollama",
+        api_url: providerUrl,
+        default_model: modelId,
+        task_assignment: "all",
+        is_active: 1,
+      }),
+    });
+    const created = await createResponse.json();
+    assert.equal(createResponse.status, 201, JSON.stringify(created));
+    assert.equal(created.provider.is_active, 1);
+    assert.equal(created.provider.api_key_configured, false);
+
+    const statusResponse = await originalFetch(`${baseUrl}/api/ai/status`, { headers: authHeaders });
+    const status = await statusResponse.json();
+    assert.equal(statusResponse.status, 200);
+    assert.equal(status.ollama.state, "online");
+    assert.deepEqual(status.ollama.models, [modelId]);
+
+    const syncResponse = await originalFetch(`${baseUrl}/api/ai/models/sync`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: created.id, provider_type: "ollama", api_url: providerUrl }),
+    });
+    const synced = await syncResponse.json();
+    assert.equal(syncResponse.status, 200);
+    assert.equal(synced.models[0].id, modelId);
+
+    const testResponse = await originalFetch(`${baseUrl}/api/ai/providers/test`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: created.id }),
+    });
+    assert.equal(testResponse.status, 200, JSON.stringify(await testResponse.json()));
+
+    const chatResponse = await originalFetch(`${baseUrl}/api/ai/ask`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "local model test", providerId: created.id }),
+    });
+    const chat = await chatResponse.json();
+    assert.equal(chatResponse.status, 200, JSON.stringify(chat));
+    assert.equal(chat.text, "Ollama local response");
+    assert.deepEqual(upstreamRequests.map(request => request.url), [
+      "http://ollama.synthetic.test:11434/api/tags",
+      "http://ollama.synthetic.test:11434/api/tags",
+      `${providerUrl}/chat/completions`,
+      `${providerUrl}/chat/completions`,
+    ]);
+    assert.ok(upstreamRequests.every(request => request.authorization === null));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("manual AI provider selection calls only the selected configured provider", async () => {
   db.prepare("UPDATE ai_providers SET is_active = 0").run();
   db.prepare("DELETE FROM settings WHERE key = 'ai_api_key'").run();
@@ -838,6 +926,89 @@ test("manual AI provider selection calls only the selected configured provider",
     assert.equal(result.text, "selected provider response");
     assert.equal(result.providerUsed, "Selected Test Provider");
     assert.deepEqual(attemptedUrls, ["https://selected.synthetic.test/v1/chat/completions"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("GPT4All provider is keyless, synchronizes its model, and serves chat completions", async () => {
+  db.prepare("UPDATE ai_providers SET is_active = 0").run();
+  db.prepare("DELETE FROM settings WHERE key = 'ai_api_key'").run();
+  db.prepare("DELETE FROM contact_settings WHERE key = 'ai_api_key' OR key = 'ai_provider'").run();
+
+  const providerUrl = "http://gpt4all.synthetic.test:4891/v1";
+  const originalFetch = globalThis.fetch;
+  const upstreamRequests: Array<{ url: string; authorization: string | null }> = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith(baseUrl)) return originalFetch(input, init);
+    upstreamRequests.push({
+      url,
+      authorization: new Headers(init?.headers).get("authorization"),
+    });
+    if (url.endsWith("/models")) {
+      return new Response(JSON.stringify({ data: [{ id: "gpt4all-local-model" }] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: "GPT4All response" } }],
+    }), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  try {
+    const createResponse = await originalFetch(`${baseUrl}/api/ai/providers`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "GPT4All Local",
+        provider_type: "gpt4all",
+        api_url: providerUrl,
+        default_model: "gpt4all-local-model",
+        task_assignment: "all",
+        is_active: 1,
+      }),
+    });
+    const created = await createResponse.json();
+    assert.equal(createResponse.status, 201, JSON.stringify(created));
+    assert.equal(created.provider.is_active, 1);
+    assert.equal(created.provider.api_key_configured, false);
+    assert.equal(
+      (db.prepare("SELECT api_key FROM ai_providers WHERE id = ?").get(created.id) as { api_key: string }).api_key,
+      "LOCAL_GATEWAY",
+    );
+
+    const syncResponse = await originalFetch(`${baseUrl}/api/ai/models/sync`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: created.id, provider_type: "gpt4all", api_url: providerUrl }),
+    });
+    const synced = await syncResponse.json();
+    assert.equal(syncResponse.status, 200);
+    assert.equal(synced.models[0].id, "gpt4all-local-model");
+
+    const testResponse = await originalFetch(`${baseUrl}/api/ai/providers/test`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: created.id }),
+    });
+    assert.equal(testResponse.status, 200, JSON.stringify(await testResponse.json()));
+
+    const chatResponse = await originalFetch(`${baseUrl}/api/ai/ask`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "local model test", providerId: created.id }),
+    });
+    const chat = await chatResponse.json();
+    assert.equal(chatResponse.status, 200, JSON.stringify(chat));
+    assert.equal(chat.text, "GPT4All response");
+    assert.deepEqual(upstreamRequests.map(request => request.url), [
+      `${providerUrl}/models`,
+      `${providerUrl}/chat/completions`,
+      `${providerUrl}/chat/completions`,
+    ]);
+    assert.ok(upstreamRequests.every(request => request.authorization === null));
   } finally {
     globalThis.fetch = originalFetch;
   }

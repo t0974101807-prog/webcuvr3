@@ -64,7 +64,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-0 md:p-6 bg-slate-900/80 backdrop-blur-md">
+        <div className="about-profile-modal fixed inset-0 z-[100] flex items-center justify-center p-0 md:p-6 bg-slate-900/80 backdrop-blur-md">
           {/* Backdrop click */}
           <motion.div 
             initial={{ opacity: 0 }}
@@ -83,9 +83,9 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
             className="relative bg-white w-full h-full md:h-[90vh] md:max-w-6xl md:rounded-2xl shadow-2xl flex flex-col overflow-hidden z-10 border border-slate-100"
           >
             {/* Top Header */}
-            <div className="bg-[var(--color-primary)] text-white px-6 py-4 md:py-5 flex items-center justify-between border-b border-white/10 shrink-0">
+            <div className="about-profile-modal-header bg-[var(--color-primary)] text-white px-6 py-4 md:py-5 flex items-center justify-between border-b border-white/10 shrink-0">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center text-[var(--color-accent)] shrink-0">
+                <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center text-[var(--color-accent)] dark:text-[#F2D27A] shrink-0">
                   <Building2 size={22} className="fill-transparent" />
                 </div>
                 <div>
@@ -122,7 +122,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
                           : 'text-slate-600 hover:bg-slate-50 hover:text-[var(--color-primary)]'
                       }`}
                     >
-                      <Icon size={16} className={activeTab === tab.id ? 'text-[var(--color-accent)]' : 'text-slate-400'} />
+                      <Icon size={16} className={activeTab === tab.id ? 'text-[var(--color-accent)] dark:text-[#F2D27A]' : 'text-slate-400'} />
                       <span>{tab.label}</span>
                     </button>
                   );
@@ -142,7 +142,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
                       className="space-y-6"
                     >
                       <div>
-                        <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-wider block mb-1">Tổng quan doanh nghiệp</span>
+                        <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-wider block mb-1">Tổng quan doanh nghiệp</span>
                         <h4 className="text-2xl font-serif font-bold text-[var(--color-primary)] mb-4">
                           Công Ty Luật TNHH Ánh Dương
                         </h4>
@@ -170,7 +170,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
                               <p className="text-slate-500 text-xs mt-1">Năm Kinh Nghiệm</p>
                             </div>
                             <div className="p-3 bg-slate-50 rounded-lg">
-                              <p className="text-3xl font-bold text-[var(--color-accent)] font-serif">{branches.length}</p>
+                              <p className="text-3xl font-bold text-[var(--color-accent)] dark:text-[#F2D27A] font-serif">{branches.length}</p>
                               <p className="text-slate-500 text-xs mt-1">Chi Nhánh Toàn Quốc</p>
                             </div>
                             <div className="p-3 bg-slate-50 rounded-lg">
@@ -234,7 +234,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
                       className="space-y-8"
                     >
                       <div>
-                        <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-wider block mb-1">Triết lý hoạt động</span>
+                        <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-wider block mb-1">Triết lý hoạt động</span>
                         <h4 className="text-2xl font-serif font-bold text-[var(--color-primary)] mb-4">
                           Tầm Nhìn - Sứ Mệnh - Giá Trị Cốt Lõi
                         </h4>
@@ -257,7 +257,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
                         {/* Mission */}
                         <div className="bg-white p-6 rounded-xl border border-slate-100 shadow-sm relative overflow-hidden group">
                           <div className="absolute top-0 right-0 w-24 h-24 bg-[var(--color-accent)]/5 rounded-bl-full -z-10 group-hover:bg-[var(--color-accent)]/10 transition-colors" />
-                          <div className="w-12 h-12 rounded-lg bg-[var(--color-accent)]/10 flex items-center justify-center text-[var(--color-accent)] mb-4">
+                          <div className="w-12 h-12 rounded-lg bg-[var(--color-accent)]/10 flex items-center justify-center text-[var(--color-accent)] dark:text-[#F2D27A] mb-4">
                             <Shield size={24} />
                           </div>
                           <h5 className="font-serif font-bold text-slate-900 text-lg mb-3">Sứ mệnh thiêng liêng</h5>
@@ -280,7 +280,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
                             </p>
                           </div>
                           <div className="space-y-2">
-                            <div className="text-xs font-bold text-[var(--color-accent)] bg-[var(--color-accent)]/20 text-[var(--color-primary)] py-1 px-2.5 rounded-full w-fit">
+                            <div className="text-xs font-bold text-[var(--color-accent)] dark:text-[#F2D27A] bg-[var(--color-accent)]/20 text-[var(--color-primary)] py-1 px-2.5 rounded-full w-fit">
                               02. UY TÍN
                             </div>
                             <p className="text-slate-600 text-xs leading-relaxed">
@@ -296,7 +296,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
                             </p>
                           </div>
                           <div className="space-y-2">
-                            <div className="text-xs font-bold text-[var(--color-accent)] bg-[var(--color-accent)]/20 text-[var(--color-primary)] py-1 px-2.5 rounded-full w-fit">
+                            <div className="text-xs font-bold text-[var(--color-accent)] dark:text-[#F2D27A] bg-[var(--color-accent)]/20 text-[var(--color-primary)] py-1 px-2.5 rounded-full w-fit">
                               04. HIỆU QUẢ
                             </div>
                             <p className="text-slate-600 text-xs leading-relaxed">
@@ -318,7 +318,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
                       className="space-y-6"
                     >
                       <div>
-                        <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-wider block mb-1">Mô hình quản trị chuyên sâu</span>
+                        <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-wider block mb-1">Mô hình quản trị chuyên sâu</span>
                         <h4 className="text-2xl font-serif font-bold text-[var(--color-primary)] mb-4">
                           Sơ Đồ Tổ Chức Bộ Máy Hoạt Động
                         </h4>
@@ -396,7 +396,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <div>
-                          <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-wider block mb-1">Quy mô phục vụ toàn quốc</span>
+                          <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-wider block mb-1">Quy mô phục vụ toàn quốc</span>
                           <h4 className="text-2xl font-serif font-bold text-[var(--color-primary)]">
                             Hệ Thống {branches.length} Văn Phòng Toàn Quốc
                           </h4>
@@ -491,7 +491,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
                       className="space-y-6"
                     >
                       <div>
-                        <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-wider block mb-1">Thành tích & Minh chứng</span>
+                        <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-wider block mb-1">Thành tích & Minh chứng</span>
                         <h4 className="text-2xl font-serif font-bold text-[var(--color-primary)] mb-4">
                           Hồ Sơ Năng Lực & Thành Tựu Doanh Nghiệp
                         </h4>
@@ -506,7 +506,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
 
                           <div className="space-y-3">
                             <div className="flex gap-3 bg-white p-3.5 rounded-lg border border-slate-100 shadow-sm">
-                              <Star size={18} className="text-[var(--color-accent)] shrink-0 mt-0.5 fill-[var(--color-accent)]" />
+                              <Star size={18} className="text-[var(--color-accent)] dark:text-[#F2D27A] shrink-0 mt-0.5 fill-[var(--color-accent)]" />
                               <div>
                                 <h6 className="font-bold text-slate-900 text-sm">Top 10 Hãng Luật tiêu biểu năm 2024</h6>
                                 <p className="text-slate-500 text-xs mt-0.5">Bình chọn bởi Hiệp hội tư vấn dịch vụ Pháp lý và Thương hiệu Việt Nam.</p>
@@ -514,7 +514,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
                             </div>
 
                             <div className="flex gap-3 bg-white p-3.5 rounded-lg border border-slate-100 shadow-sm">
-                              <Star size={18} className="text-[var(--color-accent)] shrink-0 mt-0.5 fill-[var(--color-accent)]" />
+                              <Star size={18} className="text-[var(--color-accent)] dark:text-[#F2D27A] shrink-0 mt-0.5 fill-[var(--color-accent)]" />
                               <div>
                                 <h6 className="font-bold text-slate-900 text-sm">Chứng nhận thương hiệu vì cộng đồng</h6>
                                 <p className="text-slate-500 text-xs mt-0.5">Nhờ tích cực thực hiện hơn 1,000+ vụ việc tư vấn pháp luật miễn phí cho người nghèo.</p>
@@ -522,7 +522,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
                             </div>
 
                             <div className="flex gap-3 bg-white p-3.5 rounded-lg border border-slate-100 shadow-sm">
-                              <Star size={18} className="text-[var(--color-accent)] shrink-0 mt-0.5 fill-[var(--color-accent)]" />
+                              <Star size={18} className="text-[var(--color-accent)] dark:text-[#F2D27A] shrink-0 mt-0.5 fill-[var(--color-accent)]" />
                               <div>
                                 <h6 className="font-bold text-slate-900 text-sm">Doanh nghiệp xuất sắc của năm</h6>
                                 <p className="text-slate-500 text-xs mt-0.5">Tiên phong số hóa quy trình và tư vấn dịch vụ hành chính công trọn gói tiện ích.</p>
@@ -536,7 +536,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
                           <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(16,200,86,0.1),transparent_50%)]" />
                           
                           <div className="space-y-4 relative z-10">
-                            <FileText size={40} className="text-[var(--color-accent)] mb-2" />
+                            <FileText size={40} className="text-[var(--color-accent)] dark:text-[#F2D27A] mb-2" />
                             <h5 className="font-serif font-bold text-lg md:text-xl text-white">HỒ SƠ NĂNG LỰC PHÁP LÝ (CAPACITY PROFILE)</h5>
                             <p className="text-slate-400 text-xs leading-relaxed">
                               Tải xuống bản đầy đủ Hồ sơ năng lực Công ty Luật TNHH Ánh Dương (bản PDF, cập nhật Quý II/2026). Tài liệu cung cấp đầy đủ thông tin pháp nhân, giấy phép hành nghề, danh sách luật sư, các dự án tiêu biểu và biểu phí tham khảo.
@@ -573,7 +573,7 @@ export default function AboutModal({ isOpen, onClose, initialTab = 'overview' }:
             </div>
 
             {/* Bottom Footer block inside Modal */}
-            <div className="p-4 bg-slate-100 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-slate-500 shrink-0">
+            <div className="about-profile-modal-footer p-4 bg-slate-100 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-slate-600 shrink-0">
               <span className="text-center sm:text-left">
                 © 2026 Ánh Dương Law. Bản quyền phát triển thuộc về Công ty Luật Ánh Dương (Ánh Dương Law).
               </span>

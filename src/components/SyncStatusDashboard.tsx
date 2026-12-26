@@ -562,7 +562,7 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
             disabled={!canPullFromFirestore}
             onClick={() => handleSyncOverride(item.id, item.tableName, "pull")}
             title={canPullFromFirestore ? undefined : (isVi ? "Nhập từ Firestore đang bị tắt" : "Firestore import is disabled")}
-            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-400 disabled:cursor-not-allowed text-white rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-sm transition"
+            className="px-3.5 py-2 bg-gradient-to-r from-[#2563eb] via-[#7c3aed] to-[#d946ef] hover:brightness-110 disabled:bg-slate-400 disabled:cursor-not-allowed text-white rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-md transition"
           >
             <ArrowDownToLine size={13} />
             <span>{isVi ? "Ghi đè Cục bộ (Sử dụng dữ liệu Đám mây)" : "Overwrite Local (Pull Cloud)"}</span>
@@ -575,7 +575,7 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
   return (
     <div className="space-y-6 w-full max-w-7xl mx-auto pb-12" id="sync-management-container">
       {/* Cloud Sync Status Header */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-slate-900 to-indigo-950 p-6 md:p-8 text-white border border-slate-800 shadow-md">
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#eff8f7] via-[#eef5ff] to-[#fdf2f8] p-6 md:p-8 text-slate-900 border border-[#cfe3e1] shadow-lg">
         <div className="relative z-10 space-y-4 max-w-3xl">
           <div className="flex flex-wrap items-center gap-2">
             <span className={`px-3 py-1 text-[10px] uppercase font-black tracking-widest rounded-full border flex items-center gap-1.5 ${
@@ -601,11 +601,11 @@ export const SyncStatusDashboard: React.FC<SyncStatusDashboardProps> = ({ langua
             </span>
           </div>
 
-          <h2 className="text-2xl md:text-3xl font-serif font-black tracking-tight text-white leading-tight">
+          <h2 className="text-2xl md:text-3xl font-serif font-black tracking-tight text-[#123447] leading-tight">
             {isVi ? "Trung Tâm Đối Soát & Đồng Bộ Dữ Liệu" : "Data Reconciliation & Sync Center"}
           </h2>
           
-          <p className="text-xs md:text-sm text-slate-300 leading-relaxed font-medium">
+          <p className="text-xs md:text-sm text-slate-600 leading-relaxed font-medium">
             {firestoreRuntime.status === "unavailable"
               ? (isVi
                 ? "Firestore chưa khả dụng. Dữ liệu hiện chỉ được lưu trong SQLite; không có dữ liệu cloud để đối soát và các thao tác ghi/nhập cloud đang bị khóa."

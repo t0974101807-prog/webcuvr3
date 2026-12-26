@@ -1,94 +1,62 @@
 import {
   isBrandProductSizePreset,
   isBrandProductSizeUnit,
+  type BrandAsset,
+  type BrandAssetCategory,
+  type BrandColor,
+  type BrandGoldAssignments,
+  type BrandGoldChoice,
+  type BrandGoldArea,
+  type BrandIdentity,
+  type BrandProductRecord,
+  type BrandProductSizePreset,
+  type BrandProductSizeUnit,
+  type CmykColor,
+  type RgbColor,
   isValidCustomBrandProductSize,
-} from "./brandProductSizing";
+} from "./brandTypes";
 
-export interface BrandColor {
-  id: string;
-  name: string;
-  hex: string;
+export type {
+  BrandAsset,
+  BrandAssetCategory,
+  BrandColor,
+  BrandGoldAssignments,
+  BrandGoldChoice,
+  BrandIdentity,
+  BrandProductRecord,
+  BrandGoldArea,
+  BrandProductSizeOrientation,
+  BrandProductSizePreset,
+  BrandProductSizeUnit,
+  CmykColor,
+  RgbColor,
+} from "./brandTypes";
+
+
+export const BRAND_GOLD_COLORS: Record<BrandGoldChoice, BrandColor> = {
+  heritage: { id: "gold-heritage", name: "Vàng hiện tại", hex: "#C5A059" },
+  bright: { id: "gold-bright", name: "Vàng sáng", hex: "#D7B247" }
+};
+
+export const DEFAULT_BRAND_GOLD_ASSIGNMENTS: BrandGoldAssignments = {
+  website: "bright",
+  application: "bright",
+  collateral: "bright",
+  status: "bright"
+};
+
+export function normalizeBrandGoldAssignments(value: unknown): BrandGoldAssignments {
+  const source = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  return Object.fromEntries(
+    (Object.keys(DEFAULT_BRAND_GOLD_ASSIGNMENTS) as BrandGoldArea[]).map(area => [
+      area,
+      source[area] === "heritage" || source[area] === "bright"
+        ? source[area]
+        : DEFAULT_BRAND_GOLD_ASSIGNMENTS[area]
+    ])
+  ) as BrandGoldAssignments;
 }
 
-export interface BrandAsset {
-  id: string;
-  name: string;
-  url: string;
-  mimeType: string;
-  categoryId: string;
-}
-
-export interface BrandAssetCategory {
-  id: string;
-  name: string;
-  description: string;
-}
-
-export type BrandProductSizeUnit = "px" | "mm" | "cm" | "m";
-export type BrandProductSizePreset = "template" | "custom" | "A0" | "A1" | "A2" | "A3" | "A4" | "A5";
-export type BrandProductSizeOrientation = "portrait" | "landscape";
-
-export interface BrandProductRecord {
-  id: string;
-  title: string;
-  subtitle: string;
-  content: string;
-  contactName: string;
-  contactTitle: string;
-  phone: string;
-  email: string;
-  website: string;
-  address: string;
-  assetUrl: string;
-  assetName: string;
-  assetMimeType: string;
-  archived: boolean;
-  sizePreset?: BrandProductSizePreset;
-  sizeOrientation?: BrandProductSizeOrientation;
-  customWidth?: number;
-  customHeight?: number;
-  customUnit?: BrandProductSizeUnit;
-  lockAspectRatio?: boolean;
-}
-
-export interface RgbColor {
-  r: number;
-  g: number;
-  b: number;
-}
-
-export interface CmykColor {
-  c: number;
-  m: number;
-  y: number;
-  k: number;
-}
-
-export interface BrandIdentity {
-  logoUrl: string;
-  logoAssets: string[];
-  archivedLogoAssets: string[];
-  brandAssets: BrandAsset[];
-  brandProductRecords: BrandProductRecord[];
-  colorPalette: BrandColor[];
-  assetCategories: BrandAssetCategory[];
-  companyName: string;
-  legalName: string;
-  tagline: string;
-  logoConcept: string;
-  logoClearSpace: string;
-  primaryColor: string;
-  accentColor: string;
-  darkColor: string;
-  headingFont: string;
-  bodyFont: string;
-  usageGuidelines: string;
-  printSpecifications: string;
-  website: string;
-  phone: string;
-  email: string;
-  address: string;
-}
 
 export const OFFICIAL_BRAND_LOGO_URL = "/brand/anh-duong-mark-official.png";
 
@@ -105,16 +73,19 @@ export const DEFAULT_BRAND_IDENTITY: BrandIdentity = {
   companyName: "ÁNH DƯƠNG LAW",
   tagline: "Trí tuệ dẫn lối, Pháp lý thực thi",
   primaryColor: "#013238",
-  accentColor: "#C5A059",
+  accentColor: "#D7B247",
   darkColor: "#2D2926",
   colorPalette: [
     { id: "primary", name: "Deep Midnight Teal · màu chủ đạo", hex: "#013238" },
-    { id: "accent", name: "Heritage Gold · màu nhấn", hex: "#C5A059" },
+    { id: "accent", name: "Bright Gold · màu nhấn", hex: "#D7B247" },
+    BRAND_GOLD_COLORS.heritage,
+    BRAND_GOLD_COLORS.bright,
     { id: "dark", name: "Charcoal Black · màu chữ", hex: "#2D2926" },
     { id: "secondary-teal", name: "Deep Teal · màu bổ trợ", hex: "#0D4C54" }
   ],
   brandAssets: [],
   brandProductRecords: [],
+  goldAssignments: DEFAULT_BRAND_GOLD_ASSIGNMENTS,
   assetCategories: [
     { id: "core", name: "Bộ nhận diện cốt lõi", description: "Logo, biểu trưng, màu sắc, kiểu chữ và quy chuẩn sử dụng." },
     { id: "stationery", name: "Văn phòng phẩm", description: "Danh thiếp, company profile, letterhead, phong bì, chữ ký email, sổ/bút, giấy mời, lịch, template Word/PowerPoint/Excel, proposal và báo cáo." },
@@ -154,7 +125,18 @@ export function normalizeBrandLogoUrl(value: unknown, fallback = OFFICIAL_BRAND_
   ) return fallback;
   const isBrandAsset = /^\/brand\/[a-zA-Z0-9._/-]+\.(?:svg|png|jpe?g|webp)$/i.test(candidate) && !candidate.includes("..");
   const isUploadedLogo = /^\/uploads\/[a-zA-Z0-9._-]+$/i.test(candidate);
-  return isBrandAsset || isUploadedLogo || /^https:\/\//i.test(candidate) ? candidate : fallback;
+  const isPrivateUploadedLogo = /^\/api\/secure-files\/private-[a-f\d-]+\.[a-z\d]{1,8}\?token=[\w.-]+$/i.test(candidate);
+  const isLocalPrivateUploadedLogo = (() => {
+    try {
+      const url = new URL(candidate);
+      return url.protocol === "http:"
+        && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+        && /^\/api\/secure-files\/private-[a-f\d-]+\.[a-z\d]{1,8}\?token=[\w.-]+$/i.test(`${url.pathname}${url.search}`);
+    } catch {
+      return false;
+    }
+  })();
+  return isBrandAsset || isUploadedLogo || isPrivateUploadedLogo || isLocalPrivateUploadedLogo || /^https:\/\//i.test(candidate) ? candidate : fallback;
 }
 
 export function hexToCmyk(hex: string) {
@@ -200,14 +182,14 @@ export function cmykToHex({ c, m, y, k }: CmykColor): string {
 
 export function normalizeBrandIdentity(value: unknown): BrandIdentity {
   const source = value && typeof value === "object" ? value as Record<string, unknown> : {};
-  type BrandTextKey = Exclude<keyof BrandIdentity, "logoAssets" | "archivedLogoAssets" | "brandAssets" | "brandProductRecords" | "colorPalette" | "assetCategories">;
+  type BrandTextKey = Exclude<keyof BrandIdentity, "logoAssets" | "archivedLogoAssets" | "brandAssets" | "brandProductRecords" | "colorPalette" | "goldAssignments" | "assetCategories">;
   const text = (key: BrandTextKey, maxLength: number): string =>
     typeof source[key] === "string" ? (source[key] as string).trim().slice(0, maxLength) : DEFAULT_BRAND_IDENTITY[key];
   const color = (key: "primaryColor" | "accentColor" | "darkColor") => {
     const candidate = text(key, 7);
     const previousDefaults: Record<typeof key, string[]> = {
       primaryColor: ["#0F2F3D"],
-      accentColor: ["#B8954A", "#C89B2F"],
+      accentColor: ["#C5A059", "#B8954A", "#C89B2F", "#C89F3C"],
       darkColor: ["#263238", "#122030"]
     };
     if (previousDefaults[key].includes(candidate.toUpperCase())) return DEFAULT_BRAND_IDENTITY[key];
@@ -255,7 +237,13 @@ export function normalizeBrandIdentity(value: unknown): BrandIdentity {
   const colorPalette = (["primary", "accent", "dark"] as const).map(id => {
     const fallback = DEFAULT_BRAND_IDENTITY.colorPalette.find(entry => entry.id === id)!;
     return colorsById.get(id) || { ...fallback, hex: color(id === "primary" ? "primaryColor" : id === "accent" ? "accentColor" : "darkColor") };
-  }).concat(normalizedColors.filter(brandColor => !["primary", "accent", "dark"].includes(brandColor.id)));
+  }).concat(
+    Object.values(BRAND_GOLD_COLORS).map(goldColor => ({ ...goldColor })),
+    normalizedColors.filter(brandColor => !["primary", "accent", "dark", "gold-heritage", "gold-bright"].includes(brandColor.id))
+  ).slice(0, 50);
+  const goldAssignments = normalizeBrandGoldAssignments(source.goldAssignments);
+  const collateralGold = BRAND_GOLD_COLORS[goldAssignments.collateral].hex;
+  colorPalette[1] = { ...colorPalette[1], name: "Vàng thương hiệu · màu nhấn", hex: collateralGold };
   const seenCategoryIds = new Set<string>();
   const assetCategories = Array.isArray(source.assetCategories)
     ? source.assetCategories.flatMap((entry): BrandAssetCategory[] => {
@@ -357,6 +345,7 @@ export function normalizeBrandIdentity(value: unknown): BrandIdentity {
     brandAssets,
     brandProductRecords,
     colorPalette,
+    goldAssignments,
     assetCategories,
     companyName,
     legalName: text("legalName", 180),

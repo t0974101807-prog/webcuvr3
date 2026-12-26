@@ -483,19 +483,19 @@ export function EnhancedStatisticsView({
         initial={{ opacity: 0, y: -10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4 }}
-        className="bg-[#0C3645] text-white p-6 rounded-2xl shadow-xl relative overflow-hidden border border-[#D4AF37]/30"
+        className="bg-[#0C3645] text-white p-6 rounded-2xl shadow-xl relative overflow-hidden border border-[var(--color-accent)]/30"
       >
-        <div className="absolute top-0 right-0 w-96 h-96 bg-[#D4AF37]/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute top-0 right-0 w-96 h-96 bg-[var(--color-accent)]/10 rounded-full blur-3xl pointer-events-none" />
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-widest bg-[#D4AF37]/20 text-[#D4AF37] border border-[#D4AF37]/40 uppercase">
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-widest bg-[var(--color-accent)]/20 text-[var(--color-accent)] dark:text-[#F2D27A] border border-[var(--color-accent)]/40 uppercase">
                 Executive Analytics Dashboard
               </span>
               <span className="text-slate-300 text-xs">• {activeRecordsPool.length} hồ sơ đang quản lý</span>
             </div>
             <h3 className="text-2xl sm:text-3xl font-extrabold font-serif tracking-tight text-white flex items-center gap-3">
-              <BarChart3 className="text-[#D4AF37] shrink-0" size={28} />
+              <BarChart3 className="text-[var(--color-accent)] dark:text-[#F2D27A] shrink-0" size={28} />
               Báo cáo Quản trị Hồ sơ & Thống kê Chuyên sâu
             </h3>
             <p className="text-slate-300 text-xs sm:text-sm mt-1 max-w-2xl leading-relaxed">
@@ -506,7 +506,7 @@ export function EnhancedStatisticsView({
           <div className="flex items-center gap-3 self-start md:self-auto shrink-0">
             <button
               onClick={() => setShowExportReport(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-[#D4AF37] text-slate-950 font-bold text-xs rounded-xl hover:brightness-110 transition-all duration-300 shadow-lg active:scale-95 cursor-pointer"
+              className="flex items-center gap-2 px-4 py-2.5 bg-[var(--color-accent)] text-slate-950 font-bold text-xs rounded-xl hover:brightness-110 transition-all duration-300 shadow-lg active:scale-95 cursor-pointer"
             >
               <Download size={16} />
               Xuất Báo cáo Chi tiết
@@ -1234,7 +1234,7 @@ export function EnhancedStatisticsView({
                     <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: "#64748b", fontSize: 10 }} interval={0} angle={-15} textAnchor="end" />
                     <YAxis axisLine={false} tickLine={false} tick={{ fill: "#64748b", fontSize: 11 }} />
                     <Tooltip />
-                    <Bar name="Thời gian giải quyết (ngày)" dataKey="avgDays" fill="#D4AF37" radius={[4, 4, 0, 0]} />
+                    <Bar name="Thời gian giải quyết (ngày)" dataKey="avgDays" fill="var(--color-accent)" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -1399,7 +1399,7 @@ export function EnhancedStatisticsView({
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h4 className="text-base font-bold text-slate-900 font-serif flex items-center gap-2">
-                  <Award size={20} className="text-[#D4AF37]" />
+                  <Award size={20} className="text-[var(--color-accent)] dark:text-[#F2D27A]" />
                   Bảng Xếp hạng & Đánh giá Năng lực Nhân sự
                 </h4>
                 <p className="text-xs text-slate-500 mt-0.5">Xếp hạng năng suất giải quyết vụ việc, tỷ lệ đúng hạn và giá trị tạo ra</p>

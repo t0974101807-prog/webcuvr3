@@ -93,7 +93,7 @@ export function ERPOverviewModules({
       )}
 
       {activeTab === "document_scanner" && (
-        <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
+        <div className="bg-white rounded-2xl border border-slate-100 shadow-sm overflow-hidden">
           <DocumentScanner />
         </div>
       )}

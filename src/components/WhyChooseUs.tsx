@@ -26,14 +26,14 @@ export default function WhyChooseUs() {
   ];
 
   return (
-    <section id="why-choose-us" className="relative py-16 md:py-24 bg-[linear-gradient(180deg,#f7f3ed_0%,#f4efe8_100%)]">
+    <section id="why-choose-us" className="relative py-16 md:py-24 bg-[linear-gradient(180deg,#f7f3ed_0%,#f4efe8_100%)] dark:bg-[linear-gradient(180deg,#121824_0%,#0A0E17_100%)] dark:text-slate-100 transition-colors duration-300">
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(194,162,120,0.08),transparent_28%)]"></div>
 
       <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="mx-auto mb-16 max-w-3xl text-center">
           <div className="mb-4 flex items-center justify-center gap-3">
             <span className="h-px w-12 bg-[var(--color-accent)]"></span>
-            <h2 className="text-[var(--color-accent)] font-semibold uppercase tracking-[0.24em] text-[10px] sm:text-xs">
+            <h2 className="text-[var(--color-accent)] dark:text-[#F2D27A] font-semibold uppercase tracking-[0.24em] text-[10px] sm:text-xs">
               Giá Trị Khác Biệt
             </h2>
             <span className="h-px w-12 bg-[var(--color-accent)]"></span>
@@ -58,7 +58,7 @@ export default function WhyChooseUs() {
                 whileInView={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.5, delay: index * 0.1 }}
                 viewport={{ once: true }}
-                className="group rounded-[28px] border border-[#e8dece] bg-white/90 p-7 shadow-[0_20px_60px_-36px_rgba(15,47,61,0.25)] transition-all duration-300 hover:-translate-y-2 hover:border-[#c2a278]/50 hover:shadow-[0_28px_70px_-34px_rgba(15,47,61,0.28)]"
+                className="group rounded-[28px] border border-[#dfe9e7] bg-white/90 p-7 shadow-[0_20px_60px_-36px_rgba(15,47,61,0.25)] transition-all duration-300 hover:-translate-y-2 hover:border-[#01434e]/40 hover:shadow-[0_28px_70px_-34px_rgba(15,47,61,0.28)]"
               >
                 <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-[linear-gradient(135deg,rgba(15,47,61,0.08),rgba(200,155,47,0.12))] text-[var(--color-primary)] shadow-inner">
                   <Icon size={28} />

@@ -1,4 +1,5 @@
 import fs from "fs";
+import { testNow } from "../testUtils/testClock";
 import path from "path";
 import os from "os";
 import { mkdtempSync, rmSync } from "fs";
@@ -186,7 +187,7 @@ async function runTests() {
     let runCount = 0;
     const task = async () => {
       runCount++;
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise<void>((resolve) => setImmediate(resolve));
     };
 
     // Parallel schedule tasks
@@ -267,7 +268,7 @@ async function runTests() {
     const logDir = path.join(process.cwd(), "logs", "runtime");
     const restartLogPath = path.join(logDir, "restarts.json");
     const shutdownMarkerPath = path.join(logDir, "shutdown-marker.json");
-    const restartLog = [Date.now() - 1000];
+    const restartLog = [testNow() - 1000];
     fs.writeFileSync(restartLogPath, JSON.stringify(restartLog));
     fs.writeFileSync(shutdownMarkerPath, JSON.stringify({ graceful: true }));
     process.env.MEMORY_MONITOR_ENABLED = "false";
@@ -477,7 +478,7 @@ async function runTests() {
       "Malformed persisted memory entries are excluded from diagnostic state."
     );
 
-    const now = Date.now();
+    const now = testNow();
     fs.writeFileSync(restartLogPath, JSON.stringify([now - 400000, now + 60000, now - 1000]));
     fs.writeFileSync(path.join(logDir, "shutdown-marker.json"), JSON.stringify({ graceful: "yes" }));
 
@@ -494,7 +495,7 @@ async function runTests() {
 
     const restartTimes = JSON.parse(fs.readFileSync(restartLogPath, "utf8"));
     assert(
-      restartTimes.every((timestamp: unknown) => typeof timestamp === "number" && timestamp <= Date.now() && Date.now() - timestamp < 300000),
+      restartTimes.every((timestamp: unknown) => typeof timestamp === "number" && timestamp <= testNow() && testNow() - timestamp < 300000),
       "Restart history excludes expired and future timestamps."
     );
     assert(

@@ -10,6 +10,7 @@ import {
   shouldApplyTelephonyCallStatus,
 } from "./telephonyState";
 import { mapRoleToDb } from "../utils/role";
+import { isTelephonySimulationEnabled } from "./telephony.simulation";
 
 const router = Router();
 
@@ -92,7 +93,7 @@ function applyGatewayStatus(req: Request, call: any, status: string, details: an
 
 router.get("/status", auth, (_req: Request, res: Response) => {
   const gatewayUrl = process.env.TELEPHONY_GATEWAY_URL?.trim();
-  const simulationEnabled = process.env.TELEPHONY_SIMULATION === "true";
+  const simulationEnabled = isTelephonySimulationEnabled();
   res.json({
     configured: Boolean(gatewayUrl),
     simulationEnabled,
@@ -101,7 +102,7 @@ router.get("/status", auth, (_req: Request, res: Response) => {
 });
 
 router.post("/simulate-incoming", auth, (req: Request, res: Response) => {
-  if (process.env.TELEPHONY_SIMULATION !== "true") {
+  if (!isTelephonySimulationEnabled()) {
     return res.status(403).json({ success: false, error: "Incoming simulation is disabled." });
   }
   const user = (req as any).user || (req as any).session?.user;
@@ -234,8 +235,8 @@ router.post("/click-to-call", auth, async (req: Request, res: Response) => {
     const callId = `call_voip_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
 
-    const gatewayUrl = process.env.TELEPHONY_GATEWAY_URL;
-    const simulationEnabled = process.env.TELEPHONY_SIMULATION === "true";
+    const simulationEnabled = isTelephonySimulationEnabled();
+    const gatewayUrl = simulationEnabled ? undefined : process.env.TELEPHONY_GATEWAY_URL;
     if (!gatewayUrl && !simulationEnabled) {
       return res.status(503).json({
         success: false,

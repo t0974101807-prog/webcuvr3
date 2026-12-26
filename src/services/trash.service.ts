@@ -5,6 +5,7 @@ import path from "path";
 import { v4 as uuidv4 } from "uuid";
 import { SystemDataAccess, mapCategoryToDomain } from "../system/data-access/SystemDataAccess";
 import { debugLog } from "../utils/logger";
+import { deleteStoredFile } from "../utils/file";
 
 export interface TrashItem {
   id: string;
@@ -34,14 +35,10 @@ export class TrashService {
   private static io: any = null;
   private static isPurging = false;
 
-  private static removeUploadedFile(filePath?: string) {
+  private static async removeUploadedFile(filePath?: string) {
     if (!filePath) return;
     try {
-      const uploadRoot = path.resolve(process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads"));
-      const absolutePath = path.resolve(uploadRoot, path.basename(filePath));
-      if (absolutePath.startsWith(`${uploadRoot}${path.sep}`) && fs.existsSync(absolutePath)) {
-        fs.unlinkSync(absolutePath);
-      }
+      await deleteStoredFile(filePath);
     } catch (err) {
       console.error("[TrashService] Error deleting uploaded file:", err);
     }
@@ -192,7 +189,7 @@ export class TrashService {
 
         if (item.original_table === "files") {
           const file = db.prepare("SELECT path FROM files WHERE id = ?").get(id) as { path?: string } | undefined;
-          this.removeUploadedFile(file?.path);
+          await this.removeUploadedFile(file?.path);
           db.prepare("DELETE FROM files WHERE id = ?").run(id);
           db.prepare("DELETE FROM case_text WHERE file_id = ?").run(id);
           db.prepare("DELETE FROM recycle_bin WHERE id = ? OR master_id = ?").run(id, id);
@@ -234,7 +231,7 @@ export class TrashService {
         // Remove from erp_records, cases, and recycle_bin
         const attachedFiles = db.prepare("SELECT id, path FROM files WHERE case_id = ? OR id = ?").all(id, id) as Array<{ id: string; path?: string }>;
         for (const file of attachedFiles) {
-          this.removeUploadedFile(file.path);
+          await this.removeUploadedFile(file.path);
           db.prepare("DELETE FROM case_text WHERE file_id = ?").run(file.id);
           try { await deleteFromFirestore("files", file.id); } catch (e) {}
         }
@@ -1308,7 +1305,7 @@ export class TrashService {
       } catch (e) {}
 
       const fileRow = db.prepare("SELECT path FROM files WHERE id = ?").get(stringId) as any;
-      this.removeUploadedFile(fileRow?.path || fileData?.path);
+      await this.removeUploadedFile(fileRow?.path || fileData?.path);
 
       db.prepare("DELETE FROM files WHERE id = ?").run(stringId);
       db.prepare("DELETE FROM case_text WHERE file_id = ?").run(stringId);
@@ -1442,7 +1439,7 @@ export class TrashService {
       db.prepare("DELETE FROM cases WHERE id = ?").run(aId);
       const attachedFiles = db.prepare("SELECT id, path FROM files WHERE case_id = ?").all(aId) as Array<{ id: string; path?: string }>;
       for (const file of attachedFiles) {
-        this.removeUploadedFile(file.path);
+        await this.removeUploadedFile(file.path);
         db.prepare("DELETE FROM case_text WHERE file_id = ?").run(file.id);
       }
       db.prepare("DELETE FROM files WHERE case_id = ?").run(aId);
@@ -1654,9 +1651,13 @@ export class TrashService {
       addIds(db.prepare("SELECT id FROM chat_channels WHERE is_deleted = 1").all() as any[]);
       addIds(db.prepare(`
         SELECT id FROM erp_records
-        WHERE json_extract(data, '$.deleted') IN (1, true)
-          OR json_extract(data, '$.is_deleted') IN (1, true)
-          OR json_extract(data, '$.status') = 'TRASHED'
+        WHERE CASE
+          WHEN json_valid(data) THEN
+            json_extract(data, '$.deleted') IN (1, true)
+            OR json_extract(data, '$.is_deleted') IN (1, true)
+            OR json_extract(data, '$.status') = 'TRASHED'
+          ELSE 0
+        END
       `).all() as any[]);
 
       const attachedFilesStmt = db.prepare("SELECT id, path FROM files WHERE case_id = ? OR id = ?");
@@ -1684,13 +1685,13 @@ export class TrashService {
 
         if (sourceTable === "files") {
           const file = db.prepare("SELECT path FROM files WHERE id = ?").get(id) as { path?: string } | undefined;
-          this.removeUploadedFile(file?.path || sourceData.path);
+          await this.removeUploadedFile(file?.path || sourceData.path);
           db.prepare("DELETE FROM files WHERE id = ?").run(id);
           db.prepare("DELETE FROM case_text WHERE file_id = ?").run(id);
         }
 
         for (const file of attachedFilesStmt.all(id, id) as Array<{ id: string; path?: string }>) {
-          this.removeUploadedFile(file.path);
+          await this.removeUploadedFile(file.path);
           db.prepare("DELETE FROM case_text WHERE file_id = ?").run(file.id);
         }
         SystemDataAccess.deleteRecord(id);
@@ -1716,7 +1717,7 @@ export class TrashService {
         }
       }
       for (const row of db.prepare("SELECT id, path FROM files WHERE is_deleted = 1").all() as Array<{ id: string; path?: string }>) {
-        this.removeUploadedFile(row.path);
+        await this.removeUploadedFile(row.path);
         db.prepare("DELETE FROM case_text WHERE file_id = ?").run(row.id);
         db.prepare("DELETE FROM files WHERE id = ?").run(row.id);
       }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import crypto from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -25,7 +26,7 @@ const adminId = Number(db.prepare(`
   VALUES (?, ?, ?, ?)
 `).run("mqtt-gateway-admin", "not-used", "MQTT Gateway Admin", "admin").lastInsertRowid);
 const sessionId = "mqtt-gateway-admin-session";
-assert.equal(AuthService.claimLoginSession(adminId, sessionId, Date.now() + 60_000), true);
+assert.equal(AuthService.claimLoginSession(adminId, sessionId, testNow() + 60_000), true);
 const token = AuthService.generateJwtToken({
   id: adminId,
   username: "mqtt-gateway-admin",
@@ -37,7 +38,7 @@ const controllerId = Number(db.prepare(`
   VALUES (?, ?, ?, ?)
 `).run("mqtt-gateway-controller", "not-used", "MQTT Gateway Controller", "controller").lastInsertRowid);
 const controllerSessionId = "mqtt-gateway-controller-session";
-assert.equal(AuthService.claimLoginSession(controllerId, controllerSessionId, Date.now() + 60_000), true);
+assert.equal(AuthService.claimLoginSession(controllerId, controllerSessionId, testNow() + 60_000), true);
 const controllerToken = AuthService.generateJwtToken({
   id: controllerId,
   username: "mqtt-gateway-controller",
@@ -49,7 +50,7 @@ const directorId = Number(db.prepare(`
   VALUES (?, ?, ?, ?, 'INTERNAL')
 `).run("gateway-permission-director", "not-used", "Gateway Permission Director", "director").lastInsertRowid);
 const directorSessionId = "gateway-permission-director-session";
-assert.equal(AuthService.claimLoginSession(directorId, directorSessionId, Date.now() + 60_000), true);
+assert.equal(AuthService.claimLoginSession(directorId, directorSessionId, testNow() + 60_000), true);
 const directorToken = AuthService.generateJwtToken({
   id: directorId,
   username: "gateway-permission-director",
@@ -202,7 +203,7 @@ test("does not claim an application event was published when the broker is uncon
 });
 
 test("accepts a valid signed inbound webhook without requiring an interactive user token", async () => {
-  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const timestamp = Math.floor(testNow() / 1000).toString();
   const payload = { event: "synthetic.test", data: { id: "test-entity-1" } };
   const signature = crypto
     .createHmac("sha256", process.env.API_GATEWAY_WEBHOOK_SECRET!)
@@ -223,7 +224,7 @@ test("accepts a valid signed inbound webhook without requiring an interactive us
 });
 
 test("rejects replaying the same signed inbound webhook", async () => {
-  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const timestamp = Math.floor(testNow() / 1000).toString();
   const payload = { event: "synthetic.replay-test", data: { id: "test-entity-replay" } };
   const signature = crypto
     .createHmac("sha256", process.env.API_GATEWAY_WEBHOOK_SECRET!)
@@ -252,7 +253,7 @@ test("fails closed when no API Gateway webhook secret is configured", async () =
       headers: {
         "content-type": "application/json",
         "x-webhook-signature": "0".repeat(64),
-        "x-webhook-timestamp": Math.floor(Date.now() / 1000).toString(),
+        "x-webhook-timestamp": Math.floor(testNow() / 1000).toString(),
       },
       body: JSON.stringify({ event: "synthetic.unconfigured" }),
     });

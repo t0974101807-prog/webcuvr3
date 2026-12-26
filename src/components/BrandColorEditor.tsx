@@ -5,6 +5,7 @@ import { cmykToHex, hexToCmyk, hexToRgb, rgbToHex, type BrandColor, type CmykCol
 interface BrandColorEditorProps {
   color: BrandColor;
   isCoreColor: boolean;
+  isReadOnly?: boolean;
   onChange: (changes: Partial<BrandColor>) => void;
   onRemove: () => void;
 }
@@ -27,7 +28,7 @@ function boundedValue(value: string, maximum: number) {
   return Math.min(maximum, Math.max(0, Number.isFinite(parsed) ? parsed : 0));
 }
 
-export default function BrandColorEditor({ color, isCoreColor, onChange, onRemove }: BrandColorEditorProps) {
+export default function BrandColorEditor({ color, isCoreColor, isReadOnly = false, onChange, onRemove }: BrandColorEditorProps) {
   const [rgbDraft, setRgbDraft] = useState<RgbDraft>(() => toRgbDraft(color.hex));
   const [cmykDraft, setCmykDraft] = useState<CmykDraft>(() => toCmykDraft(color.hex));
 
@@ -60,12 +61,12 @@ export default function BrandColorEditor({ color, isCoreColor, onChange, onRemov
       <div className="flex items-start gap-3">
         <label className="min-w-0 flex-1 text-xs font-semibold text-slate-600">
           Tên màu
-          <input value={color.name} onChange={event => onChange({ name: event.target.value })} maxLength={80} className="mt-1 w-full rounded border border-slate-300 px-2.5 py-2 text-sm text-slate-800" />
+          <input value={color.name} onChange={event => onChange({ name: event.target.value })} maxLength={80} disabled={isReadOnly} className="mt-1 w-full rounded border border-slate-300 px-2.5 py-2 text-sm text-slate-800 disabled:bg-slate-50" />
         </label>
         <label className="text-xs font-semibold text-slate-600">
           Mã HEX
           <span className="mt-1 flex items-center gap-2 rounded border border-slate-300 px-2 py-1.5">
-            <input type="color" value={color.hex} onChange={event => onChange({ hex: event.target.value.toUpperCase() })} aria-label={`Chọn màu ${color.name}`} className="h-7 w-8 cursor-pointer border-0 bg-transparent p-0" />
+            <input type="color" value={color.hex} onChange={event => onChange({ hex: event.target.value.toUpperCase() })} aria-label={`Chọn màu ${color.name}`} disabled={isReadOnly} className="h-7 w-8 cursor-pointer border-0 bg-transparent p-0 disabled:cursor-not-allowed" />
             <span className="font-mono text-xs text-slate-700">{color.hex}</span>
           </span>
         </label>
@@ -92,6 +93,7 @@ export default function BrandColorEditor({ color, isCoreColor, onChange, onRemov
                     value={rgbDraft[component]}
                     onChange={event => setRgbDraft(current => ({ ...current, [component]: event.target.value }))}
                     onBlur={applyRgb}
+                    disabled={isReadOnly}
                     className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-800"
                   />
                 </label>
@@ -111,6 +113,7 @@ export default function BrandColorEditor({ color, isCoreColor, onChange, onRemov
                     value={cmykDraft[component]}
                     onChange={event => setCmykDraft(current => ({ ...current, [component]: event.target.value }))}
                     onBlur={applyCmyk}
+                    disabled={isReadOnly}
                     className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 text-sm text-slate-800"
                   />
                 </label>

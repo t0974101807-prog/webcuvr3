@@ -34,6 +34,16 @@ const parseDate = (value: unknown) => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
+const formatDashboardCurrency = (value: number | null | undefined, language: string) => {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "--";
+  const locale = language === "vi" ? "vi-VN" : "en-US";
+  const currency = language === "vi" ? "VNĐ" : "VND";
+  if (value === 0) return `0 ${currency}`;
+  if (Math.abs(value) < 1_000_000) return `${value.toLocaleString(locale)} ${currency}`;
+  const millions = (value / 1_000_000).toLocaleString(locale, { maximumFractionDigits: 1 });
+  return language === "vi" ? `${millions} triệu VNĐ` : `${millions} million VND`;
+};
+
 const payloadRows = (payload: any) => {
   if (Array.isArray(payload)) return payload;
   if (Array.isArray(payload?.data)) return payload.data;
@@ -107,7 +117,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
           const financeTotal = key === "finance" ? Number(payload?.summary?.totalAmount || 0) : 0;
           const hrData = key === "hr" ? payload?.data || {} : {};
           const count = key === "calls" ? Number(payload?.totalCalls || 0) : key === "hr" ? Number(hrData.totalEmployees || 0) : key === "finance" ? Number(payload?.summary?.count || 0) : key === "metrics" ? Number(payload?.totalCount ?? rows.length) : countable ? rows.length : null;
-          const detail = key === "finance" && Number(payload?.summary?.count || 0) > 0 ? `${(financeTotal / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}M VND` :
+          const detail = key === "finance" && Number(payload?.summary?.count || 0) > 0 ? `${formatDashboardCurrency(financeTotal, language)} ${language === "vi" ? "đã thu" : "recorded"}` :
             key === "calls" ? `${Number(payload?.successRate || 0).toLocaleString("vi-VN")}% ${language === "vi" ? "kết nối" : "connected"} · ${Number(payload?.missedCalls || 0)} ${language === "vi" ? "nhỡ" : "missed"}` :
             key === "litigationCode" ? `${payload?.caseCode || payload?.data?.generatedCode || "Chưa xác định"} · ${language === "vi" ? "STT dùng chung module Tranh tụng" : "Shared litigation sequence"}` :
             key === "hr" ? `${Number(hrData.presentToday || 0)}/${Number(hrData.totalEmployees || 0)} ${language === "vi" ? "có mặt" : "present"} · ${Number(hrData.lateToday || 0)} ${language === "vi" ? "đi muộn" : "late"}` :
@@ -274,7 +284,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
     overdue: language === "vi" ? "Quá hạn" : "Overdue",
     other: language === "vi" ? "Khác / chưa phân loại" : "Other / unclassified",
   };
-  const statusColors = ["#38bdf8", "#34d399", "#fbbf24", "#fb7185", "#a78bfa"];
+  const statusColors = ["#0d6870", "#176b45", "#c2a040", "#a12622", "#64748b"];
   const statusChartData = summarizeDashboardRecordStatuses(activeRecords).map(({ key, count }) => ({
     name: statusLabels[key],
     count,
@@ -299,8 +309,8 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
     { key: "documents", label: language === "vi" ? "Văn bản pháp luật" : "Legal documents", icon: FileText, color: "text-indigo-700", bg: "bg-indigo-50", target: undefined },
     { key: "audit", label: language === "vi" ? "Nhật ký audit" : "Audit log", icon: ShieldCheck, color: "text-rose-700", bg: "bg-rose-50", target: "security" as const },
     { key: "metrics", label: language === "vi" ? "Chỉ số hệ thống" : "System metrics", icon: Cpu, color: "text-slate-700", bg: "bg-slate-100", target: "api" as const },
-    { key: "ai", label: language === "vi" ? "Nền tảng AI" : "AI platform", icon: Layers, color: "text-violet-700", bg: "bg-violet-50", target: "api" as const },
-    { key: "calls", label: language === "vi" ? "Call center" : "Call center", icon: MessageSquare, color: "text-orange-700", bg: "bg-orange-50", target: undefined },
+    { key: "ai", label: language === "vi" ? "Nền tảng AI" : "AI platform", icon: Layers, color: "text-[#01434e]", bg: "bg-[#eef5f4]", target: "api" as const },
+    { key: "calls", label: language === "vi" ? "Call center" : "Call center", icon: MessageSquare, color: "text-[#01434e]", bg: "bg-[#eef5f4]", target: undefined },
     { key: "hr", label: language === "vi" ? "Nhân sự HRM" : "HRM", icon: Users, color: "text-teal-700", bg: "bg-teal-50", target: "hr_profiles" as const },
     { key: "iotAlerts", label: language === "vi" ? "Cảnh báo IoT" : "IoT alerts", icon: Cpu, color: "text-red-700", bg: "bg-red-50", target: "api" as const },
     { key: "appointments", label: language === "vi" ? "Lịch hẹn" : "Appointments", icon: CalendarDays, color: "text-pink-700", bg: "bg-pink-50", target: undefined }
@@ -309,9 +319,9 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
   const aiProviderStatus = aiInventory?.status;
   const moduleAccessCards = [
     { label: "Hồ sơ nghiệp vụ", value: totalRecords.toLocaleString("vi-VN"), detail: `${activeCases} đang xử lý · ${completedCases} hoàn thành`, icon: Briefcase, tone: "bg-cyan-50 text-cyan-800", target: "records" },
-    { label: "Tài chính & dòng tiền", value: systemInventory.finance?.count ?? "--", detail: totalIncome === undefined ? "Chưa có số liệu thu đã hạch toán" : `${(totalIncome / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}M đã thu`, icon: DollarSign, tone: "bg-emerald-50 text-emerald-800", target: "finance" },
+    { label: "Tài chính & dòng tiền", value: systemInventory.finance?.count ?? "--", detail: totalIncome === undefined ? "Chưa có số liệu thu đã hạch toán" : `${formatDashboardCurrency(totalIncome, language)} ${language === "vi" ? "đã thu" : "recorded"}`, icon: DollarSign, tone: "bg-emerald-50 text-emerald-800", target: "finance" },
     { label: "Nhân sự & bảng lương", value: staffCount.toLocaleString("vi-VN"), detail: `${systemInventory.payroll?.count ?? "--"} bản ghi lương kỳ hiện tại`, icon: Users, tone: "bg-amber-50 text-amber-800", target: "hr_profiles" },
-    { label: "AI Law Copilot", value: aiProviderStatus === "configured" ? "SETUP" : aiProviderStatus === "degraded" ? "DEGRADED" : "--", detail: aiInventory?.detail || "Chưa xác minh trạng thái AI", icon: Cpu, tone: "bg-violet-50 text-violet-800", target: "ai" },
+    { label: "AI Law Copilot", value: aiProviderStatus === "configured" ? "SETUP" : aiProviderStatus === "degraded" ? "DEGRADED" : "--", detail: aiInventory?.detail || "Chưa xác minh trạng thái AI", icon: Cpu, tone: aiProviderStatus === "degraded" ? "bg-amber-50 text-amber-800" : "bg-[#eef5f4] text-[#01434e]", target: "ai" },
     { label: "Lịch & hạn tố tụng", value: todayEvents.toLocaleString("vi-VN"), detail: `${systemInventory.appointments?.count ?? "--"} lịch hẹn trong hệ thống`, icon: CalendarDays, tone: "bg-pink-50 text-pink-800", target: "calendar" },
     { label: "Báo cáo điều hành", value: `${completionRate}%`, detail: `${overdueCases} hồ sơ quá hạn · ${pendingReview} chờ duyệt`, icon: BarChart3, tone: "bg-blue-50 text-blue-800", target: "reports" },
     { label: "Bảo mật & audit", value: auditLogCount ?? "--", detail: `${unreadNotifications} cảnh báo chưa đọc`, icon: ShieldCheck, tone: "bg-rose-50 text-rose-800", target: "security" },
@@ -404,10 +414,10 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
         <div className="mt-3 grid grid-cols-2 gap-2"><div><strong className="block text-2xl text-emerald-900">{completionRate}%</strong><span className="text-[11px] text-emerald-700">Hoàn thành</span></div><div><strong className="block text-2xl text-emerald-900">{overdueCases}</strong><span className="text-[11px] text-emerald-700">Quá hạn</span></div></div>
         <p className="mt-3 text-xs text-emerald-800">{activeCases} hồ sơ đang xử lý trong SLA</p>
       </div>
-      <div className="rounded-xl border border-violet-100 bg-violet-50 p-4">
-        <p className="text-xs font-black uppercase tracking-wider text-violet-700">Cổng API & nền tảng</p>
-        <div className="mt-3 grid grid-cols-2 gap-2"><div><strong className="block text-2xl text-violet-900">{aiProviderStatus === "configured" ? "SETUP" : aiProviderStatus === "degraded" ? "DEGRADED" : "--"}</strong><span className="text-[11px] text-violet-700">AI provider</span></div><div><strong className="block text-2xl text-violet-900">{systemInventory.metrics?.count ?? "--"}</strong><span className="text-[11px] text-violet-700">System metrics</span></div></div>
-        <p className="mt-3 truncate text-xs text-violet-800">{aiInventory?.detail || "Chưa xác nhận provider AI"}</p>
+      <div className="rounded-xl border border-[#d8e7e4] bg-[#eef5f4] p-4">
+        <p className="text-xs font-black uppercase tracking-wider text-[#01434e]">Cổng API & nền tảng</p>
+        <div className="mt-3 grid grid-cols-2 gap-2"><div><strong className={`block text-2xl ${aiProviderStatus === "degraded" ? "text-amber-800" : "text-[#01434e]"}`}>{aiProviderStatus === "configured" ? "SETUP" : aiProviderStatus === "degraded" ? "DEGRADED" : "--"}</strong><span className="text-[11px] text-[#4d6c70]">AI provider</span></div><div><strong className="block text-2xl text-[#01434e]">{systemInventory.metrics?.count ?? "--"}</strong><span className="text-[11px] text-[#4d6c70]">System metrics</span></div></div>
+        <p className="mt-3 truncate text-xs text-[#4d6c70]">{aiInventory?.detail || "Chưa xác nhận provider AI"}</p>
       </div>
     </div>
   ) : commandView === "hr" ? (
@@ -452,19 +462,19 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
 
   return (
     <div className="w-full min-w-0 space-y-5">
-      <div className="rounded-[28px] border border-[#e7dfd3] bg-[linear-gradient(135deg,#fffdfb_0%,#f6f0e7_100%)] p-5 shadow-[0_18px_40px_-28px_rgba(15,47,61,0.18)]">
+      <div className="rounded-2xl border border-[#e7dfd3] bg-[linear-gradient(135deg,#fffdfb_0%,#f6f0e7_100%)] p-4 shadow-[0_18px_40px_-28px_rgba(15,47,61,0.18)] sm:p-5">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
-          <div>
-            <p className="text-[11px] font-black tracking-[0.22em] uppercase text-[var(--color-primary)]/80">LawFirm ERP / Overview</p>
-            <h1 className="mt-2 text-3xl font-black tracking-tight text-slate-900 font-serif">{language === "vi" ? "Tổng quan hệ thống" : "System overview"}</h1>
-            <p className="mt-2 max-w-2xl text-sm text-slate-500">{language === "vi" ? "Tổng hợp hoạt động nghiệp vụ, sức khỏe hệ thống và các chỉ số cần theo dõi trong thời gian thực." : "Operational summary of the legal workflow, system health, and key metrics requiring attention."}</p>
+          <div className="min-w-0">
+            <p className="text-[10px] font-black uppercase tracking-[0.18em] text-[var(--color-primary)]/80 sm:text-[11px] sm:tracking-[0.22em]">LawFirm ERP / Overview</p>
+            <h1 className="mt-2 break-words text-2xl font-black leading-tight tracking-[0] text-slate-900 font-serif sm:text-3xl">{language === "vi" ? "Tổng quan hệ thống" : "System overview"}</h1>
+            <p className="mt-2 max-w-2xl text-xs leading-relaxed text-slate-500 sm:text-sm">{language === "vi" ? "Tổng hợp hoạt động nghiệp vụ, sức khỏe hệ thống và các chỉ số cần theo dõi trong thời gian thực." : "Operational summary of the legal workflow, system health, and key metrics requiring attention."}</p>
           </div>
-          <div className="flex items-center gap-3">
-            <div className="rounded-2xl border border-[#e7dfd3] bg-[#f5f1ea] px-3 py-2 text-right shadow-inner shadow-[rgba(15,47,61,0.02)]">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <div className="rounded-xl border border-[#e7dfd3] bg-[#f5f1ea] px-3 py-2 text-right shadow-inner shadow-[rgba(15,47,61,0.02)]">
               <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">{language === "vi" ? "Cập nhật" : "Refresh"}</div>
               <div className="mt-1 text-xs font-semibold text-slate-700">{new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}</div>
             </div>
-            <div className={`flex items-center gap-2 rounded-2xl border px-3 py-2 text-xs font-bold ${runtime.api === "online" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
+            <div className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold ${runtime.api === "online" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
               <span className={`h-2.5 w-2.5 rounded-full ${runtime.api === "online" ? "bg-emerald-500" : "bg-amber-500"}`} />
               {runtime.api === "online" ? (language === "vi" ? "API đang hoạt động" : "API online") : (language === "vi" ? "Đang kiểm tra API" : "Checking API")}
             </div>
@@ -480,14 +490,14 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
             <button
               key={card.label}
               onClick={() => onNavigate?.(target)}
-              className="group min-h-[142px] rounded-[24px] border border-[#e7dfd3] bg-[#fffdfb] p-4 text-left shadow-[0_16px_36px_-26px_rgba(15,47,61,0.2)] transition hover:-translate-y-0.5 hover:border-[var(--color-primary)]/20 hover:shadow-[0_20px_40px_-24px_rgba(15,47,61,0.22)]"
+              className="group min-h-[132px] rounded-xl border border-[#e7dfd3] bg-[#fffdfb] p-3.5 text-left shadow-[0_16px_36px_-26px_rgba(15,47,61,0.2)] transition hover:-translate-y-0.5 hover:border-[var(--color-primary)]/20 hover:shadow-[0_20px_40px_-24px_rgba(15,47,61,0.22)] sm:min-h-[142px] sm:p-4"
             >
               <div className="flex items-start justify-between gap-3">
                 <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${toneClasses[card.tone]}`}><Icon size={17} /></span>
                 <span className="text-[10px] font-black uppercase tracking-[0.18em] text-slate-400">Chi tiết</span>
               </div>
               <strong className="mt-4 block text-3xl font-black tracking-tight text-slate-950">
-                {card.value === null ? "--" : card.tone === "indigo" ? `${(Number(card.value) / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}M` : Number(card.value).toLocaleString("vi-VN")}
+                {card.value === null ? "--" : card.tone === "indigo" ? formatDashboardCurrency(Number(card.value), language) : Number(card.value).toLocaleString("vi-VN")}
               </strong>
               <div className="mt-1 flex items-end justify-between gap-2">
                 <span className="text-xs font-bold text-slate-700">{card.label}</span>
@@ -498,7 +508,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
         })}
       </section>
 
-      <section className="rounded-[26px] border border-[#e7dfd3] bg-[#fffdfb] p-4 shadow-[0_16px_34px_-28px_rgba(15,47,61,0.18)] md:p-5">
+      <section className="rounded-2xl border border-[#e7dfd3] bg-[#fffdfb] p-4 shadow-[0_16px_34px_-28px_rgba(15,47,61,0.18)] md:p-5">
         <div className="flex flex-col gap-1 border-b border-[#efe6dc] pb-4 md:flex-row md:items-end md:justify-between">
           <div>
             <p className="text-[10px] font-black uppercase tracking-[0.2em] text-cyan-700">ERP Command Center</p>
@@ -528,7 +538,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
         </div>
       </section>
 
-      <section className="rounded-[26px] border border-[#e7dfd3] bg-[#fffdfb] p-5 shadow-[0_16px_34px_-28px_rgba(15,47,61,0.18)]">
+      <section className="rounded-2xl border border-[#e7dfd3] bg-[#fffdfb] p-5 shadow-[0_16px_34px_-28px_rgba(15,47,61,0.18)]">
         <div className="flex flex-col gap-1 border-b border-[#efe6dc] pb-4 md:flex-row md:items-end md:justify-between">
           <div>
             <p className="text-[10px] font-black uppercase tracking-[0.2em] text-cyan-700">Legal domains</p>
@@ -539,7 +549,7 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
           {legalDomains.map((domain, index) => (
             <div key={domain.key} className="relative overflow-hidden rounded-xl border border-slate-100 bg-slate-50 p-4">
-              <span className={`absolute left-0 top-0 h-1 w-full ${["bg-cyan-500", "bg-blue-500", "bg-emerald-500", "bg-amber-500", "bg-violet-500"][index]}`} />
+              <span className={`absolute left-0 top-0 h-1 w-full ${["bg-[#01434e]", "bg-[#0d6870]", "bg-[#c2a040]", "bg-emerald-500", "bg-slate-400"][index]}`} />
               <p className="mt-1 text-sm font-black text-slate-800">{domain.label}</p>
               <strong className="mt-4 block text-3xl font-black text-slate-950">{domain.total}</strong>
               <div className="mt-3 flex justify-between text-[11px] text-slate-500"><span>{domain.active} đang xử lý</span><span className={domain.overdue ? "font-bold text-rose-600" : "text-emerald-600"}>{domain.overdue} quá hạn</span></div>
@@ -548,70 +558,70 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
         </div>
       </section>
 
-      <section className="overflow-hidden rounded-[30px] border border-[#d9d0c1] bg-[linear-gradient(135deg,#112d3d_0%,#183b4f_55%,#102a43_100%)] p-4 text-white shadow-[0_24px_55px_-30px_rgba(15,47,61,0.45)] md:p-6">
-        <div className="flex flex-col gap-4 border-b border-white/10 pb-4 lg:flex-row lg:items-center lg:justify-between">
+      <section className="overflow-hidden rounded-2xl border border-[#e4ddd1] bg-[#fffdfb] p-4 text-slate-900 shadow-[0_16px_44px_-30px_rgba(15,47,61,0.18)] md:p-6">
+        <div className="flex flex-col gap-4 border-b border-[#e4ddd1] pb-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#4c3ef7] text-xl shadow-lg shadow-indigo-900/40">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#e7f2f1] text-xl text-[#01434e]">
               <ShieldCheck size={22} />
             </div>
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-[0.22em] text-cyan-300">Trung tâm Điều hành &amp; Quản trị Nhân sự</div>
-              <div className="mt-1 text-sm text-slate-300">Thống kê tổng thể và chỉ số hoạt động theo thời gian thực.</div>
+              <div className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#01434e]">Trung tâm Điều hành &amp; Quản trị Nhân sự</div>
+              <div className="mt-1 text-sm text-slate-600">Thống kê tổng thể và chỉ số hoạt động theo thời gian thực.</div>
             </div>
           </div>
           <div className="flex items-center gap-2 self-start lg:self-auto">
-            <span className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.18em] ${runtime.api === "online" ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-300" : "border-amber-400/30 bg-amber-500/10 text-amber-300"}`}>
-              <span className={`h-2 w-2 rounded-full ${runtime.api === "online" ? "bg-emerald-400" : "bg-amber-400"}`} />
+            <span className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.18em] ${runtime.api === "online" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
+              <span className={`h-2 w-2 rounded-full ${runtime.api === "online" ? "bg-emerald-600" : "bg-amber-600"}`} />
               {runtime.api === "online" ? "API LIVE" : "API ĐANG KIỂM TRA"}
             </span>
-            <button onClick={onRefresh} className="rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-slate-200">Làm mới</button>
+            <button onClick={onRefresh} className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50">Làm mới</button>
           </div>
         </div>
 
-        <div className="mt-4 flex flex-wrap gap-2 border-b border-white/10 pb-4 text-[11px] font-semibold text-slate-300">
+        <div className="mt-4 flex flex-wrap gap-2 border-b border-[#e4ddd1] pb-4 text-[11px] font-semibold text-slate-600">
           {commandTabs.map((tab) => (
             <button
               key={tab.id}
               onClick={() => setCommandView(tab.id)}
-              className={`rounded-lg px-3 py-2 transition ${commandView === tab.id ? "bg-[#4c3ef7] text-white shadow-md" : "bg-white/5 text-slate-300 hover:bg-white/10"}`}
+              className={`rounded-lg px-3 py-2 transition ${commandView === tab.id ? "bg-[#01434e] text-white shadow-sm" : "bg-[#f3efe8] text-slate-700 hover:bg-[#ece7de]"}`}
             >
               {tab.label}
             </button>
           ))}
         </div>
 
-        <div className="mt-4 rounded-2xl border border-white/10 bg-white p-4 text-slate-900">{commandViewContent}</div>
+        <div className="mt-4 rounded-2xl border border-[#e4ddd1] bg-[#fffdfb] p-4 text-slate-900">{commandViewContent}</div>
 
         <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
           {[
-            { label: "Tổng số hồ sơ", value: totalRecords.toLocaleString("vi-VN"), eta: `${legalDomains.length} phân hệ nghiệp vụ`, tone: "from-[#3e5ef6] to-[#2b59d9]" },
-            { label: "Đang xử lý", value: activeCases.toLocaleString("vi-VN"), eta: `${Math.round((activeCases / Math.max(totalRecords, 1)) * 100)}% đang xử lý`, tone: "from-[#8b5cf6] to-[#7c3aed]" },
-            { label: "Sự kiện hôm nay", value: Math.max(0, todayEvents).toLocaleString("vi-VN"), eta: `${Math.max(0, overdueCases)} hồ sơ cần chú ý`, tone: "from-[#f59e0b] to-[#ea580c]" },
-            { label: "Tổng thu đã hạch toán", value: totalIncome === undefined ? "--" : `${(totalIncome / 1000000).toLocaleString("vi-VN", { maximumFractionDigits: 2 })}M`, eta: "Giao dịch thu đã hoàn tất", tone: "from-[#10b981] to-[#059669]" }
+            { label: "Tổng số hồ sơ", value: totalRecords.toLocaleString("vi-VN"), eta: `${legalDomains.length} phân hệ nghiệp vụ` },
+            { label: "Đang xử lý", value: activeCases.toLocaleString("vi-VN"), eta: `${Math.round((activeCases / Math.max(totalRecords, 1)) * 100)}% đang xử lý` },
+            { label: "Sự kiện hôm nay", value: Math.max(0, todayEvents).toLocaleString("vi-VN"), eta: `${Math.max(0, overdueCases)} hồ sơ cần chú ý` },
+            { label: "Tổng thu đã hạch toán", value: formatDashboardCurrency(totalIncome, language), eta: "Giao dịch thu đã hoàn tất" }
           ].map((card) => (
-            <div key={card.label} className={`rounded-2xl border border-white/10 bg-gradient-to-br ${card.tone} p-4 shadow-lg`}>
+            <div key={card.label} className="rounded-2xl border border-[#e4ddd1] bg-white p-4 shadow-sm">
               <div className="flex items-start justify-between gap-3">
-                <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-white/80">{card.label}</div>
-                <div className="rounded-xl bg-white/10 p-2"><BarChart3 size={18} /></div>
+                <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-slate-600">{card.label}</div>
+                <div className="rounded-xl bg-[#e7f2f1] p-2 text-[#01434e]"><BarChart3 size={18} /></div>
               </div>
-              <div className="mt-5 text-4xl font-black leading-none text-white">{card.value}</div>
-              <div className="mt-2 text-xs text-white/80">{card.eta}</div>
+              <div className="mt-5 text-4xl font-black leading-none text-slate-900">{card.value}</div>
+              <div className="mt-2 text-xs text-slate-600">{card.eta}</div>
             </div>
           ))}
         </div>
 
-        <div className="mt-5 rounded-2xl border border-[#3a2d7a] bg-[#2b1f52] px-4 py-3 text-sm text-violet-100">
+        <div className="mt-5 rounded-2xl border border-[#d9e5e3] bg-[#f3f8f7] px-4 py-3 text-sm text-slate-700">
           <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
             <div className="flex items-center gap-3">
-              <div className="rounded-xl bg-[#4c3ef7] p-2"><Cpu size={16} /></div>
+              <div className="rounded-xl bg-[#e7f2f1] p-2 text-[#01434e]"><Cpu size={16} /></div>
               <div>
-                <div className="font-bold text-white">AI Copilot Điều hành Hãng luật</div>
-                <div className="text-xs text-violet-200">
+                <div className="font-bold text-slate-900">AI Copilot Điều hành Hãng luật</div>
+                <div className="text-xs text-slate-600">
                   {aiInventory?.detail || "Chưa xác minh trạng thái AI"}
                 </div>
               </div>
             </div>
-            <button onClick={onRefresh} className="rounded-xl border border-violet-400/40 bg-violet-500/10 px-3 py-1.5 text-xs font-bold text-violet-100">Làm mới dữ liệu</button>
+            <button onClick={onRefresh} className="rounded-xl border border-[#d9e5e3] bg-white px-3 py-1.5 text-xs font-bold text-[#01434e] transition-colors hover:bg-[#e7f2f1]">Làm mới dữ liệu</button>
           </div>
         </div>
 
@@ -619,89 +629,89 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
           {[
             { label: "Tổng số hồ sơ", value: `${totalRecords}`, note: `${pendingReview} đang chờ xử lý` },
             { label: "Tỷ lệ hoàn thành", value: `${completionRate}%`, note: `${completedCases} hồ sơ đã xong` },
-            { label: "Thu đã hạch toán", value: totalIncome === undefined ? "--" : `₫ ${(totalIncome / 1000000).toFixed(2)}M`, note: "Giao dịch thu đã hoàn tất" },
+            { label: "Thu đã hạch toán", value: formatDashboardCurrency(totalIncome, language), note: "Giao dịch thu đã hoàn tất" },
             { label: "Đội ngũ luật sư & KPI", value: `${staffCount}`, note: `${assignedRecords} hồ sơ đã có người phụ trách` },
           ].map((item) => (
-            <div key={item.label} className="rounded-2xl border border-white/10 bg-[#0d2339] p-4">
+            <div key={item.label} className="rounded-2xl border border-[#e4ddd1] bg-white p-4 shadow-sm">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">{item.label}</span>
-                <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/5 text-cyan-300"><Activity size={15} /></span>
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#e7f2f1] text-[#01434e]"><Activity size={15} /></span>
               </div>
-              <div className="mt-4 text-3xl font-black text-white">{item.value}</div>
-              <div className="mt-2 text-xs text-slate-300">{item.note}</div>
+              <div className="mt-4 text-3xl font-black text-slate-900">{item.value}</div>
+              <div className="mt-2 text-xs text-slate-600">{item.note}</div>
             </div>
           ))}
         </div>
 
         <div className="mt-6 grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1f33] p-4 xl:col-span-2">
-            <h3 className="text-lg font-black text-white">{language === "vi" ? "Xu hướng tiếp nhận hồ sơ hằng ngày" : "Daily record intake trend"}</h3>
-            <p className="mt-1 text-xs text-slate-400">{language === "vi" ? "14 ngày gần nhất · tính theo ngày tiếp nhận được ghi trên hồ sơ." : "Last 14 days · based on record intake dates."}</p>
+          <div className="min-w-0 rounded-2xl border border-[#e4ddd1] bg-white p-4 shadow-sm xl:col-span-2">
+            <h3 className="text-lg font-black text-slate-900">{language === "vi" ? "Xu hướng tiếp nhận hồ sơ hằng ngày" : "Daily record intake trend"}</h3>
+            <p className="mt-1 text-xs text-slate-600">{language === "vi" ? "14 ngày gần nhất · tính theo ngày tiếp nhận được ghi trên hồ sơ." : "Last 14 days · based on record intake dates."}</p>
             <div className="mt-4 h-56">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={dailyTrend} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#213a4f" />
-                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: "#9aadbc" }} axisLine={{ stroke: "#213a4f" }} tickLine={false} minTickGap={18} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={false} tickLine={false} />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e4ddd1" />
+                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: "#5d6878" }} axisLine={{ stroke: "#e4ddd1" }} tickLine={false} minTickGap={18} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#5d6878" }} axisLine={false} tickLine={false} />
                   <Tooltip
-                    contentStyle={{ backgroundColor: "#0b1f33", border: "1px solid #27415c", borderRadius: 12 }}
+                    contentStyle={{ backgroundColor: "#fffdfb", border: "1px solid #e4ddd1", borderRadius: 12, color: "#142333" }}
                     formatter={(value) => [Number(value ?? 0).toLocaleString(language === "vi" ? "vi-VN" : "en-US"), language === "vi" ? "Hồ sơ" : "Records"]}
                   />
-                  <Line type="monotone" dataKey="records" name={language === "vi" ? "Hồ sơ tiếp nhận" : "Records received"} stroke="#38bdf8" strokeWidth={3} dot={{ r: 3, fill: "#38bdf8" }} activeDot={{ r: 6 }} />
+                  <Line type="monotone" dataKey="records" name={language === "vi" ? "Hồ sơ tiếp nhận" : "Records received"} stroke="#0d6870" strokeWidth={3} dot={{ r: 3, fill: "#0d6870" }} activeDot={{ r: 6 }} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
-            {!dailyHasData && <p className="text-center text-xs text-slate-400">{language === "vi" ? "Chưa có hồ sơ tiếp nhận trong 14 ngày gần nhất." : "No records received in the last 14 days."}</p>}
+            {!dailyHasData && <p className="text-center text-xs text-slate-500">{language === "vi" ? "Chưa có hồ sơ tiếp nhận trong 14 ngày gần nhất." : "No records received in the last 14 days."}</p>}
           </div>
 
-          <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1f33] p-4">
-            <h3 className="text-lg font-black text-white">{language === "vi" ? "Hồ sơ tiếp nhận theo tháng" : "Records opened by month"}</h3>
-            <p className="mt-1 text-xs text-slate-400">{language === "vi" ? "Số hồ sơ phát sinh trong 6 tháng gần nhất." : "New records over the last 6 months."}</p>
+          <div className="min-w-0 rounded-2xl border border-[#e4ddd1] bg-white p-4 shadow-sm">
+            <h3 className="text-lg font-black text-slate-900">{language === "vi" ? "Hồ sơ tiếp nhận theo tháng" : "Records opened by month"}</h3>
+            <p className="mt-1 text-xs text-slate-600">{language === "vi" ? "Số hồ sơ phát sinh trong 6 tháng gần nhất." : "New records over the last 6 months."}</p>
             <div className="mt-4 h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={monthlyTrend} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#213a4f" />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={{ stroke: "#213a4f" }} tickLine={false} />
-                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={false} tickLine={false} />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e4ddd1" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#5d6878" }} axisLine={{ stroke: "#e4ddd1" }} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "#5d6878" }} axisLine={false} tickLine={false} />
                   <Tooltip
-                    contentStyle={{ backgroundColor: "#0b1f33", border: "1px solid #27415c", borderRadius: 12 }}
+                    contentStyle={{ backgroundColor: "#fffdfb", border: "1px solid #e4ddd1", borderRadius: 12, color: "#142333" }}
                     formatter={(value) => [Number(value ?? 0).toLocaleString(), language === "vi" ? "Hồ sơ" : "Records"]}
                   />
-                  <Bar dataKey="records" name={language === "vi" ? "Hồ sơ" : "Records"} fill="#38bdf8" radius={[6, 6, 0, 0]} maxBarSize={40} />
+                  <Bar dataKey="records" name={language === "vi" ? "Hồ sơ" : "Records"} fill="#0d6870" radius={[6, 6, 0, 0]} maxBarSize={40} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
-            {!monthlyHasData && <p className="text-center text-xs text-slate-400">{language === "vi" ? "Chưa có hồ sơ phát sinh trong 6 tháng gần nhất." : "No new records in the last 6 months."}</p>}
+            {!monthlyHasData && <p className="text-center text-xs text-slate-500">{language === "vi" ? "Chưa có hồ sơ phát sinh trong 6 tháng gần nhất." : "No new records in the last 6 months."}</p>}
           </div>
 
-          <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1f33] p-4">
-            <h3 className="text-lg font-black text-white">{language === "vi" ? "Thu - chi theo tháng" : "Monthly income and expenses"}</h3>
-            <p className="mt-1 text-xs text-slate-400">{language === "vi" ? "Chỉ tính giao dịch đã hoàn tất; đơn vị triệu đồng." : "Completed transactions only; amounts in millions of VND."}</p>
+          <div className="min-w-0 rounded-2xl border border-[#e4ddd1] bg-white p-4 shadow-sm">
+            <h3 className="text-lg font-black text-slate-900">{language === "vi" ? "Thu - chi theo tháng" : "Monthly income and expenses"}</h3>
+            <p className="mt-1 text-xs text-slate-600">{language === "vi" ? "Chỉ tính giao dịch đã hoàn tất; đơn vị triệu đồng." : "Completed transactions only; amounts in millions of VND."}</p>
             <div className="mt-4 h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={financialTrend} margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#213a4f" />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={{ stroke: "#213a4f" }} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={false} tickLine={false} tickFormatter={(value) => `${Number(value).toLocaleString()}M`} />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e4ddd1" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#5d6878" }} axisLine={{ stroke: "#e4ddd1" }} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: "#5d6878" }} axisLine={false} tickLine={false} tickFormatter={(value) => `${Number(value).toLocaleString()}M`} />
                   <Tooltip
-                    contentStyle={{ backgroundColor: "#0b1f33", border: "1px solid #27415c", borderRadius: 12 }}
+                    contentStyle={{ backgroundColor: "#fffdfb", border: "1px solid #e4ddd1", borderRadius: 12, color: "#142333" }}
                     formatter={(value) => [
                       `${Number(value ?? 0).toLocaleString(language === "vi" ? "vi-VN" : "en-US", { maximumFractionDigits: 1 })}M ${language === "vi" ? "đồng" : "VND"}`,
                       language === "vi" ? "Thu/Chi" : "Income/expenses",
                     ]}
                   />
-                  <Legend wrapperStyle={{ color: "#cbd5e1", fontSize: 11 }} />
-                  <Bar dataKey="income" name={language === "vi" ? "Thu" : "Income"} fill="#34d399" radius={[5, 5, 0, 0]} maxBarSize={28} />
-                  <Bar dataKey="expenses" name={language === "vi" ? "Chi" : "Expenses"} fill="#fb7185" radius={[5, 5, 0, 0]} maxBarSize={28} />
+                  <Legend wrapperStyle={{ color: "#4d5b6b", fontSize: 11 }} />
+                  <Bar dataKey="income" name={language === "vi" ? "Thu" : "Income"} fill="#176b45" radius={[5, 5, 0, 0]} maxBarSize={28} />
+                  <Bar dataKey="expenses" name={language === "vi" ? "Chi" : "Expenses"} fill="#b84d45" radius={[5, 5, 0, 0]} maxBarSize={28} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
-            {!financeHasData && <p className="text-center text-xs text-slate-400">{language === "vi" ? "Không có giao dịch thu/chi đã hoàn tất trong 6 tháng gần nhất." : "No completed income or expense transactions in the last 6 months."}</p>}
+            {!financeHasData && <p className="text-center text-xs text-slate-500">{language === "vi" ? "Không có giao dịch thu/chi đã hoàn tất trong 6 tháng gần nhất." : "No completed income or expense transactions in the last 6 months."}</p>}
           </div>
 
-          <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1f33] p-4">
-            <h3 className="text-lg font-black text-white">{language === "vi" ? "Phân bổ hồ sơ theo trạng thái" : "Records by workflow status"}</h3>
-            <p className="mt-1 text-xs text-slate-400">{language === "vi" ? "Tỷ trọng trạng thái trên các hồ sơ hiện có." : "Workflow status share across available records."}</p>
+          <div className="min-w-0 rounded-2xl border border-[#e4ddd1] bg-white p-4 shadow-sm">
+            <h3 className="text-lg font-black text-slate-900">{language === "vi" ? "Phân bổ hồ sơ theo trạng thái" : "Records by workflow status"}</h3>
+            <p className="mt-1 text-xs text-slate-600">{language === "vi" ? "Tỷ trọng trạng thái trên các hồ sơ hiện có." : "Workflow status share across available records."}</p>
             <div className="relative mt-3 h-64">
               {statusChartData.length ? (
                 <>
@@ -711,48 +721,48 @@ export default function SystemOverviewDashboard({ language, records = [], dashbo
                         {statusChartData.map((item, index) => <Cell key={item.name} fill={statusColors[index % statusColors.length]} />)}
                       </Pie>
                       <Tooltip
-                        contentStyle={{ backgroundColor: "#0b1f33", border: "1px solid #27415c", borderRadius: 12 }}
+                        contentStyle={{ backgroundColor: "#fffdfb", border: "1px solid #e4ddd1", borderRadius: 12, color: "#142333" }}
                         formatter={(value, name) => [Number(value ?? 0).toLocaleString(), name]}
                       />
-                      <Legend verticalAlign="bottom" height={32} wrapperStyle={{ color: "#cbd5e1", fontSize: 11 }} />
+                      <Legend verticalAlign="bottom" height={32} wrapperStyle={{ color: "#4d5b6b", fontSize: 11 }} />
                     </PieChart>
                   </ResponsiveContainer>
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-8">
                     <div className="text-center">
-                      <strong className="block text-2xl font-black text-white">{statusChartData.reduce((sum, item) => sum + item.count, 0).toLocaleString()}</strong>
-                      <span className="text-[11px] text-slate-400">{language === "vi" ? "hồ sơ" : "records"}</span>
+                      <strong className="block text-2xl font-black text-slate-900">{statusChartData.reduce((sum, item) => sum + item.count, 0).toLocaleString()}</strong>
+                      <span className="text-[11px] text-slate-500">{language === "vi" ? "hồ sơ" : "records"}</span>
                     </div>
                   </div>
                 </>
               ) : (
                 <div className="flex h-full flex-col items-center justify-center">
                   <div className="flex h-40 w-40 items-center justify-center rounded-full border-[18px] border-slate-700/70">
-                    <div className="text-center"><strong className="block text-2xl font-black text-white">0</strong><span className="text-[11px] text-slate-400">{language === "vi" ? "hồ sơ" : "records"}</span></div>
+                    <div className="text-center"><strong className="block text-2xl font-black text-slate-900">0</strong><span className="text-[11px] text-slate-500">{language === "vi" ? "hồ sơ" : "records"}</span></div>
                   </div>
-                  <p className="mt-3 text-xs text-slate-400">{language === "vi" ? "Chưa có hồ sơ để phân tích trạng thái." : "No records available for status analysis."}</p>
+                  <p className="mt-3 text-xs text-slate-500">{language === "vi" ? "Chưa có hồ sơ để phân tích trạng thái." : "No records available for status analysis."}</p>
                 </div>
               )}
             </div>
           </div>
 
-          <div className="min-w-0 rounded-2xl border border-white/10 bg-[#0b1f33] p-4">
-            <h3 className="text-lg font-black text-white">{language === "vi" ? "Khối lượng hồ sơ theo lĩnh vực" : "Records by practice area"}</h3>
-            <p className="mt-1 text-xs text-slate-400">{language === "vi" ? "Các lĩnh vực có số hồ sơ nhiều nhất." : "Practice areas with the most records."}</p>
+          <div className="min-w-0 rounded-2xl border border-[#e4ddd1] bg-white p-4 shadow-sm">
+            <h3 className="text-lg font-black text-slate-900">{language === "vi" ? "Khối lượng hồ sơ theo lĩnh vực" : "Records by practice area"}</h3>
+            <p className="mt-1 text-xs text-slate-600">{language === "vi" ? "Các lĩnh vực có số hồ sơ nhiều nhất." : "Practice areas with the most records."}</p>
             <div className="mt-4 h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={moduleChartData} layout="vertical" margin={{ top: 4, right: 12, left: 8, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#213a4f" />
-                  <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: "#9aadbc" }} axisLine={{ stroke: "#213a4f" }} tickLine={false} />
-                  <YAxis type="category" dataKey="name" width={104} interval={0} tick={{ fontSize: 10, fill: "#cbd5e1" }} axisLine={false} tickLine={false} />
+                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e4ddd1" />
+                  <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: "#5d6878" }} axisLine={{ stroke: "#e4ddd1" }} tickLine={false} />
+                  <YAxis type="category" dataKey="name" width={104} interval={0} tick={{ fontSize: 10, fill: "#4d5b6b" }} axisLine={false} tickLine={false} />
                   <Tooltip
-                    contentStyle={{ backgroundColor: "#0b1f33", border: "1px solid #27415c", borderRadius: 12 }}
+                    contentStyle={{ backgroundColor: "#fffdfb", border: "1px solid #e4ddd1", borderRadius: 12, color: "#142333" }}
                     formatter={(value) => [Number(value ?? 0).toLocaleString(), language === "vi" ? "Hồ sơ" : "Records"]}
                   />
-                  <Bar dataKey="count" name={language === "vi" ? "Hồ sơ" : "Records"} fill="#818cf8" radius={[0, 6, 6, 0]} maxBarSize={24} />
+                  <Bar dataKey="count" name={language === "vi" ? "Hồ sơ" : "Records"} fill="#0d6870" radius={[0, 6, 6, 0]} maxBarSize={24} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
-            {totalRecords === 0 && <p className="text-center text-xs text-slate-400">{language === "vi" ? "Hiện chưa có hồ sơ trong các phân hệ." : "There are no records in the practice areas yet."}</p>}
+            {totalRecords === 0 && <p className="text-center text-xs text-slate-500">{language === "vi" ? "Hiện chưa có hồ sơ trong các phân hệ." : "There are no records in the practice areas yet."}</p>}
           </div>
         </div>
       </section>

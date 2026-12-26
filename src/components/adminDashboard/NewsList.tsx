@@ -98,7 +98,7 @@ export default function NewsList({
                   {canEditContent && (
                     <td className="p-4 align-top text-right">
                       <div className="flex justify-end items-center gap-2">
-                        <button onClick={() => onEdit(item)} className="flex items-center gap-1.5 py-1.5 px-3 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-lg transition-colors"><Edit2 size={13} /> HIỆU CHỈNH</button>
+                        <button onClick={() => onEdit(item)} className="flex items-center gap-1.5 py-1.5 px-3 bg-[#e7f0ef] hover:bg-[#d2e3e1] text-[#01434e] text-xs font-bold rounded-lg transition-colors"><Edit2 size={13} /> HIỆU CHỈNH</button>
                         <button onClick={() => item.id && onDelete(item.id)} className="p-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg transition-colors" title="Xóa tin tức"><Trash2 size={13} /></button>
                       </div>
                     </td>

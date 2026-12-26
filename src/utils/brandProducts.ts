@@ -1,4 +1,4 @@
-import type { BrandIdentity, BrandProductRecord } from "./brandIdentity";
+import type { BrandIdentity, BrandProductRecord } from "./brandTypes";
 
 export type BrandProductLayout = "document" | "poster" | "landscape" | "square" | "packaging" | "employee-card" | "business-card";
 export type BrandProductFileType = "pdf" | "png" | "both";

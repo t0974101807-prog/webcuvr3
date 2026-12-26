@@ -28,6 +28,9 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
   const [showKeyInput, setShowKeyInput] = useState(false);
   const [quickApiKey, setQuickApiKey] = useState("");
   const [keySaveSuccess, setKeySaveSuccess] = useState(false);
+  const [aiConsentAccepted, setAiConsentAccepted] = useState(() => {
+    try { return localStorage.getItem("ai_personal_data_consent") === "accepted"; } catch { return false; }
+  });
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Scroll to Top state
@@ -92,6 +95,11 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
   const handleSend = async (forcedPrompt?: string) => {
     const userMessage = forcedPrompt || input.trim();
     if (!userMessage || isLoading) return;
+
+    if (!aiConsentAccepted) {
+      setMessages((prev) => [...prev, { role: "ai", text: "Bạn cần đồng ý trước khi nội dung hỏi đáp hoặc dữ liệu hồ sơ được gửi đến nhà cung cấp AI của Google Gemini hoặc nhà cung cấp đã cấu hình." }]);
+      return;
+    }
 
     if (!forcedPrompt) setInput("");
     setMessages((prev) => [...prev, { role: "user", text: userMessage }]);
@@ -163,7 +171,7 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
 
   return (
     <>
-      <div className="fixed bottom-6 right-6 z-[60] flex flex-col items-center">
+      <div className="fixed bottom-4 right-4 z-[60] flex flex-col items-center sm:bottom-6 sm:right-6">
         {/* Scroll To Top Button */}
         <AnimatePresence>
           {showScrollTop && (
@@ -194,6 +202,7 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
               : "bg-gradient-to-tr from-[#16566D] to-[#10C856] animate-ripple-green"
           }`}
           title="Trợ lý AI & Nhắn tin"
+          style={{ backgroundColor: isOpen ? "var(--color-primary)" : "#10C856" }}
         >
           {/* Background overlay on open state */}
           {isOpen && (
@@ -202,7 +211,7 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
           {isOpen ? (
             <X size={28} className="relative z-10 text-white" />
           ) : (
-            <Bot size={28} className="relative z-10 text-white animate-ring" />
+            <Bot size={28} className="relative z-10 text-white animate-ring" color="#ffffff" />
           )}
         </motion.button>
       </div>
@@ -213,7 +222,7 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
             initial={{ opacity: 0, y: 50, scale: 0.9, x: 20 }}
             animate={{ opacity: 1, y: 0, scale: 1, x: 0 }}
             exit={{ opacity: 0, y: 50, scale: 0.9, x: 20 }}
-            className={`fixed bottom-24 right-6 shadow-2xl z-[60] flex flex-col rounded-xl overflow-hidden border border-[var(--color-primary)]/10 bg-white transition-all duration-300 max-w-[calc(100vw-3rem)] ${
+            className={`fixed bottom-20 right-4 shadow-2xl z-[60] flex flex-col rounded-xl overflow-hidden border border-[var(--color-primary)]/10 bg-white transition-all duration-300 max-w-[calc(100vw-2rem)] sm:bottom-24 sm:right-6 sm:max-w-[calc(100vw-3rem)] ${
               isExpanded ? "w-[90vw] md:w-[800px] h-[80vh]" : "w-[360px] h-[550px] max-h-[calc(100vh-10rem)]"
             }`}
           >
@@ -408,6 +417,22 @@ export default function GlobalAIAssistant({ currentUser }: { currentUser?: any }
 
                 {/* Input Area */}
                 <div className="p-3 bg-white border-t border-gray-100 shrink-0">
+                  {!aiConsentAccepted && (
+                    <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950">
+                      <strong className="block mb-1">Đồng ý chuyển dữ liệu sang AI</strong>
+                      Nội dung câu hỏi, dữ liệu hồ sơ được chọn và tài liệu phục vụ câu trả lời có thể được gửi đến Google Gemini hoặc nhà cung cấp AI đã cấu hình. Không gửi dữ liệu nhạy cảm chưa cần thiết.
+                      <button
+                        type="button"
+                        onClick={() => {
+                          try { localStorage.setItem("ai_personal_data_consent", "accepted"); } catch {}
+                          setAiConsentAccepted(true);
+                        }}
+                        className="mt-2 w-full rounded-lg bg-[var(--color-primary)] px-3 py-2 font-bold text-white hover:bg-[var(--color-primary-light)]"
+                      >
+                        Tôi đồng ý và tiếp tục
+                      </button>
+                    </div>
+                  )}
                   <div className="flex items-center gap-2 bg-slate-50 border border-[var(--color-primary)]/10 rounded-xl pl-4 pr-1.5 py-1.5 focus-within:border-[var(--color-primary)] focus-within:ring-2 focus-within:ring-[var(--color-primary)]/10 transition-all">
                     <input
                       type="text"

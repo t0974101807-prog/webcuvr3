@@ -198,3 +198,23 @@ export function compareVersions(left: string, right: string): number | null {
   }
   return 0;
 }
+
+export function summarizeReleaseNotes(body: string, maxLength = 180): string {
+  const firstDescription = body
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .find(line => line && !/^#{1,6}\s/.test(line) && !/^[-*_]{3,}$/.test(line));
+
+  if (!firstDescription) return "";
+
+  const summary = firstDescription
+    .replace(/^[-*+]\s+/, "")
+    .replace(/^>\s?/, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[`*_~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (summary.length <= maxLength) return summary;
+  return `${summary.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+}

@@ -1691,13 +1691,13 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
     if (status.includes("Hoàn thành") || status.includes("Lưu trữ"))
       return "bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-sm";
     if (status.includes("Tiếp nhận"))
-      return "bg-purple-50 text-purple-700 border border-purple-200 shadow-sm";
+      return "bg-blue-50 text-blue-700 border border-blue-200 shadow-sm";
     if (status.includes("Đang xử lý") || status.includes("Đã phân công"))
       return "bg-blue-50 text-blue-700 border border-blue-200 shadow-sm";
     if (status.includes("Chờ") || status.includes("Tạm dừng"))
       return "bg-amber-50 text-amber-700 border border-amber-200 shadow-sm";
     if (status.includes("Đang làm việc") || status.includes("Đang xét xử"))
-      return "bg-indigo-50 text-indigo-700 border border-indigo-200 shadow-sm";
+      return "bg-sky-50 text-sky-700 border border-sky-200 shadow-sm";
     return "bg-slate-50 text-slate-600 border border-slate-200 shadow-sm";
   };
 
@@ -1705,13 +1705,13 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
     if (!status) return "bg-slate-400";
     if (status.includes("Hoàn thành") || status.includes("Lưu trữ"))
       return "bg-emerald-500";
-    if (status.includes("Tiếp nhận")) return "bg-purple-500";
+    if (status.includes("Tiếp nhận")) return "bg-blue-500";
     if (status.includes("Đang xử lý") || status.includes("Đã phân công"))
       return "bg-blue-500";
     if (status.includes("Chờ") || status.includes("Tạm dừng"))
       return "bg-amber-500";
     if (status.includes("Đang làm việc") || status.includes("Đang xét xử"))
-      return "bg-indigo-500";
+      return "bg-sky-600";
     return "bg-slate-400";
   };
 
@@ -2030,7 +2030,7 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
         <div className="flex flex-wrap justify-between items-start mb-4 gap-2">
           <div className="flex flex-wrap items-center gap-3">
             {getStatusBadge(viewingRecord.status)}
-            <span className="bg-purple-100 text-purple-700 px-3 py-1 rounded-lg text-sm font-medium">
+            <span className="bg-blue-100 text-blue-700 px-3 py-1 rounded-lg text-sm font-medium">
               {t.recordId}: {viewingRecord.id}
             </span>
             <span className="bg-gray-100 text-gray-700 px-3 py-1 rounded-lg text-sm font-medium">
@@ -2441,7 +2441,7 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
                               setSelectedContractType("HĐDVPL");
                               setShowContractDetailsModal(true);
                             }}
-                            className="p-1 rounded-lg hover:bg-gradient-to-r hover:from-blue-500 hover:to-purple-500 hover:text-white text-slate-400 transition-all duration-300 active:scale-95"
+                            className="p-1 rounded-lg hover:bg-[#eef5f4] hover:text-[#01434e] text-slate-400 transition-all duration-300 active:scale-95"
                             title="Xem chi tiết"
                           >
                             <Eye size={16} />
@@ -2450,13 +2450,13 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
                             onClick={() =>
                               handleDownloadContract(viewingRecord)
                             }
-                            className="p-1 rounded-lg hover:bg-gradient-to-r hover:from-blue-500 hover:to-indigo-500 hover:text-white text-blue-500 transition-all duration-300 active:scale-95"
+                            className="p-1 rounded-lg hover:bg-[#eef5f4] hover:text-[#01434e] text-[#01434e] transition-all duration-300 active:scale-95"
                             title="Tải xuống hợp đồng (mẫu)"
                           >
                             <Download size={16} />
                           </button>
                           <label
-                            className="p-1 rounded-lg hover:bg-gradient-to-r hover:from-purple-500 hover:to-pink-500 hover:text-white text-purple-500 transition-all duration-300 active:scale-95 cursor-pointer flex items-center justify-center relative overflow-hidden"
+                            className="p-1 rounded-lg hover:bg-[#eef5f4] hover:text-[#01434e] text-[#01434e] transition-all duration-300 active:scale-95 cursor-pointer flex items-center justify-center relative overflow-hidden"
                             title="Tải tệp PDF/Word lên để đóng dấu QR"
                           >
                             <input
@@ -2501,7 +2501,7 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
                               setSelectedContractType("HĐUQ");
                               setShowContractDetailsModal(true);
                             }}
-                            className="p-1 rounded-lg hover:bg-gradient-to-r hover:from-blue-500 hover:to-purple-500 hover:text-white text-slate-400 transition-all duration-300 active:scale-95"
+                            className="p-1 rounded-lg hover:bg-[#eef5f4] hover:text-[#01434e] text-slate-400 transition-all duration-300 active:scale-95"
                             title="Xem chi tiết"
                           >
                             <Eye size={16} />
@@ -2510,13 +2510,13 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
                             onClick={() =>
                               handleDownloadContract(viewingRecord, "HĐUQ")
                             }
-                            className="p-1 rounded-lg hover:bg-gradient-to-r hover:from-blue-500 hover:to-indigo-500 hover:text-white text-blue-500 transition-all duration-300 active:scale-95"
+                            className="p-1 rounded-lg hover:bg-[#eef5f4] hover:text-[#01434e] text-[#01434e] transition-all duration-300 active:scale-95"
                             title="Tải xuống hợp đồng (mẫu)"
                           >
                             <Download size={16} />
                           </button>
                           <label
-                            className="p-1 rounded-lg hover:bg-gradient-to-r hover:from-purple-500 hover:to-pink-500 hover:text-white text-purple-500 transition-all duration-300 active:scale-95 cursor-pointer flex items-center justify-center relative overflow-hidden"
+                            className="p-1 rounded-lg hover:bg-[#eef5f4] hover:text-[#01434e] text-[#01434e] transition-all duration-300 active:scale-95 cursor-pointer flex items-center justify-center relative overflow-hidden"
                             title="Tải tệp PDF/Word lên để đóng dấu QR"
                           >
                             <input
@@ -2649,7 +2649,7 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
             {/* 5. Tiến độ Hoàn thành Hồ sơ & Tính toán */}
             <div className="bg-white rounded-2xl border border-slate-100 p-6 shadow-sm mt-6">
               <h4 className="text-sm font-bold text-[var(--color-text-dark)] mb-5 uppercase tracking-wider border-b pb-2 flex items-center gap-2">
-                <Activity size={16} className="text-[var(--color-accent)]" />
+                <Activity size={16} className="text-[var(--color-accent)] dark:text-[#F2D27A]" />
                 {language === "vi" ? "5. Tiến độ & Kiểm tra hoàn thành hồ sơ" : "5. Case Progress & Completion Checklist"}
               </h4>
 
@@ -3062,24 +3062,24 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
                 <div className="overflow-hidden rounded-xl border border-slate-200 shadow-inner bg-slate-100 p-4 flex justify-center">
                   <div
                     id={`share-card-${viewingRecord.id}`}
-                    className="w-full max-w-md bg-gradient-to-br from-[#0C3645] to-[#041a22] text-white p-6 rounded-2xl relative overflow-hidden shadow-2xl border-2 border-[#D4AF37]/30 font-sans"
+                    className="w-full max-w-md bg-gradient-to-br from-[#0C3645] to-[#041a22] text-white p-6 rounded-2xl relative overflow-hidden shadow-2xl border-2 border-[var(--color-accent)]/30 font-sans"
                     style={{ minHeight: "340px" }}
                   >
                     {/* Background gold decorative radial accent */}
-                    <div className="absolute -top-20 -right-20 w-44 h-44 rounded-full bg-[#D4AF37]/10 blur-3xl pointer-events-none"></div>
+                    <div className="absolute -top-20 -right-20 w-44 h-44 rounded-full bg-[var(--color-accent)]/10 blur-3xl pointer-events-none"></div>
                     <div className="absolute -bottom-20 -left-20 w-44 h-44 rounded-full bg-cyan-500/10 blur-3xl pointer-events-none"></div>
 
                     {/* Card Header with Logo/Name */}
                     <div className="flex items-center justify-between border-b border-white/10 pb-4 mb-4">
                       <div className="flex items-center gap-2">
-                        <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center border border-[#D4AF37]/30">
-                          <Scale size={16} className="text-[#D4AF37]" />
+                        <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center border border-[var(--color-accent)]/30">
+                          <Scale size={16} className="text-[var(--color-accent)] dark:text-[#F2D27A]" />
                         </div>
                         <div>
                           <h5 className="text-xs font-extrabold tracking-wider text-white uppercase leading-none font-serif">
                             ÁNH DƯƠNG LAW FIRM
                           </h5>
-                          <span className="text-[9px] text-[#D4AF37] tracking-[0.15em] font-medium leading-none block mt-0.5 uppercase">
+                          <span className="text-[9px] text-[var(--color-accent)] dark:text-[#F2D27A] tracking-[0.15em] font-medium leading-none block mt-0.5 uppercase">
                             Vững Pháp Lý - Sáng Tương Lai
                           </span>
                         </div>
@@ -3098,7 +3098,7 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
                         {viewingRecord.title}
                       </h4>
                       <div className="flex gap-4 mt-2 text-[10px] text-slate-300 font-medium">
-                        <span>{language === "vi" ? "Mã hồ sơ:" : "Case code:"} <strong className="text-[#D4AF37]">{getCanonicalCaseCode(viewingRecord)}</strong></span>
+                        <span>{language === "vi" ? "Mã hồ sơ:" : "Case code:"} <strong className="text-[var(--color-accent)] dark:text-[#F2D27A]">{getCanonicalCaseCode(viewingRecord)}</strong></span>
                         <span>{language === "vi" ? "Mã hệ thống:" : "System ID:"} <strong className="text-white">{viewingRecord.systemId || viewingRecord.id || "—"}</strong></span>
                         <span>{language === "vi" ? "Luật sư chính:" : "Counsel:"} <strong className="text-white">{viewingRecord.mainAssignee || "Ánh Dương"}</strong></span>
                       </div>
@@ -3106,14 +3106,14 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
 
                     {/* Card Testimonial quote from customer */}
                     <div className="bg-white/5 border border-white/10 rounded-xl p-4 relative">
-                      <span className="absolute -top-3 left-4 text-3xl text-[#D4AF37] font-serif leading-none pointer-events-none">“</span>
+                      <span className="absolute -top-3 left-4 text-3xl text-[var(--color-accent)] dark:text-[#F2D27A] font-serif leading-none pointer-events-none">“</span>
                       <p className="text-xs text-slate-200 italic leading-relaxed pl-3 pr-2 relative z-10 pt-1 line-clamp-3">
                         {reviewComment || (language === "vi" ? "Hồ sơ được giải quyết vô cùng nhanh chóng, chuyên nghiệp và uy tín!" : "Extremely professional, speedy, and reputable service!")}
                       </p>
                       
                       <div className="flex items-center justify-between mt-3 pt-2 border-t border-white/5 pl-3">
                         <div>
-                          <span className="text-[11px] font-bold text-[#D4AF37] block">
+                          <span className="text-[11px] font-bold text-[var(--color-accent)] dark:text-[#F2D27A] block">
                             {reviewerName || viewingRecord.client || (language === "vi" ? "Khách hàng Ánh Dương Law" : "Client")}
                           </span>
                           <span className="text-[9px] text-slate-400 block mt-0.5">
@@ -3127,8 +3127,8 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
                             <Star
                               key={star}
                               size={12}
-                              className="text-[#D4AF37]"
-                              fill={star <= reviewRating ? "#D4AF37" : "none"}
+                              className="text-[var(--color-accent)] dark:text-[#F2D27A]"
+                              fill={star <= reviewRating ? "var(--color-accent)" : "none"}
                             />
                           ))}
                         </div>
@@ -3138,7 +3138,7 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
                     {/* Card Footer contacts */}
                     <div className="flex items-center justify-between text-[8px] text-slate-400 mt-5 pt-3 border-t border-white/5">
                       <span className="flex items-center gap-1">
-                        <MapPin size={8} className="text-[#D4AF37]" />
+                        <MapPin size={8} className="text-[var(--color-accent)] dark:text-[#F2D27A]" />
                         {language === "vi" ? "Hà Nội - TP. Hồ Chí Minh" : "Hanoi - Ho Chi Minh City"}
                       </span>
                       <span className="font-mono">hotline: 0988.123.456</span>
@@ -3228,7 +3228,7 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
                   setSelectedRecord(viewingRecord);
                   setShowAIModal(true);
                 }}
-                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-purple-600 text-white font-medium transition-all duration-300 hover:bg-purple-700 active:scale-95 shadow-sm"
+                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-[#075985] text-white font-medium transition-all duration-300 hover:bg-[#0369a1] active:scale-95 shadow-sm"
               >
                 <Star size={18} />
                 {t.aiAnalysis}
@@ -3606,7 +3606,7 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
           ) : viewMode === "admin" && canViewAll ? (
             <div className="space-y-6">
               <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <div className="bg-gradient-to-r from-blue-500 via-sky-500 to-blue-600 bg-[length:200%_200%] animate-gradient shadow-md rounded-xl p-4 border border-blue-400/50">
+                <div className="bg-[#01434e] shadow-md rounded-xl p-4 border border-[#0d6870]/60">
                   <div className="text-white/90 text-sm font-medium mb-1 drop-shadow-sm">
                     {language === "vi" ? "Tổng Hồ Sơ" : "Total Records"}
                   </div>
@@ -3858,7 +3858,7 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
                                 )}
                               ></div>
                               <div className="flex justify-between items-start mb-2 pl-2">
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded tracking-wider uppercase bg-gradient-to-r from-[#3b82f6] via-[#6366f1] to-[#8b5cf6] bg-[length:200%_200%] animate-gradient text-white shadow-sm border border-blue-400/30 w-fit">
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded tracking-wider uppercase bg-[#075985] text-white shadow-sm border border-[#0369a1]/30 w-fit">
                                   {formatCaseCode(getCanonicalCaseCode(record))}
                                 </span>
                                 <span className="text-[10px] font-mono text-slate-500 pl-2">
@@ -4149,7 +4149,7 @@ ${missingDocs.map(doc => `- [ ] ${doc}`).join("\n")}
               <button
                 onClick={handleSaveRecord}
                 disabled={isSubmittingRecord}
-                className={`px-6 py-2 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white rounded-lg transition-all duration-300 hover:from-blue-700 hover:to-indigo-700 font-medium transition-all duration-300 active:scale-95 flex items-center gap-2 ${isSubmittingRecord ? 'opacity-60 cursor-not-allowed' : ''}`}
+                className={`px-6 py-2 bg-[#01434e] hover:bg-[#0d5b66] shadow-md text-white rounded-lg transition-all duration-300 font-medium active:scale-95 flex items-center gap-2 ${isSubmittingRecord ? 'opacity-60 cursor-not-allowed' : ''}`}
               >
                 <Check size={18} />
                 {isSubmittingRecord ? (language === "vi" ? "Đang lưu..." : "Saving...") : t.save}

@@ -766,7 +766,7 @@ export default function FinanceManagementView({
                         <PieChart>
                           <Pie data={spendingByCategory} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={55} outerRadius={88} paddingAngle={2}>
                             {spendingByCategory.map((entry, index) => (
-                              <Cell key={entry.name} fill={["#4f46e5", "#e11d48", "#0891b2", "#d97706", "#059669", "#7c3aed"][index % 6]} />
+                              <Cell key={entry.name} fill={["#4f46e5", "#e11d48", "#0891b2", "#D7B247", "#059669", "#7c3aed"][index % 6]} />
                             ))}
                           </Pie>
                           <Tooltip formatter={(value) => formatMoney(Number(value) || 0)} />

@@ -20,6 +20,7 @@ import { numberToWords } from '../../utils/numberToWords';
 import DepartmentPermissionsTable from './DepartmentPermissionsTable';
 import { DEFAULT_DEPARTMENT_PERMISSIONS, PERMISSION_KEYS } from './departmentPermissions';
 import { getFilteredPracticeAreas, PRACTICE_AREAS, ROLE_NAMES } from './personnelConfig';
+import { fetchApi } from '../../utils/api';
 
 export interface UsersManagementUser {
   id: number;
@@ -568,10 +569,20 @@ export default function UsersManagementTab({
             </div>
             <div className="flex gap-2">
               <button
-                onClick={() => {
-                  if (window.confirm('Bạn có chắc chắn muốn khôi phục ma trận quyền về mặc định không?')) {
-                    setDepartmentPermissions(DEFAULT_DEPARTMENT_PERMISSIONS);
-                    localStorage.setItem('dept_permissions', JSON.stringify(DEFAULT_DEPARTMENT_PERMISSIONS));
+                onClick={async () => {
+                  if (!window.confirm('Bạn có chắc chắn muốn khôi phục ma trận quyền về mặc định không?')) return;
+                  try {
+                    const response = await fetchApi('/api/department-permissions', {
+                      method: 'PUT',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ permissions: DEFAULT_DEPARTMENT_PERMISSIONS }),
+                    });
+                    const payload = await response.json().catch(() => null);
+                    if (!response.ok || !payload?.success) throw new Error(payload?.error || 'Không thể khôi phục ma trận phân quyền.');
+                    setDepartmentPermissions(payload.permissions);
+                    localStorage.setItem('dept_permissions', JSON.stringify(payload.permissions));
+                  } catch (error: any) {
+                    alert(error?.message || 'Không thể khôi phục ma trận phân quyền.');
                   }
                 }}
                 className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors font-medium cursor-pointer"
@@ -579,9 +590,21 @@ export default function UsersManagementTab({
                 Khôi phục mặc định
               </button>
               <button
-                onClick={() => {
-                  localStorage.setItem('dept_permissions', JSON.stringify(departmentPermissions));
-                  alert('Đã lưu cấu hình ma trận phân quyền phòng ban thành công!');
+                onClick={async () => {
+                  try {
+                    const response = await fetchApi('/api/department-permissions', {
+                      method: 'PUT',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ permissions: departmentPermissions }),
+                    });
+                    const payload = await response.json().catch(() => null);
+                    if (!response.ok || !payload?.success) throw new Error(payload?.error || 'Không thể lưu ma trận phân quyền phòng ban.');
+                    localStorage.setItem('dept_permissions', JSON.stringify(payload.permissions));
+                    setDepartmentPermissions(payload.permissions);
+                    alert('Đã lưu cấu hình ma trận phân quyền phòng ban thành công!');
+                  } catch (error: any) {
+                    alert(error?.message || 'Không thể lưu ma trận phân quyền phòng ban.');
+                  }
                 }}
                 className="px-4 py-2 text-sm bg-[var(--color-primary)] text-white rounded-lg hover:bg-[var(--color-primary-light)] transition-colors font-semibold cursor-pointer flex items-center gap-1.5 shadow-sm"
               >
@@ -620,7 +643,7 @@ export default function UsersManagementTab({
           </div>
 
           <p className="text-xs text-gray-400 italic text-right mt-2">
-            * Cấu hình ma trận được áp dụng ngay lập tức cho các phân hệ ERP tương ứng của nhân sự sau khi lưu.
+            * Cấu hình ma trận được lưu trên backend; các phân hệ ERP tiếp tục sử dụng dữ liệu hồ sơ và quyền theo vai trò hiện có.
           </p>
         </div>
       ) : (

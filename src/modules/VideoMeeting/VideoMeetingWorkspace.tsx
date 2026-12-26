@@ -180,7 +180,7 @@ export default function VideoMeetingWorkspace({
                         LiveKit WebRTC • Kết nối media TLS/SRTP
                       </div>
                       <h2 className={`text-2xl sm:text-3xl font-bold font-serif tracking-tight ${videoMeetingTheme === "dark" ? "text-white" : "text-slate-900"}`}>
-                        Trung Tâm Họp Trực Tuyến & Tư Vấn Pháp Lý
+                        Trung tâm Họp trực tuyến
                       </h2>
                       <p className={`text-xs sm:text-sm leading-relaxed ${videoMeetingTheme === "dark" ? "text-slate-300" : "text-slate-600"}`}>
                         Kết nối audio/video nhiều người bằng LiveKit và link mời có thời hạn. Ghi hình server và biên bản AI chỉ khả dụng khi được cấu hình riêng.
