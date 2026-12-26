@@ -6,8 +6,10 @@ import {
   RefreshCw,
   Rocket,
   Save,
+  Download,
 } from "lucide-react";
 import { fetchApi } from "../utils/api";
+import { summarizeReleaseNotes } from "../modules/system/releaseManagement";
 
 interface ReleaseEntry {
   tagName: string;
@@ -261,7 +263,7 @@ export default function AdminReleaseManager() {
     <section className="space-y-6" aria-labelledby="admin-release-title">
       <header className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
         <div className="flex items-center gap-3">
-          <div className="rounded-xl bg-indigo-50 p-3 text-indigo-700"><History size={22} /></div>
+          <div className="rounded-xl bg-[#e7f2f1] p-3 text-[#01434e]"><History size={22} /></div>
           <div>
             <h2 id="admin-release-title" className="text-xl font-bold text-slate-900">Phiên bản & cập nhật</h2>
             <p className="text-sm text-slate-500">Quản lý bản phát hành, đề xuất tính năng và triển khai có phê duyệt.</p>
@@ -288,7 +290,7 @@ export default function AdminReleaseManager() {
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Bản phát hành ổn định mới nhất</p>
           <p className="mt-2 text-2xl font-bold text-slate-900">{data?.latestRelease?.tagName || "Chưa có release"}</p>
-          {data?.updateAvailable && <p className="mt-1 text-sm font-semibold text-indigo-700">Có phiên bản mới hơn.</p>}
+          {data?.updateAvailable && <p className="mt-1 text-sm font-semibold text-[var(--color-primary)]">Có phiên bản mới hơn.</p>}
         </div>
       </div>
 
@@ -314,22 +316,22 @@ export default function AdminReleaseManager() {
             <input required maxLength={200} value={releaseName} onChange={(event) => setReleaseName(event.target.value)} className={inputClassName} />
           </label>
           <label className="block space-y-1 text-sm font-semibold text-slate-700">
-            Ghi chú tính năng
-            <textarea maxLength={20000} rows={5} value={releaseBody} onChange={(event) => setReleaseBody(event.target.value)} className={inputClassName} />
+            Mô tả thay đổi ngắn gọn
+            <textarea required={!draft} maxLength={20000} rows={5} value={releaseBody} onChange={(event) => setReleaseBody(event.target.value)} placeholder="Nêu thay đổi nổi bật trong 1–3 dòng; có thể bổ sung chi tiết bên dưới." className={inputClassName} />
           </label>
           <div className="flex flex-wrap gap-5 text-sm text-slate-700">
             <label className="inline-flex items-center gap-2"><input type="checkbox" checked={draft} onChange={(event) => setDraft(event.target.checked)} /> Bản nháp</label>
             <label className="inline-flex items-center gap-2"><input type="checkbox" checked={prerelease} onChange={(event) => setPrerelease(event.target.checked)} /> Bản thử nghiệm</label>
           </div>
           <div className="flex gap-2">
-            <button type="submit" disabled={busy} className="inline-flex items-center gap-2 rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-800 disabled:opacity-50">
+            <button type="submit" disabled={busy} className="inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 py-2.5 text-sm font-bold text-white hover:bg-[var(--color-primary-light)] disabled:opacity-50">
               <Save size={15} /> {editingTag ? "Lưu thay đổi" : "Tạo release"}
             </button>
             {editingTag && <button type="button" onClick={clearReleaseForm} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700">Hủy sửa</button>}
           </div>
         </form>
 
-        <section className="space-y-4 rounded-xl border border-indigo-200 bg-indigo-50/60 p-5" aria-labelledby="deploy-title">
+        <section className="space-y-4 rounded-xl border border-[#bcd9d6] bg-[#f7fbfa] p-5" aria-labelledby="deploy-title">
           <div>
             <h3 id="deploy-title" className="flex items-center gap-2 font-bold text-slate-900"><Rocket size={18} /> Triển khai phiên bản</h3>
             <p className="mt-2 text-sm leading-relaxed text-slate-700">Chỉ gửi yêu cầu đến GitHub Actions. Lệnh deploy chạy trong workflow được bảo vệ; ứng dụng không chạy lệnh hệ thống trực tiếp.</p>
@@ -346,19 +348,19 @@ export default function AdminReleaseManager() {
               Image digest (SHA-256)
               <input required pattern="sha256:[0-9a-f]{64}" value={imageDigest} onChange={(event) => setImageDigest(event.target.value)} placeholder={`sha256:${"a".repeat(64)}`} className={inputClassName} />
             </label>
-            <button type="submit" disabled={busy} className="rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-800 disabled:opacity-50">Gửi yêu cầu triển khai</button>
+            <button type="submit" disabled={busy} className="rounded-lg bg-[var(--color-primary)] px-4 py-2.5 text-sm font-bold text-white hover:bg-[var(--color-primary-light)] disabled:opacity-50">Gửi yêu cầu triển khai</button>
           </form>
           {workflowError && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{workflowError}</p>}
-          {data?.deploymentWorkflowUrl && <a href={data.deploymentWorkflowUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-800 underline">Mở GitHub Actions <ExternalLink size={14} /></a>}
+          {data?.deploymentWorkflowUrl && <a href={data.deploymentWorkflowUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm font-semibold text-[var(--color-primary)] underline">Mở GitHub Actions <ExternalLink size={14} /></a>}
           <div>
             <h4 className="mb-2 text-sm font-bold text-slate-800">Các lần chạy gần đây</h4>
             {runs.length === 0
               ? <p className="text-sm text-slate-600">{loading ? "Đang tải trạng thái…" : "Chưa có dữ liệu workflow."}</p>
               : <ul className="space-y-2">
                 {runs.map((run) => (
-                  <li key={run.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-100 bg-white p-3 text-sm">
+                  <li key={run.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#d9e5e3] bg-white p-3 text-sm">
                     <span><strong>{run.title}</strong><span className="ml-2 text-slate-600">{run.status}{run.conclusion ? ` · ${run.conclusion}` : ""}</span><span className="block text-xs text-slate-500">{new Date(run.createdAt).toLocaleString()}</span></span>
-                    <a href={run.htmlUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-indigo-700 hover:underline">Chi tiết <ExternalLink size={13} /></a>
+                    <a href={run.htmlUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-[var(--color-primary)] hover:underline">Chi tiết <ExternalLink size={13} /></a>
                   </li>
                 ))}
               </ul>}
@@ -388,7 +390,7 @@ export default function AdminReleaseManager() {
             Mô tả
             <textarea required maxLength={5000} rows={3} value={featureDescription} onChange={(event) => setFeatureDescription(event.target.value)} className={inputClassName} />
           </label>
-          <div><button type="submit" disabled={busy} className="inline-flex items-center gap-2 rounded-lg bg-indigo-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-800 disabled:opacity-50"><Plus size={16} /> Thêm đề xuất</button></div>
+          <div><button type="submit" disabled={busy} className="inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 py-2.5 text-sm font-bold text-white hover:bg-[var(--color-primary-light)] disabled:opacity-50"><Plus size={16} /> Thêm đề xuất</button></div>
         </form>
 
         {requests.length === 0
@@ -431,12 +433,23 @@ export default function AdminReleaseManager() {
               <article key={release.tagName} className="rounded-xl border border-slate-200 bg-white p-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <h4 className="font-bold text-slate-900">{release.name || release.tagName}</h4>
-                  <span className="text-sm font-semibold text-indigo-700">{release.tagName}{release.draft ? " · bản nháp" : ""}{release.prerelease ? " · thử nghiệm" : ""}</span>
+                  <span className="text-sm font-semibold text-[var(--color-primary)]">{release.tagName}{release.draft ? " · bản nháp" : ""}{release.prerelease ? " · thử nghiệm" : ""}</span>
                 </div>
                 <p className="mt-1 text-xs text-slate-500">{release.publishedAt ? new Date(release.publishedAt).toLocaleString() : "Chưa có ngày phát hành"}</p>
-                {release.body && <pre className="mt-3 whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-slate-700">{release.body}</pre>}
+                <p className="mt-3 text-sm leading-relaxed text-slate-700">
+                  {summarizeReleaseNotes(release.body) || "Chưa có mô tả thay đổi."}
+                </p>
+                {release.body && (
+                  <details className="mt-2">
+                    <summary className="cursor-pointer text-sm font-semibold text-slate-600">Xem ghi chú chi tiết</summary>
+                    <pre className="mt-2 whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-slate-700">{release.body}</pre>
+                  </details>
+                )}
                 <div className="mt-3 flex flex-wrap gap-4">
-                  <a href={release.htmlUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm font-semibold text-indigo-700 hover:underline">Xem trên GitHub <ExternalLink size={14} /></a>
+                  <a href={release.htmlUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm font-semibold text-[var(--color-primary)] hover:underline">
+                    <Download size={14} /> Tải bản {release.tagName}
+                  </a>
+                  <a href={release.htmlUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm font-semibold text-[var(--color-primary)] hover:underline">Xem trên GitHub <ExternalLink size={14} /></a>
                   <button type="button" onClick={() => editRelease(release)} className="text-sm font-semibold text-slate-700 hover:underline">Sửa release</button>
                 </div>
               </article>

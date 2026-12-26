@@ -80,6 +80,7 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
   const [selectedReceipt, setSelectedReceipt] = useState<any>(null);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [paymentSimulationEnabled, setPaymentSimulationEnabled] = useState(false);
 
   const [previewReceipt, setPreviewReceipt] = useState<any>(null);
   
@@ -249,6 +250,15 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
   };
 
   useEffect(() => {
+    void fetchApi("/api/payment/simulation-status")
+      .then(async response => {
+        const payload = await response.json().catch(() => null);
+        setPaymentSimulationEnabled(response.ok && payload?.success === true && payload.enabled === true);
+      })
+      .catch(() => setPaymentSimulationEnabled(false));
+  }, []);
+
+  useEffect(() => {
     loadDashboard();
     // Refresh every 30 seconds
     const interval = setInterval(() => {
@@ -271,7 +281,7 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
       const res = await rawRes.json();
 
       if (res && res.success) {
-        setNotice(`🎉 KHỚP LỆNH THÀNH CÔNG: Money received for ${paymentRef}. Receipt generated: ${res.receiptCode}`);
+        setNotice(`🧪 KHỚP LỆNH MÔ PHỎNG: Đã ghi nhận giao dịch thử cho ${paymentRef}. Phiếu thử: ${res.receiptCode}`);
         await loadDashboard();
       } else {
         alert(res?.error || "Không thể thực hiện khớp lệnh thanh toán");
@@ -508,14 +518,14 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
                         </div>
                       </div>
 
-                      <button
+                      {paymentSimulationEnabled && <button
                         disabled={!debtCase.caseCode || simulatingRef === `${debtCase.caseCode}-DP01`}
                         onClick={() => handleSimulateTransfer(`${debtCase.caseCode}-DP01`, Math.round(debtCase.remaining * 0.3))}
                         className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition"
                       >
                         <Zap size={14} />
-                        {simulatingRef === `${debtCase.caseCode}-DP01` ? "Đang xử lý..." : "Giả lập Chuyển tiền VietQR"}
-                      </button>
+                        {simulatingRef === `${debtCase.caseCode}-DP01` ? "Đang thử nghiệm..." : "Sandbox thanh toán VietQR"}
+                      </button>}
                     </div>
                   </div>
                 ))
@@ -559,7 +569,7 @@ export const PaymentCenterView: React.FC<PaymentCenterViewProps> = ({
               ))
             ) : (
               <div className="p-8 text-center text-slate-500 text-sm">
-                Chưa có giao dịch ngân hàng mới. Thử sử dụng nút "Giả lập Chuyển tiền VietQR" để phát sinh giao dịch thử nghiệm!
+                Chưa có giao dịch ngân hàng được ghi nhận. Giao dịch thật chỉ xuất hiện sau webhook hoặc đối chiếu bank hợp lệ.
               </div>
             )}
           </div>

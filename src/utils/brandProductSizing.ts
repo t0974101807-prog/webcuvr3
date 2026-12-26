@@ -1,5 +1,17 @@
-import type { BrandProductRecord, BrandProductSizePreset, BrandProductSizeUnit } from "./brandIdentity";
+import type { BrandProductRecord, BrandProductSizePreset, BrandProductSizeUnit } from "./brandTypes";
 import type { BrandProductTemplate } from "./brandProducts";
+
+import {
+  isBrandProductSizePreset,
+  isBrandProductSizeUnit,
+  isValidCustomBrandProductSize,
+} from "./brandTypes";
+
+export {
+  isBrandProductSizePreset,
+  isBrandProductSizeUnit,
+  isValidCustomBrandProductSize,
+} from "./brandTypes";
 
 export const BRAND_PRODUCT_SIZE_UNITS: BrandProductSizeUnit[] = ["px", "mm", "cm", "m"];
 export const BRAND_PRODUCT_SIZE_PRESETS: BrandProductSizePreset[] = ["A0", "A1", "A2", "A3", "A4", "A5"];
@@ -27,23 +39,10 @@ const UNIT_TO_MM: Record<BrandProductSizeUnit, number> = {
   m: 1000,
 };
 
-export function isBrandProductSizeUnit(value: unknown): value is BrandProductSizeUnit {
-  return typeof value === "string" && BRAND_PRODUCT_SIZE_UNITS.includes(value as BrandProductSizeUnit);
-}
-
-export function isBrandProductSizePreset(value: unknown): value is BrandProductSizePreset {
-  return typeof value === "string" && (value === "template" || value === "custom" || BRAND_PRODUCT_SIZE_PRESETS.includes(value as BrandProductSizePreset));
-}
-
 export function isValidBrandProductSizeDimension(value: number, unit: BrandProductSizeUnit) {
   return Number.isFinite(value) && value > 0 && value <= MAX_CUSTOM_DIMENSION[unit];
 }
 
-export function isValidCustomBrandProductSize(width: number, height: number, unit: BrandProductSizeUnit) {
-  return isValidBrandProductSizeDimension(width, unit)
-    && isValidBrandProductSizeDimension(height, unit)
-    && (unit !== "px" || width * height <= 12_000_000);
-}
 
 export function convertBrandProductDimensions(
   width: number,

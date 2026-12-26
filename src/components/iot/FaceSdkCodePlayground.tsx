@@ -110,14 +110,14 @@ export function FaceSdkCodePlayground({
   return (
     <section
       aria-labelledby="face-sdk-playground-heading"
-      className="bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-xl space-y-4"
+      className="bg-white border border-[#d6e7e5] p-5 rounded-2xl shadow-sm space-y-4"
     >
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-800 pb-3">
-        <h4 id="face-sdk-playground-heading" className="font-bold text-white text-sm flex items-center gap-2">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-[#d6e7e5] pb-3">
+        <h4 id="face-sdk-playground-heading" className="font-bold text-[#123447] text-sm flex items-center gap-2">
           <Code aria-hidden="true" className="w-4 h-4 text-indigo-300" />
           Faceplugin SDK Code Playground
         </h4>
-        <div role="group" aria-label="Ngôn ngữ ví dụ FaceID" className="flex bg-slate-950 p-0.5 rounded-lg border border-slate-700 text-[10px] font-bold">
+        <div role="group" aria-label="Ngôn ngữ ví dụ FaceID" className="flex bg-[#edf7f5] p-0.5 rounded-lg border border-[#d6e7e5] text-[10px] font-bold">
           {languages.map((option) => (
             <button
               key={option}
@@ -125,7 +125,7 @@ export function FaceSdkCodePlayground({
               aria-pressed={language === option}
               onClick={() => onLanguageChange(option)}
               className={`px-2 py-1 rounded transition uppercase focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
-                language === option ? "bg-indigo-600 text-white" : "text-slate-300 hover:text-white"
+                language === option ? "bg-indigo-600 text-white" : "text-slate-600 hover:text-[#123447]"
               }`}
             >
               {option === "kotlin" ? "Android" : option}
@@ -134,12 +134,12 @@ export function FaceSdkCodePlayground({
         </div>
       </div>
 
-      <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-700 font-mono text-[10px] text-slate-200 leading-relaxed overflow-x-auto relative group">
+      <div className="bg-[#f7fbfa] p-3.5 rounded-xl border border-[#d6e7e5] font-mono text-[10px] text-[#123447] leading-relaxed overflow-x-auto relative group">
         <button
           type="button"
           onClick={() => void copyCode()}
           aria-label="Copy FaceID SDK example"
-          className="absolute top-2 right-2 inline-flex items-center gap-1.5 px-2 py-1.5 bg-slate-900 hover:bg-indigo-600 text-slate-200 hover:text-white rounded-lg border border-slate-700 transition shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+          className="absolute top-2 right-2 inline-flex items-center gap-1.5 px-2 py-1.5 bg-white hover:bg-indigo-600 text-slate-700 hover:text-white rounded-lg border border-[#d6e7e5] transition shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           title="Sao chép mã"
         >
           {copyMessage.startsWith("Đã") ? (

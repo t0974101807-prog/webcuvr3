@@ -31,12 +31,28 @@ export default function ERPRecordStatusBar({
             className={[
               "px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-all duration-300 active:scale-95",
               activeTab === tab
-                ? tab === "overdue"
-                  ? "bg-red-600 text-white shadow-sm"
-                  : "bg-gradient-to-r from-[#8b5cf6] via-[#d946ef] to-[#9333ea] bg-[length:200%_200%] animate-gradient shadow-md hover:opacity-90 tracking-wide text-white shadow-sm"
+                ? tab === "all"
+                  ? "border border-teal-700 bg-teal-700 text-white shadow-sm"
+                  : tab === "Tiếp nhận"
+                    ? "border border-sky-700 bg-sky-700 text-white shadow-sm"
+                    : tab === "Chờ tài liệu"
+                      ? "border border-amber-700 bg-amber-700 text-white shadow-sm"
+                      : tab === "Đang xử lý"
+                        ? "border border-slate-700 bg-slate-700 text-white shadow-sm"
+                        : tab === "Hoàn thành"
+                          ? "border border-emerald-700 bg-emerald-700 text-white shadow-sm"
+                          : "border border-rose-700 bg-rose-700 text-white shadow-sm"
                 : tab === "overdue"
-                  ? "bg-white text-red-600 border border-red-200 transition-all duration-300 hover:bg-red-50"
-                  : "bg-white text-gray-600 border border-gray-200 transition-all duration-300 hover:bg-gray-50",
+                  ? "bg-white text-[#b91c1c] border border-red-200 transition-all duration-300 hover:bg-red-50"
+                  : tab === "Tiếp nhận"
+                    ? "bg-white text-[#1d4ed8] border border-blue-200 transition-all duration-300 hover:bg-blue-50"
+                    : tab === "Chờ tài liệu"
+                      ? "bg-white text-[#b45309] border border-amber-200 transition-all duration-300 hover:bg-amber-50"
+                      : tab === "Đang xử lý"
+                        ? "bg-white text-[#1d4ed8] border border-blue-200 transition-all duration-300 hover:bg-blue-50"
+                        : tab === "Hoàn thành"
+                          ? "bg-white text-[#047857] border border-emerald-200 transition-all duration-300 hover:bg-emerald-50"
+                          : "bg-white text-[#374151] border border-gray-200 transition-all duration-300 hover:bg-gray-50",
             ].join(" ")}
           >
             {tab === "all"
@@ -56,7 +72,7 @@ export default function ERPRecordStatusBar({
           <select
             value={itemsPerPage}
             onChange={(e) => setItemsPerPage(Number(e.target.value))}
-            className="border border-gray-200 rounded-lg px-2 py-1 bg-white focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
           >
             <option value={10}>10</option>
             <option value={20}>20</option>

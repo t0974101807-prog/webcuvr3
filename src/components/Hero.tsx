@@ -140,10 +140,10 @@ export default function Hero() {
           
           <motion.h1 
             variants={headlineVariants}
-            className="mx-auto max-w-5xl text-4xl sm:text-5xl md:text-7xl lg:text-[6.2rem] font-serif font-bold text-white mb-5 sm:mb-6 md:mb-8 leading-[0.94] tracking-[-0.05em] drop-shadow-[0_12px_30px_rgba(0,0,0,0.3)]"
+            className="mx-auto max-w-5xl text-4xl sm:text-5xl md:text-7xl lg:text-[6.2rem] font-serif font-bold text-white mb-5 sm:mb-6 md:mb-8 leading-[0.94] tracking-[0] drop-shadow-[0_12px_30px_rgba(0,0,0,0.3)]"
           >
             {title1} <br />
-            <span className="text-[var(--color-accent)] drop-shadow-[0_12px_18px_rgba(200,155,47,0.28)]">
+            <span className="text-[var(--color-hero-gold)] drop-shadow-[0_12px_18px_rgba(215,178,71,0.28)]">
               {title2}
             </span>
           </motion.h1>
@@ -163,7 +163,7 @@ export default function Hero() {
               to="contact"
               smooth={true}
               duration={700}
-              className="group relative w-full sm:w-auto px-8 py-3 sm:px-10 sm:py-4 bg-[var(--color-accent)] active:scale-95 text-white font-semibold rounded-full overflow-hidden shadow-[0_16px_24px_rgba(200,155,47,0.28)] hover:shadow-[0_18px_28px_rgba(200,155,47,0.38)] transition-all cursor-pointer text-center"
+              className="group relative w-full sm:w-auto px-8 py-3 sm:px-10 sm:py-4 bg-[var(--color-accent)] active:scale-95 text-[var(--color-primary)] font-semibold rounded-full overflow-hidden shadow-[0_16px_24px_rgba(200,155,47,0.28)] hover:shadow-[0_18px_28px_rgba(200,155,47,0.38)] transition-all cursor-pointer text-center"
             >
               <span className="relative z-10 tracking-[0.2em] text-[10px] sm:text-xs uppercase">{t('hero.contact_btn', "Liên hệ ngay")}</span>
               <div className="absolute inset-0 bg-white/20 transform -translate-x-full group-hover:translate-x-0 transition-transform duration-500 ease-out"></div>

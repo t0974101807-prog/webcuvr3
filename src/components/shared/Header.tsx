@@ -30,10 +30,10 @@ export const Header: React.FC<HeaderProps> = ({
   language,
 }) => {
   return (
-    <div className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm flex min-w-0 flex-col gap-4 md:flex-row md:flex-wrap md:items-center md:justify-between">
+    <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm flex min-w-0 flex-col gap-4 md:flex-row md:flex-wrap md:items-center md:justify-between">
       <div className="flex min-w-[220px] flex-1 items-start gap-3">
         {IconComponent && (
-          <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700/50 text-[var(--color-primary)] dark:text-[var(--color-accent)] shrink-0 mt-0.5">
+          <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-100 dark:border-slate-700/50 text-[var(--color-primary)] dark:text-[var(--color-accent)] dark:text-[#F2D27A] shrink-0 mt-0.5">
             <IconComponent size={20} />
           </div>
         )}
@@ -66,7 +66,7 @@ export const Header: React.FC<HeaderProps> = ({
                 key={index}
                 onClick={act.onClick}
                 className={cn(
-                  "flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition shadow-xs cursor-pointer",
+                  "flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition shadow-xs cursor-pointer",
                   isPrimary && "bg-[var(--color-primary)] hover:bg-[var(--color-primary-light)] text-white dark:bg-[var(--color-accent)] dark:hover:bg-[var(--color-accent-hover)] dark:text-slate-950",
                   isSecondary && "bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-700 dark:text-slate-200",
                   isSuccess && "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20 dark:hover:bg-emerald-500/20",

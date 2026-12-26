@@ -62,6 +62,8 @@ import meetingRoutes from "./modules/VideoMeeting/meeting.routes";
 import { startMeetingAppointmentScheduler } from "./modules/VideoMeeting/meetingAppointmentScheduler";
 import documentRegistryRoutes from "./modules/document_registry/documentRegistry.routes";
 import reportsRoutes from "./modules/reports/report.routes";
+import licensingRoutes from "./modules/licensing/licensing.routes";
+import { hasActiveLicenseToken, requireDesktopLicense } from "./modules/licensing/licensing.service";
 import { setPaymentSocketServer } from "./modules/payment/payment.socket";
 import { TrashService } from "./services/trash.service";
 import { domainRecordEvents } from "./domain/events/domainRecordEvents";
@@ -109,6 +111,17 @@ io.use((socket, next) => {
   const origin = socket.handshake.headers.origin;
   if (!isAllowedCorsOrigin(origin, config.CORS_ORIGINS, allowLocalhostCorsAliases)) {
     return next(new Error("Socket origin is not allowed"));
+  }
+
+  if (
+    socket.handshake.auth?.appPlatform === "tauri"
+    && !hasActiveLicenseToken(
+      socket.handshake.auth?.licenseToken,
+      Date.now(),
+      socket.handshake.auth?.installationId,
+    )
+  ) {
+    return next(new Error("APP_LICENSE_REQUIRED"));
   }
 
   const socketRequest = socket.request as any;
@@ -426,6 +439,7 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
+app.use("/api", requireDesktopLicense);
 app.use("/api", activityLogMiddleware);
 
 app.get("/api/test", (req, res) => res.json({ test: "ok" }));
@@ -439,6 +453,7 @@ app.post("/api/logs", (req, res) => {
 });
 
 /* ROUTES */
+app.use("/api/licensing", licensingRoutes);
 app.use("/api/ai/hermes", hermesRoutes);
 app.use("/api/ai/framework-agents", frameworkAgentsRoutes);
 app.use("/api/ai", aiRoutes);

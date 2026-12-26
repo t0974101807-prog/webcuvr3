@@ -4,9 +4,12 @@ import {
   cmykToHex,
   archiveBrandLogo,
   DEFAULT_BRAND_IDENTITY,
+  BRAND_GOLD_COLORS,
+  DEFAULT_BRAND_GOLD_ASSIGNMENTS,
   hexToCmyk,
   hexToRgb,
   normalizeBrandIdentity,
+  normalizeBrandGoldAssignments,
   normalizeBrandLogoUrl,
   restoreBrandLogo,
   rgbToHex
@@ -18,7 +21,17 @@ test("uses the official logo asset as the default brand mark", () => {
 
 test("uses the brand guide's core colors, typography, and business card guidance", () => {
   assert.equal(DEFAULT_BRAND_IDENTITY.primaryColor, "#013238");
-  assert.equal(DEFAULT_BRAND_IDENTITY.accentColor, "#C5A059");
+  assert.equal(DEFAULT_BRAND_IDENTITY.accentColor, "#D7B247");
+  assert.deepEqual(DEFAULT_BRAND_GOLD_ASSIGNMENTS, {
+    website: "bright",
+    application: "bright",
+    collateral: "bright",
+    status: "bright"
+  });
+  assert.deepEqual(
+    DEFAULT_BRAND_IDENTITY.colorPalette.filter(color => color.id.startsWith("gold-")).map(color => color.hex),
+    ["#C5A059", "#D7B247"]
+  );
   assert.equal(DEFAULT_BRAND_IDENTITY.darkColor, "#2D2926");
   assert.equal(DEFAULT_BRAND_IDENTITY.headingFont, "Playfair Display");
   assert.equal(DEFAULT_BRAND_IDENTITY.bodyFont, "Be Vietnam Pro");
@@ -45,6 +58,23 @@ test("accepts the official raster logo and migrates the legacy default", () => {
   assert.equal(
     normalizeBrandIdentity({ logoUrl: "/brand/anh-duong-logo-official.jpg" }).logoUrl,
     "/brand/anh-duong-mark-official.png"
+  );
+});
+
+test("preserves authenticated private-upload logo URLs after settings reload", () => {
+  const uploadedLogo = "/api/secure-files/private-123e4567-e89b-12d3-a456-426614174000.png?token=eyJhbGciOiJIUzI1NiJ9.signature";
+  assert.equal(normalizeBrandLogoUrl(uploadedLogo), uploadedLogo);
+  assert.equal(
+    normalizeBrandLogoUrl(`http://127.0.0.1:17863${uploadedLogo}`),
+    `http://127.0.0.1:17863${uploadedLogo}`
+  );
+  assert.equal(
+    normalizeBrandLogoUrl("/api/secure-files/private-123e4567-e89b-12d3-a456-426614174000.png"),
+    DEFAULT_BRAND_IDENTITY.logoUrl
+  );
+  assert.equal(
+    normalizeBrandLogoUrl(`http://example.com${uploadedLogo}`),
+    DEFAULT_BRAND_IDENTITY.logoUrl
   );
 });
 
@@ -119,13 +149,35 @@ test("supports editable custom brand colors and RGB/CMYK conversion", () => {
     ]
   });
 
+  test("normalizes independently selected gold colors and uses bright gold for legacy settings", () => {
+    const identity = normalizeBrandIdentity({
+      goldAssignments: {
+        website: "heritage",
+        application: "bright",
+        collateral: "heritage",
+        status: "unknown"
+      }
+    });
+
+    assert.deepEqual(identity.goldAssignments, {
+      website: "heritage",
+      application: "bright",
+      collateral: "heritage",
+      status: "bright"
+    });
+    assert.equal(identity.accentColor, BRAND_GOLD_COLORS.heritage.hex);
+    assert.equal(identity.colorPalette.find(color => color.id === "gold-bright")?.hex, "#D7B247");
+    assert.equal(identity.colorPalette.find(color => color.id === "gold-heritage")?.hex, "#C5A059");
+    assert.deepEqual(normalizeBrandGoldAssignments(undefined), DEFAULT_BRAND_GOLD_ASSIGNMENTS);
+  });
+
   assert.equal(identity.colorPalette.find(color => color.id === "custom-coral")?.hex, "#E65A4F");
   assert.deepEqual(hexToRgb("#01434E"), { r: 1, g: 67, b: 78 });
   assert.equal(rgbToHex({ r: 1, g: 67, b: 78 }), "#01434E");
 
-  const cmyk = hexToCmyk("#C89F3C");
+  const cmyk = hexToCmyk("#C5A059");
   const roundTrip = hexToRgb(cmykToHex(cmyk));
-  const original = hexToRgb("#C89F3C");
+  const original = hexToRgb("#C5A059");
   assert.ok(Math.abs(roundTrip.r - original.r) <= 2);
   assert.ok(Math.abs(roundTrip.g - original.g) <= 2);
   assert.ok(Math.abs(roundTrip.b - original.b) <= 2);

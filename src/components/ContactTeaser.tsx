@@ -268,7 +268,7 @@ export default function ContactTeaser() {
   };
 
   return (
-    <section id="contact" className="py-16 md:py-24 bg-[#FAF9F6] relative overflow-hidden scroll-mt-20">
+    <section id="contact" className="py-16 md:py-24 bg-[#FAF9F6] dark:bg-[#0A0E17] dark:text-slate-100 relative overflow-hidden scroll-mt-20 transition-colors duration-300">
       {/* Scroll anchor for network links */}
       <div id="network" className="absolute top-0 left-0" />
 
@@ -280,13 +280,13 @@ export default function ContactTeaser() {
         
         {/* Section Header */}
         <div className="text-center max-w-3xl mx-auto mb-16">
-          <h2 className="text-[var(--color-accent)] font-semibold uppercase tracking-[0.25em] mb-4 text-xs sm:text-sm">
+          <h2 className="text-[var(--color-accent)] dark:text-[#F2D27A] font-semibold uppercase tracking-[0.25em] mb-4 text-xs sm:text-sm">
             Hệ thống chi nhánh & Liên hệ
           </h2>
-          <h3 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-[var(--color-text-dark)] mb-6 leading-tight">
+          <h3 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-[var(--color-text-dark)] dark:text-slate-100 mb-6 leading-tight">
             Kết Nối Nhanh Với Luật Sư
           </h3>
-          <p className="text-base sm:text-lg text-gray-600 leading-relaxed">
+          <p className="text-base sm:text-lg text-gray-600 dark:text-slate-300 leading-relaxed">
             Chọn chi nhánh gần nhất để xem bản đồ chỉ đường chi tiết hoặc điền thông tin đăng ký tư vấn nhanh trực tuyến bên dưới.
           </p>
         </div>
@@ -299,7 +299,7 @@ export default function ContactTeaser() {
             </div>
             <div>
               <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">Tổng đài tư vấn miễn phí</span>
-              <a href={`tel:${settings.hotline_consult.replace(/\s+/g, '')}`} className="text-lg font-bold text-[var(--color-primary)] hover:text-[var(--color-accent)] transition-colors">{settings.hotline_consult}</a>
+              <a href={`tel:${settings.hotline_consult.replace(/\s+/g, '')}`} className="text-lg font-bold text-[var(--color-primary)] hover:text-[var(--color-accent)] dark:text-[#F2D27A] transition-colors">{settings.hotline_consult}</a>
             </div>
           </div>
 
@@ -328,7 +328,7 @@ export default function ContactTeaser() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch max-w-6xl mx-auto">
           
           {/* LEFT: Interactive Map & Branch Selector */}
-          <div className="lg:col-span-7 bg-white rounded-3xl p-6 sm:p-8 shadow-md border border-slate-100 flex flex-col justify-between">
+          <div className="lg:col-span-7 bg-white dark:bg-[#121824] rounded-3xl p-6 sm:p-8 shadow-md border border-slate-100 dark:border-slate-800 flex flex-col justify-between">
             <div className="space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-4">
                 <h4 className="font-serif font-bold text-lg sm:text-xl text-slate-800">
@@ -383,11 +383,11 @@ export default function ContactTeaser() {
                 
                 <div className="space-y-2 text-xs sm:text-sm text-slate-600 leading-relaxed">
                   <div className="flex items-start gap-2.5">
-                    <MapPin size={16} className="text-[var(--color-accent)] shrink-0 mt-0.5" />
+                    <MapPin size={16} className="text-[var(--color-accent)] dark:text-[#F2D27A] shrink-0 mt-0.5" />
                     <span>{activeBranch.address}</span>
                   </div>
                   <div className="flex items-center gap-2.5">
-                    <Phone size={14} className="text-[var(--color-accent)] shrink-0" />
+                    <Phone size={14} className="text-[var(--color-accent)] dark:text-[#F2D27A] shrink-0" />
                     <span className="font-semibold">{activeBranch.phone}</span>
                   </div>
                 </div>
@@ -402,7 +402,7 @@ export default function ContactTeaser() {
                 href={getGoogleMapsDirectionUrl(activeBranch)}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 font-bold text-[var(--color-primary)] hover:text-[var(--color-accent)] transition-colors"
+                className="inline-flex items-center gap-1.5 font-bold text-[var(--color-primary)] hover:text-[var(--color-accent)] dark:text-[#F2D27A] transition-colors"
               >
                 Chỉ đường trên Google Maps <ExternalLink size={12} />
               </a>
@@ -410,7 +410,7 @@ export default function ContactTeaser() {
           </div>
 
           {/* RIGHT: advisory Request Form */}
-          <div className="lg:col-span-5 bg-white rounded-3xl p-6 sm:p-8 shadow-md border border-slate-100 flex flex-col justify-center">
+          <div className="lg:col-span-5 bg-white dark:bg-[#121824] rounded-3xl p-6 sm:p-8 shadow-md border border-slate-100 dark:border-slate-800 flex flex-col justify-center">
             <div className="mb-6">
               <h4 className="text-lg sm:text-xl font-bold text-slate-800 mb-2">Đăng Ký Tư Vấn Nhanh</h4>
               <p className="text-slate-500 text-xs sm:text-sm">

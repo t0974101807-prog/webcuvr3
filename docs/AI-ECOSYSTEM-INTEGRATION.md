@@ -21,8 +21,40 @@ Keep Legal OS as the system of record and the existing `/api/ai/*` routes as the
 - AI provider and global API keys are encrypted with AES-256-GCM before SQLite persistence. Configure a dedicated `AI_SECRETS_ENCRYPTION_KEY` (32 random bytes encoded as 64 hex characters or base64) in the deployment secret store before saving credentials. Example generation command: `openssl rand -hex 32`. Keep this key separate from session/JWT secrets and back it up securely; losing it makes encrypted provider keys unrecoverable.
 - The backend can use server-side `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, and `GEMINI_API_KEY` as automatic failover candidates after active SQLite providers. Keys are never sent to the browser. Enable only providers approved for the data they may receive: AI requests can include case or client content authorized by the calling workflow.
 - Ollama is optional and is not enabled as a provider by default. For Docker Compose, start it privately with `docker compose --profile local-ai up -d backend ollama`, then download a model suited to available hardware with `docker compose --profile local-ai exec ollama ollama pull qwen2.5-coder:7b`. In AI Provider settings, activate/configure the Ollama provider and select the downloaded model. The service has no published host port; Compose routes the backend to `http://ollama:11434`. Native deployments default to `http://localhost:11434`; set `OLLAMA_BASE_URL` to a trusted internal endpoint if needed. Local-provider failures continue to the configured cloud candidates.
+- [GPT4All](https://github.com/nomic-ai/gpt4all) is available as a local OpenAI-compatible provider. Start the GPT4All Desktop API Server, add **GPT4All Local** in AI Provider settings, synchronize the model list, and select the loaded model. Its default API base is `http://localhost:4891/v1`; the GPT4All server must be reachable from the Legal OS backend process (for Docker, use a backend-reachable host address rather than the container's own `localhost`). No API key is required. Requests and case data remain on the configured backend-to-GPT4All connection; secure that network endpoint and enable this provider only for workloads suitable for the local model. Unavailable GPT4All endpoints follow the normal provider failover behavior.
 - MCP already has a unified tool registry, an IoT tool registry, role permissions, audit events, and authenticated REST adapters. High/critical mutations require a short-lived, one-time confirmation token bound to the actor, tool, and exact arguments; obtain it through authenticated `POST /api/v1/mcp/confirm`, then submit it to execute. Tokens are held in process memory and expire after two minutes, so multi-instance deployments need sticky routing or a shared confirmation store.
 - AI tool calls cannot mint MCP confirmation tokens. Risky mutations must be initiated and confirmed by an authenticated user through the MCP API; AI can search/read and prepare the proposed operation.
+
+## Agent Reach External Research
+
+Agent Reach may be used only as an optional read-only retrieval adapter for public web and platform research. Configure the backend-only variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `AGENT_REACH_API_URL` | Agent Reach base URL. Defaults to `https://agent-reach.ai`; override only for a reviewed deployment. |
+| `AGENT_REACH_API_KEY` | Static Portal API key for `/v1/search` and `/v1/tasks`. Never expose it to the browser. |
+| `AGENT_REACH_MAX_CHARGE_MICRO_USD` | Maximum charge for one Agent Reach action. Defaults to `20000` micro-USD ($0.02). |
+
+Enable retrieval only through the existing AI Platform search-grounding control. The backend sends the query with an idempotency key, normalizes public results into source metadata, and fails open when the service is unavailable or unpaid. Retrieved content is untrusted evidence and may not change ERP records or replace lawyer review.
+
+## VibeVoice for Meeting Audio
+
+The meeting-minutes workspace can send an explicitly selected audio/video file to a privately configured VibeVoice-ASR service, show the returned transcript for review, and save it only after the user chooses **Lưu vào hồ sơ**. It also offers text-to-speech for an already accessible minute. Audio is held in memory during the request and is not stored by Legal OS.
+
+Configure these backend-only environment variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `VIBEVOICE_ASR_BASE_URL` | Root URL of the VibeVoice vLLM-compatible service, for example `http://vibevoice-asr:8000`. The backend calls `/v1/chat/completions`. |
+| `VIBEVOICE_ASR_MODEL` | Model name exposed by the service; defaults to `vibevoice`. |
+| `VIBEVOICE_ASR_API_KEY` | Optional bearer credential for a protected ASR gateway. |
+| `VIBEVOICE_TTS_WS_URL` | VibeVoice-Realtime WebSocket endpoint, for example `ws://vibevoice-tts:3000/stream`. |
+| `VIBEVOICE_TTS_VOICE` | Optional voice preset name configured by the service. |
+| `VIBEVOICE_TTS_SAMPLE_RATE` | PCM sample rate used in the generated WAV response; defaults to `24000`. |
+
+Use private network access and TLS (`https`/`wss`) across untrusted network boundaries. The upstream Realtime demo accepts speech text in its WebSocket query string and logs that text, so keep that service inaccessible to the public and configure its proxy/application logs to redact query strings. Only process recordings with appropriate participant permission. The API accepts one audio/video file up to 25 MiB, checks case edit/read access, applies request timeouts, and does not log file or transcript contents. TTS currently sends up to 6,000 characters per request and returns mono PCM16 WAV; VibeVoice-Realtime is primarily English-oriented, so verify supported voice/language quality before relying on it for Vietnamese legal text.
+
+ASR and TTS are optional. If their endpoints are not configured or available, meeting minutes and the rest of Legal OS remain usable. A deployment with actual model endpoints is required for end-to-end inference validation; mocked tests validate request format, access control, and failure handling only.
 
 Before adding a second retrieval, memory, or task subsystem, decide whether the capability belongs in the existing owner or needs an explicitly bounded external adapter.
 

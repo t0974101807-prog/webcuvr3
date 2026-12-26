@@ -40,7 +40,7 @@ export const Timeline: React.FC<TimelineProps> = ({
             {/* Timeline node */}
             <span className="absolute -left-[31px] top-1 flex items-center justify-center w-5 h-5 rounded-full bg-white dark:bg-slate-900 border-2 border-[var(--color-primary)] dark:border-[var(--color-accent)] shadow-xs">
               {IconComponent ? (
-                <IconComponent className="w-2.5 h-2.5 text-[var(--color-primary)] dark:text-[var(--color-accent)]" />
+                <IconComponent className="w-2.5 h-2.5 text-[var(--color-primary)] dark:text-[var(--color-accent)] dark:text-[#F2D27A]" />
               ) : (
                 <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-primary)] dark:bg-[var(--color-accent)]" />
               )}
@@ -65,7 +65,7 @@ export const Timeline: React.FC<TimelineProps> = ({
 
               {(evt.badgeVi || evt.badgeEn) && (
                 <div className="mt-2.5">
-                  <span className="px-2 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wider bg-[var(--color-primary)]/10 dark:bg-[var(--color-accent)]/10 text-[var(--color-primary)] dark:text-[var(--color-accent)] border border-[var(--color-primary)]/10 dark:border-[var(--color-accent)]/10">
+                  <span className="px-2 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wider bg-[var(--color-primary)]/10 dark:bg-[var(--color-accent)]/10 text-[var(--color-primary)] dark:text-[var(--color-accent)] dark:text-[#F2D27A] border border-[var(--color-primary)]/10 dark:border-[var(--color-accent)]/10">
                     {language === "vi" ? evt.badgeVi : evt.badgeEn}
                   </span>
                 </div>

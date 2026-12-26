@@ -133,7 +133,7 @@ export default function ClientTestimonialsTab({
                 <div className="border-t border-slate-100 pt-4 mt-5 flex items-center justify-between gap-3 w-full relative z-10">
                   {!testimonial.is_approved && <button onClick={() => onModerateTestimonial(testimonial, true)} className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold rounded-xl transition-colors">Duyệt</button>}
                   {Boolean(testimonial.is_approved) && <button onClick={() => onModerateTestimonial(testimonial, false)} className="px-3 py-2 bg-amber-100 hover:bg-amber-200 text-amber-800 text-[10px] font-bold rounded-xl transition-colors">Ẩn</button>}
-                  <button onClick={() => setEditingTestimonial(testimonial)} className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-xl transition-colors"><Edit2 size={13} /> HIỆU CHỈNH</button>
+                  <button onClick={() => setEditingTestimonial(testimonial)} className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#e7f0ef] hover:bg-[#d2e3e1] text-[#01434e] text-xs font-bold rounded-xl transition-colors"><Edit2 size={13} /> HIỆU CHỈNH</button>
                   <button onClick={() => onDeleteTestimonial(testimonial.id)} className="p-2.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl transition-colors" title="Xóa nhận xét"><Trash2 size={15} /></button>
                 </div>
               )}

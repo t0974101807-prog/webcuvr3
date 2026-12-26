@@ -80,7 +80,7 @@ function sendActiveSessionConflict(res: any) {
   });
 }
 
-function completeLogin(req: any, res: any, dbUser: any, user: any, deviceId: string) {
+function completeLogin(req: any, res: any, dbUser: any, user: any, deviceId: string, registerTrustedDevice = true) {
   const previousSessionId = Number(req.session?.user?.id) === user.id ? req.sessionID : undefined;
   req.session.regenerate((regenerateError: Error | null) => {
     if (regenerateError) {
@@ -120,7 +120,11 @@ function completeLogin(req: any, res: any, dbUser: any, user: any, deviceId: str
       let token: string;
       try {
         AuthService.clearFailedLogins(dbUser.id);
-        ({ isNewDevice } = AuthService.handleDeviceVerification(dbUser.id, deviceId));
+        if (registerTrustedDevice) {
+          ({ isNewDevice } = AuthService.handleDeviceVerification(dbUser.id, deviceId));
+        } else {
+          isNewDevice = false;
+        }
         token = AuthService.generateJwtToken(user, sessionId);
       } catch (error) {
         console.error("[Auth] Failed to finalize authenticated login:", error);
@@ -282,7 +286,7 @@ router.post("/auth/login", loginLimiter, handleLogin);
 
 const handleVerifyDevice = (req: any, res: any) => {
   const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
-  const { challengeId, deviceId, code } = body;
+  const { challengeId, deviceId, code, rememberDevice } = body;
   if (
     typeof challengeId !== "string"
     || typeof deviceId !== "string"
@@ -307,7 +311,7 @@ const handleVerifyDevice = (req: any, res: any) => {
   if (!user) {
     return res.status(503).json({ success: false, message: "Không thể đồng bộ dữ liệu tài khoản." });
   }
-  return completeLogin(req, res, dbUser, user, deviceId);
+  return completeLogin(req, res, dbUser, user, deviceId, rememberDevice !== false);
 };
 
 const handleResendDeviceCode = async (req: any, res: any) => {

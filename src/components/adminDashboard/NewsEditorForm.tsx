@@ -55,17 +55,17 @@ export default function NewsEditorForm({
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Tiêu đề bài viết</label>
+          <label htmlFor="news-title" className="block text-sm font-medium text-gray-700 mb-1">Tiêu đề bài viết</label>
           <div className="relative">
             <Type className="absolute left-3 top-3 text-gray-400" size={18} />
-            <input type="text" required value={editingNews?.title || ''} onChange={(event) => onNewsChange({ ...editingNews, title: event.target.value })} className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none" />
+            <input id="news-title" type="text" required value={editingNews?.title || ''} onChange={(event) => onNewsChange({ ...editingNews, title: event.target.value })} className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none" />
           </div>
         </div>
         <div>
           <div className="flex flex-col md:flex-row gap-4">
             <div className="flex-1">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Danh mục chung</label>
-              <select value={editingNews?.category || 'TIN TỨC'} onChange={(event) => onNewsChange({ ...editingNews, category: event.target.value, related_service: '' })} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none font-medium text-sm">
+              <label htmlFor="news-category" className="block text-sm font-medium text-gray-700 mb-1">Danh mục chung</label>
+              <select id="news-category" value={editingNews?.category || 'TIN TỨC'} onChange={(event) => onNewsChange({ ...editingNews, category: event.target.value, related_service: '' })} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none font-medium text-sm">
                 <option value="TIN TỨC">TIN TỨC</option>
                 <option value="SỰ KIỆN">SỰ KIỆN</option>
                 <option value="THÔNG BÁO">THÔNG BÁO</option>
@@ -78,8 +78,8 @@ export default function NewsEditorForm({
             </div>
             {(editingNews?.category === 'Lĩnh vực hoạt động' || editingNews?.category === 'Dịch vụ') && (
               <div className="flex-1">
-                <label className="block text-sm font-medium text-gray-700 mb-1">Chi tiết {editingNews?.category?.toLowerCase()}</label>
-                <select value={editingNews?.related_service || ''} onChange={(event) => onNewsChange({ ...editingNews, related_service: event.target.value })} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none">
+                <label htmlFor="news-related-service" className="block text-sm font-medium text-gray-700 mb-1">Chi tiết {editingNews?.category?.toLowerCase()}</label>
+                <select id="news-related-service" value={editingNews?.related_service || ''} onChange={(event) => onNewsChange({ ...editingNews, related_service: event.target.value })} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none">
                   <option value="">-- Chọn nội dung --</option>
                   {editingNews?.category === 'Lĩnh vực hoạt động' && services.map((service) => <option key={`service-${service.id}`} value={service.title}>{service.title}</option>)}
                   {editingNews?.category === 'Dịch vụ' && legalServices.map((service) => <option key={`legal-${service.id}`} value={service.title}>{service.title}</option>)}
@@ -89,8 +89,8 @@ export default function NewsEditorForm({
           </div>
         </div>
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Icon (Lucide Name)</label>
-          <select value={editingNews?.icon || 'FileText'} onChange={(event) => onNewsChange({ ...editingNews, icon: event.target.value })} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none">
+          <label htmlFor="news-icon" className="block text-sm font-medium text-gray-700 mb-1">Icon (Lucide Name)</label>
+          <select id="news-icon" value={editingNews?.icon || 'FileText'} onChange={(event) => onNewsChange({ ...editingNews, icon: event.target.value })} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none">
             <option value="FileText">FileText (Tin tức)</option>
             <option value="BookOpen">BookOpen (Tài liệu)</option>
             <option value="MessageCircle">MessageCircle (Tư vấn)</option>
@@ -112,25 +112,25 @@ export default function NewsEditorForm({
       </div>
 
       <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">Mô tả ngắn</label>
+        <label htmlFor="news-description" className="block text-sm font-medium text-gray-700 mb-1">Mô tả ngắn</label>
         <div className="relative">
           <AlignLeft className="absolute left-3 top-3 text-gray-400" size={18} />
-          <textarea required rows={2} value={editingNews?.description || ''} onChange={(event) => onNewsChange({ ...editingNews, description: event.target.value })} className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none" />
+          <textarea id="news-description" required rows={2} value={editingNews?.description || ''} onChange={(event) => onNewsChange({ ...editingNews, description: event.target.value })} className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none" />
         </div>
       </div>
       <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">Nội dung chi tiết</label>
+        <label htmlFor="news-content" className="block text-sm font-medium text-gray-700 mb-1">Nội dung chi tiết</label>
         <div className="relative">
           <AlignLeft className="absolute left-3 top-3 text-gray-400" size={18} />
-          <textarea rows={5} value={editingNews?.content || ''} onChange={(event) => onNewsChange({ ...editingNews, content: event.target.value })} className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none" placeholder="Nhập nội dung chi tiết bài viết..." />
+          <textarea id="news-content" rows={5} value={editingNews?.content || ''} onChange={(event) => onNewsChange({ ...editingNews, content: event.target.value })} className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none" placeholder="Nhập nội dung chi tiết bài viết..." />
         </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Hình ảnh đính kèm / Đại diện</label>
+          <label htmlFor="news-image" className="block text-sm font-medium text-gray-700 mb-1">Hình ảnh đính kèm / Đại diện</label>
           <div className="space-y-2">
-            <input type="file" onChange={onFileUpload} accept="image/*" className="block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-[var(--color-primary)] file:text-white hover:file:bg-[var(--color-primary-light)]" />
+            <input id="news-image" type="file" onChange={onFileUpload} accept="image/*" className="block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-[var(--color-primary)] file:text-white hover:file:bg-[var(--color-primary-light)]" />
             {editingNews?.file_url && (
               <div className="mt-2">
                 <img src={editingNews.file_url} alt="Preview" className="h-20 w-auto rounded-lg object-cover" />
@@ -143,9 +143,37 @@ export default function NewsEditorForm({
           </div>
         </div>
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">Video đính kèm (URL YouTube / MP4)</label>
-          <input type="text" value={editingNews?.video_url || ''} onChange={(event) => onNewsChange({ ...editingNews, video_url: event.target.value })} placeholder="Ví dụ: https://www.youtube.com/watch?v=... hoặc link video MP4" className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-sm" />
+          <label htmlFor="news-video-url" className="block text-sm font-medium text-gray-700 mb-1">Video đính kèm (URL YouTube / MP4)</label>
+          <input id="news-video-url" type="text" value={editingNews?.video_url || ''} onChange={(event) => onNewsChange({ ...editingNews, video_url: event.target.value })} placeholder="Ví dụ: https://www.youtube.com/watch?v=... hoặc link video MP4" className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[var(--color-primary)] outline-none text-sm" />
           <span className="text-xs text-gray-400 mt-1 block">Tùy chọn: Nhập liên kết video cho bài chúc mừng sinh nhật hoặc hoạt động nội bộ</span>
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="font-bold text-sm text-slate-800">SEO bài viết</p>
+            <p className="text-xs text-slate-500">Slug, tiêu đề và mô tả dùng cho search/social preview.</p>
+          </div>
+          <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-600">Tối ưu index</span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="news-seo-slug" className="block text-xs font-semibold text-slate-700 mb-1">Slug</label>
+            <input id="news-seo-slug" type="text" value={editingNews?.seo_slug || ''} onChange={(event) => onNewsChange({ ...editingNews, seo_slug: event.target.value.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') })} placeholder="slug-bai-viet" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+          </div>
+          <div>
+            <label htmlFor="news-og-image" className="block text-xs font-semibold text-slate-700 mb-1">OG image</label>
+            <input id="news-og-image" type="text" value={editingNews?.og_image || editingNews?.file_url || ''} onChange={(event) => onNewsChange({ ...editingNews, og_image: event.target.value })} placeholder="https://.../image.jpg" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+          </div>
+          <div>
+            <label htmlFor="news-seo-title" className="block text-xs font-semibold text-slate-700 mb-1">SEO title</label>
+            <input id="news-seo-title" type="text" maxLength={70} value={editingNews?.seo_title || ''} onChange={(event) => onNewsChange({ ...editingNews, seo_title: event.target.value })} placeholder="Tối đa 60-70 ký tự" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+          </div>
+          <div>
+            <label htmlFor="news-seo-description" className="block text-xs font-semibold text-slate-700 mb-1">SEO description</label>
+            <textarea id="news-seo-description" rows={2} maxLength={170} value={editingNews?.seo_description || ''} onChange={(event) => onNewsChange({ ...editingNews, seo_description: event.target.value })} placeholder="Tóm tắt hấp dẫn, mục tiêu 140-160 ký tự" className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+          </div>
         </div>
       </div>
 

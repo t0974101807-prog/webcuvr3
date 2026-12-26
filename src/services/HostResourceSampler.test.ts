@@ -41,7 +41,7 @@ test("Windows network parser ignores invalid rows and rejects empty output", () 
 
 test("database path follows the same environment settings used by SQLite", () => {
   assert.equal(
-    resolveSqliteDatabasePath({ NODE_ENV: "production" }, "/app"),
+    resolveSqliteDatabasePath({ NODE_ENV: "production" }, "/app", "linux"),
     "/tmp/data/lawfirm.db"
   );
   assert.equal(

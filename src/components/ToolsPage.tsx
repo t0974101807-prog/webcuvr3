@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import DateInput from "./DateInput";
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -9,149 +9,12 @@ import {
 } from 'lucide-react';
 import { fetchApi, navigateTo } from '../utils/api';
 import { useContactSettings } from '../hooks/useContactSettings';
+import { getMappedPathId, toRouteSlug } from '../utils/routes';
 import CourtFeeCalculator from './CourtFeeCalculator';
 import { PROVINCES_DATA } from '../data/provinces';
 import DocumentScanner from './DocumentScanner';
 import DataAnalysisTool from './DataAnalysisTool';
-
-interface SelectOption {
-  label: string;
-  value: string;
-}
-
-interface SelectWithSearchProps {
-  value: string;
-  onChange: (value: string) => void;
-  options: (string | SelectOption)[];
-  placeholder?: string;
-  searchPlaceholder?: string;
-  className?: string;
-}
-
-function SelectWithSearch({ 
-  value, 
-  onChange, 
-  options, 
-  placeholder = "Chọn...", 
-  searchPlaceholder = "Tìm kiếm...", 
-  className = "" 
-}: SelectWithSearchProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const containerRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-
-  // Focus search input when dropdown opens
-  useEffect(() => {
-    if (isOpen && searchInputRef.current) {
-      setTimeout(() => {
-        searchInputRef.current?.focus();
-      }, 50);
-    } else {
-      setSearchQuery("");
-    }
-  }, [isOpen]);
-
-  const normalizedOptions = useMemo<SelectOption[]>(() => {
-    return options.map(opt => {
-      if (typeof opt === 'string') {
-        return { label: opt, value: opt };
-      }
-      return opt;
-    });
-  }, [options]);
-
-  const selectedLabel = useMemo(() => {
-    const found = normalizedOptions.find(o => o.value === value);
-    return found ? found.label : (value || placeholder);
-  }, [value, normalizedOptions, placeholder]);
-
-  const filteredOptions = useMemo(() => {
-    if (!searchQuery.trim()) return normalizedOptions;
-    const normalize = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    return normalizedOptions.filter(opt => normalize(opt.label).includes(normalize(searchQuery)));
-  }, [searchQuery, normalizedOptions]);
-
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  return (
-    <div ref={containerRef} className={`relative ${className}`}>
-      {/* Trigger Button */}
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className="w-full text-xs sm:text-sm px-3.5 py-2.5 rounded-lg border border-slate-200 outline-none bg-white hover:border-slate-300 text-left flex items-center justify-between font-semibold text-slate-800 transition-all cursor-pointer shadow-sm min-h-[42px]"
-      >
-        <span className="truncate">{selectedLabel}</span>
-        <span className="text-slate-400 shrink-0 ml-2">
-          {isOpen ? (
-            <svg className="w-3 h-3 fill-slate-500" viewBox="0 0 24 24">
-              <path d="M12 8l-6 6h12z" />
-            </svg>
-          ) : (
-            <svg className="w-3 h-3 fill-slate-400" viewBox="0 0 24 24">
-              <path d="M12 16l-6-6h12z" />
-            </svg>
-          )}
-        </span>
-      </button>
-
-      {/* Dropdown Panel */}
-      {isOpen && (
-        <div className="absolute z-50 w-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl overflow-hidden flex flex-col animate-fade-in max-h-72">
-          {/* Search Input Box */}
-          <div className="p-2 border-b border-slate-100 bg-slate-50/50 flex items-center gap-1.5">
-            <span className="text-slate-400 pl-1.5 shrink-0">
-              <Search size={14} />
-            </span>
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={searchPlaceholder}
-              className="w-full text-xs sm:text-sm py-1.5 pr-2 outline-none bg-transparent text-slate-800 placeholder-slate-400 font-semibold"
-            />
-          </div>
-
-          {/* Options List */}
-          <ul className="overflow-y-auto divide-y divide-slate-100 text-xs sm:text-sm flex-1">
-            {filteredOptions.length === 0 ? (
-              <li className="px-4 py-3 text-slate-400 italic text-center">
-                Không tìm thấy kết quả nào khớp
-              </li>
-            ) : (
-              filteredOptions.map((opt) => (
-                <li
-                  key={opt.value + '-' + opt.label}
-                  onClick={() => {
-                    onChange(opt.value);
-                    setIsOpen(false);
-                  }}
-                  className={`px-4 py-2.5 cursor-pointer hover:bg-indigo-50/60 hover:text-indigo-950 font-medium transition-colors ${
-                    opt.value === value 
-                      ? "bg-indigo-50 text-indigo-700 font-bold border-l-2 border-indigo-600 pl-3.5" 
-                      : "text-slate-700"
-                  }`}
-                >
-                  {opt.label}
-                </li>
-              ))
-            )}
-          </ul>
-        </div>
-      )}
-    </div>
-  );
-}
+import SelectWithSearch from './tools/SelectWithSearch';
 
 // Document helper
 const formatVND = (value: number) => {
@@ -174,13 +37,41 @@ export default function ToolsPage({
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (initialTab) {
-      setActiveTab(initialTab);
-    }
+    const applyUrlTab = () => {
+      const tabSlugs: Record<string, string> = {
+        'an-le-toi-cao': 'precedents',
+        'ban-an-cong-bo': 'judgments',
+        'bang-gia-dat-nha-nuoc': 'land',
+        'bieu-mau-phap-ly': 'forms',
+        'quet-so-hoa-pdf': 'pdf_scanner',
+        'phan-tich-du-lieu': 'data_analysis',
+        'tinh-an-phi-toa-an': 'fee',
+        'tinh-bang-ke-lai': 'billing',
+      };
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      setActiveTab(tabParam || getMappedPathId(window.location.pathname, tabSlugs, initialTab || 'precedents'));
+    };
+
+    applyUrlTab();
+    window.addEventListener('popstate', applyUrlTab);
+    return () => window.removeEventListener('popstate', applyUrlTab);
   }, [initialTab]);
 
   const changeTab = (tabId: string) => {
     setActiveTab(tabId);
+    if (!isERP) {
+      const tabSlug: Record<string, string> = {
+        precedents: 'an-le-toi-cao',
+        judgments: 'ban-an-cong-bo',
+        land: 'bang-gia-dat-nha-nuoc',
+        forms: 'bieu-mau-phap-ly',
+        pdf_scanner: 'quet-so-hoa-pdf',
+        data_analysis: 'phan-tich-du-lieu',
+        fee: 'tinh-an-phi-toa-an',
+        billing: 'tinh-bang-ke-lai',
+      };
+      window.history.pushState({}, '', `/cong-cu/${tabSlug[tabId] || toRouteSlug(tabId)}`);
+    }
     if (onTabChange) {
       onTabChange(tabId);
     }
@@ -624,7 +515,7 @@ export default function ToolsPage({
   }, [priceSearchQuery, selectedPriceProvince, selectedPriceWard, landPrices]);
 
   return (
-    <div className={isERP ? "" : "bg-[#FAF9F6] min-h-screen"}>
+    <div className={isERP ? "public-tools-page" : "public-tools-page bg-[#FAF9F6] min-h-screen"}>
       {/* Page Hero Header Banner */}
       {!isERP && (
         <div className="relative bg-[var(--color-primary)] text-white py-20 overflow-hidden">
@@ -636,7 +527,7 @@ export default function ToolsPage({
                 <nav className="flex items-center justify-center lg:justify-start gap-2 text-xs md:text-sm text-white/60 mb-3 font-semibold uppercase tracking-wider">
                   <span className="hover:text-white transition-colors cursor-pointer" onClick={() => navigateTo('/')}>Trang chủ</span>
                   <ChevronRight size={12} />
-                  <span className="text-[var(--color-accent)]">Công cụ pháp lý</span>
+                  <span className="text-[var(--color-accent)] dark:text-[#F2D27A]">Công cụ pháp lý</span>
                 </nav>
                 <h1 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-white mb-4">
                   Công Cụ Tính Toán & Tài Liệu Pháp Lý
@@ -674,18 +565,18 @@ export default function ToolsPage({
                     <button
                       key={tab.id}
                       onClick={() => {
-                        setActiveTab(tab.id);
+                        changeTab(tab.id);
                         setSelectedForm(null);
                         setSelectedJudgment(null);
                         setSelectedPrecedent(null);
                       }}
                       className={`flex items-center gap-3 px-4 py-3 rounded-xl text-xs xl:text-sm font-bold transition-all w-full text-left cursor-pointer ${
                         isSelected 
-                          ? 'bg-[var(--color-primary)] text-white shadow-md' 
-                          : 'text-slate-600 hover:bg-slate-50 hover:text-[var(--color-primary)]'
+                          ? 'bg-[#DCE9E6] text-[var(--color-primary)] ring-1 ring-[#C5D8D3] shadow-sm' 
+                          : 'text-slate-700 hover:bg-slate-50 hover:text-[var(--color-primary)]'
                       }`}
                     >
-                      <Icon size={16} className={isSelected ? 'text-[var(--color-accent)]' : 'text-slate-400'} />
+                      <Icon size={16} className={isSelected ? 'text-[var(--color-accent)] dark:text-[#F2D27A]' : 'text-slate-500'} />
                       <span>{tab.label}</span>
                     </button>
                   );
@@ -721,7 +612,7 @@ export default function ToolsPage({
                       <button
                         key={tab.id}
                         onClick={() => {
-                          setActiveTab(tab.id);
+                          changeTab(tab.id);
                           setSelectedForm(null);
                           setSelectedJudgment(null);
                           setSelectedPrecedent(null);
@@ -732,7 +623,7 @@ export default function ToolsPage({
                             : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
                         }`}
                       >
-                        <Icon size={14} className={isSelected ? 'text-[var(--color-accent)]' : 'text-slate-400'} />
+                        <Icon size={14} className={isSelected ? 'text-[var(--color-accent)] dark:text-[#F2D27A]' : 'text-slate-400'} />
                         <span>{tab.label}</span>
                       </button>
                     );
@@ -822,7 +713,7 @@ export default function ToolsPage({
                   {billingMode === 'debt' && (
                     <div className="space-y-6 animate-fade-in">
                       <div className="space-y-2">
-                        <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-[0.15em] block">Công cụ tài chính pháp lý</span>
+                        <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-[0.15em] block">Công cụ tài chính pháp lý</span>
                         <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[var(--color-primary)]">Lập Bảng Kê Dư Nợ & Lãi Quá Hạn</h2>
                         <div className="h-1 w-20 bg-[var(--color-accent)] rounded-full" />
                       </div>
@@ -1048,7 +939,7 @@ export default function ToolsPage({
                   {billingMode === 'costs' && (
                     <div className="space-y-6 animate-fade-in">
                       <div className="space-y-2">
-                        <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-[0.15em] block">Lập bảng kê chi phí vụ việc</span>
+                        <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-[0.15em] block">Lập bảng kê chi phí vụ việc</span>
                         <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[var(--color-primary)]">Bảng Kê Chi Phí & Lệ Phí Pháp Lý</h2>
                         <div className="h-1 w-20 bg-[var(--color-accent)] rounded-full" />
                       </div>
@@ -1224,7 +1115,7 @@ export default function ToolsPage({
                   className="space-y-6"
                 >
                   <div className="space-y-2">
-                    <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-[0.15em] block">Thư viện biểu mẫu quốc gia</span>
+                    <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-[0.15em] block">Thư viện biểu mẫu quốc gia</span>
                     <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[var(--color-primary)]">Biểu Mẫu Pháp Lý Chuẩn Tố Tụng</h2>
                     <div className="h-1 w-20 bg-[var(--color-accent)] rounded-full" />
                   </div>
@@ -1342,7 +1233,7 @@ export default function ToolsPage({
                   className="space-y-6"
                 >
                   <div className="space-y-2">
-                    <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-[0.15em] block">Cổng công bố bản án tòa án</span>
+                    <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-[0.15em] block">Cổng công bố bản án tòa án</span>
                     <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[var(--color-primary)]">Hệ Thống Bản Án Tham Khảo</h2>
                     <div className="h-1 w-20 bg-[var(--color-accent)] rounded-full" />
                   </div>
@@ -1459,7 +1350,7 @@ export default function ToolsPage({
                   className="space-y-6"
                 >
                   <div className="space-y-2">
-                    <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-[0.15em] block">Hệ thống án lệ tối cao</span>
+                    <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-[0.15em] block">Hệ thống án lệ tối cao</span>
                     <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[var(--color-primary)]">Án Lệ Tòa Án Nhân Dân Tối Cao</h2>
                     <div className="h-1 w-20 bg-[var(--color-accent)] rounded-full" />
                   </div>
@@ -1505,7 +1396,7 @@ export default function ToolsPage({
                                   <span className="text-[10px] text-slate-400 font-medium italic">Hội đồng Thẩm phán TAND Tối cao thông qua</span>
                                   <button
                                     onClick={() => setSelectedPrecedent(p)}
-                                    className="text-xs text-[var(--color-primary)] font-bold hover:text-[var(--color-accent)] transition-colors flex items-center gap-1 cursor-pointer"
+                                    className="text-xs text-[var(--color-primary)] font-bold hover:text-[var(--color-accent)] dark:text-[#F2D27A] transition-colors flex items-center gap-1 cursor-pointer"
                                   >
                                     Xem chi tiết án lệ →
                                   </button>
@@ -1574,7 +1465,7 @@ export default function ToolsPage({
                   className="space-y-6"
                 >
                   <div className="space-y-2">
-                    <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-[0.15em] block">Công cụ đất đai nhà nước</span>
+                    <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-[0.15em] block">Công cụ đất đai nhà nước</span>
                     <h2 className="text-2xl sm:text-3xl font-serif font-bold text-[var(--color-primary)]">Bảng Giá Đất & Hạn Mức Tách Thửa</h2>
                     <div className="h-1 w-20 bg-[var(--color-accent)] rounded-full" />
                   </div>
@@ -1782,7 +1673,7 @@ export default function ToolsPage({
                             <div className="lg:col-span-5 h-full">
                               <div className="bg-slate-900 text-slate-100 p-6 rounded-2xl h-full flex flex-col justify-between border border-slate-800 shadow-md">
                                 <div className="space-y-4">
-                                  <span className="text-[10px] font-bold text-[var(--color-accent)] uppercase tracking-wider block">Dự toán thuế sơ bộ</span>
+                                  <span className="text-[10px] font-bold text-[var(--color-accent)] dark:text-[#F2D27A] uppercase tracking-wider block">Dự toán thuế sơ bộ</span>
                                   <h4 className="font-serif font-bold text-white text-base leading-tight">Tính Giá Trị Thửa Đất Theo Diện Tích</h4>
                                   
                                   <div className="space-y-2">
@@ -1799,7 +1690,7 @@ export default function ToolsPage({
 
                                 <div className="pt-6 border-t border-slate-800 mt-6 space-y-2">
                                   <span className="text-slate-500 text-[10px] font-bold uppercase tracking-wider">Tổng giá trị định giá ước tính:</span>
-                                  <div className="text-2xl font-serif font-bold text-[var(--color-accent)] break-all font-mono">
+                                  <div className="text-2xl font-serif font-bold text-[var(--color-accent)] dark:text-[#F2D27A] break-all font-mono">
                                     {calculatedCost !== null && calculatedCost > 0 ? formatVND(calculatedCost) : '--- VNĐ'}
                                   </div>
                                   <p className="text-[10px] text-slate-400 italic font-medium leading-relaxed">

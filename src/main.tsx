@@ -3,17 +3,23 @@ import ReactDOM from 'react-dom/client'
 import App from './App'
 import { LanguageProvider } from './hooks/useLanguage'
 import { AppProvider } from './context/AppContext'
+import { resolveApiUrl } from './utils/api'
 import GlobalAIAssistant from './components/GlobalAIAssistant'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import AppUpdatePrompt from './components/AppUpdatePrompt'
+import TauriLicenseGate from './components/TauriLicenseGate'
+import CookieConsentBanner from './components/CookieConsentBanner'
+import { isCapacitorApp, isTauriApp, readLicenseToken } from './utils/tauriRuntime'
 import './index.css'
 
 // --- NATIVE CLIENT API AND UPLOAD REDIRECTION INTERCEPTOR ---
 if (typeof window !== 'undefined') {
-  const viteEnv = (import.meta as ImportMeta & { env?: { VITE_API_BASE_URL?: string } }).env;
-  const isNativeClient = !!(window as any).Capacitor || Boolean(viteEnv?.VITE_API_BASE_URL);
+  const viteEnv = (import.meta as ImportMeta & { env?: { MODE?: string; VITE_API_BASE_URL?: string } }).env;
+  const isCapacitor = isCapacitorApp();
+  const isNativeClient = isCapacitor || isTauriApp() || Boolean(viteEnv?.VITE_API_BASE_URL);
   if (isNativeClient) {
-    const API_BASE_URL = (viteEnv?.VITE_API_BASE_URL || window.location.origin).replace(/\/$/, '');
+    const developmentApiUrl = viteEnv?.MODE === 'native-dev' ? window.location.origin : '';
+    const API_BASE_URL = (viteEnv?.VITE_API_BASE_URL || developmentApiUrl || '').replace(/\/$/, '');
     const originalFetch = window.fetch;
 
     // Helper to recursively rewrite absolute upload paths inside JSON responses
@@ -22,6 +28,9 @@ if (typeof window !== 'undefined') {
       if (typeof obj === 'string') {
         if (obj.startsWith('/uploads/')) {
           return `${baseUrl}${obj}`;
+        }
+        if (obj.startsWith('/api/secure-files/')) {
+          return resolveApiUrl(obj, baseUrl);
         }
         return obj;
       }
@@ -43,21 +52,35 @@ if (typeof window !== 'undefined') {
     window.fetch = async function (input, init) {
       let finalInput = input;
       if (typeof input === 'string') {
-        if (input.startsWith('/api') || input.startsWith('/public-ai') || input.startsWith('/uploads')) {
+        if (API_BASE_URL && (input.startsWith('/api') || input.startsWith('/public-ai') || input.startsWith('/uploads'))) {
           finalInput = `${API_BASE_URL}${input}`;
         }
       } else if (input instanceof URL) {
-        if (input.pathname.startsWith('/api') || input.pathname.startsWith('/public-ai') || input.pathname.startsWith('/uploads')) {
+        if (API_BASE_URL && (input.pathname.startsWith('/api') || input.pathname.startsWith('/public-ai') || input.pathname.startsWith('/uploads'))) {
           finalInput = `${API_BASE_URL}${input.pathname}${input.search}`;
         }
       } else if (input && typeof input === 'object' && 'url' in (input as any)) {
         const req = input as any;
-        if (req.url.startsWith('/api') || req.url.startsWith('/public-ai') || req.url.startsWith('/uploads')) {
+        if (API_BASE_URL && (req.url.startsWith('/api') || req.url.startsWith('/public-ai') || req.url.startsWith('/uploads'))) {
           finalInput = new Request(`${API_BASE_URL}${req.url}`, req);
         }
       }
 
-      const response = await originalFetch(finalInput, init);
+      let finalInit = init;
+      if (isTauriApp()) {
+        const requestUrl = finalInput instanceof Request ? finalInput.url : String(finalInput);
+        const requestPath = new URL(requestUrl, window.location.href).pathname;
+        if (requestPath.startsWith('/api/')) {
+          const headers = new Headers(finalInput instanceof Request ? finalInput.headers : undefined);
+          new Headers(init?.headers).forEach((value, key) => headers.set(key, value));
+          headers.set('X-App-Platform', 'tauri');
+          const licenseToken = readLicenseToken();
+          if (licenseToken) headers.set('X-App-License-Token', licenseToken);
+          finalInit = { ...init, headers };
+        }
+      }
+
+      const response = await originalFetch(finalInput, finalInit);
 
       // Intercept .json() and .text() to automatically map relative upload links to absolute production server URLs
       const originalJson = response.json;
@@ -207,12 +230,15 @@ if (typeof window !== 'undefined') {
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <LanguageProvider>
-        <AppProvider>
-          <App />
-          <AppUpdatePrompt />
-        </AppProvider>
-      </LanguageProvider>
+      <TauriLicenseGate>
+        <LanguageProvider>
+          <AppProvider>
+            <App />
+            <CookieConsentBanner />
+            <AppUpdatePrompt />
+          </AppProvider>
+        </LanguageProvider>
+      </TauriLicenseGate>
     </ErrorBoundary>
   </React.StrictMode>,
 )

@@ -14,6 +14,10 @@ interface NewsItem {
   video_url?: string;
   created_at?: string;
   category?: string;
+  seo_title?: string;
+  seo_description?: string;
+  seo_slug?: string;
+  og_image?: string;
 }
 
 interface NewsProps {
@@ -26,6 +30,41 @@ export default function News({ isLoggedIn: propIsLoggedIn, user: propUser }: New
   const [activeTab, setActiveTab] = useState('TẤT CẢ');
   const [viewingNews, setViewingNews] = useState<NewsItem | null>(null);
   const [visibleCount, setVisibleCount] = useState(5);
+
+  useEffect(() => {
+    if (!viewingNews) return;
+    const previousTitle = document.title;
+    const previousMeta: Record<string, string | null> = {};
+    const setMeta = (selector: string, attribute: "name" | "property", value: string) => {
+      let element = document.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${selector}"]`);
+      if (!element) {
+        element = document.createElement("meta");
+        element.setAttribute(attribute, selector);
+        document.head.appendChild(element);
+      }
+      previousMeta[selector] = element.getAttribute("content");
+      element.setAttribute("content", value);
+    };
+
+    const title = viewingNews.seo_title?.trim() || `${viewingNews.title} | Ánh Dương Law`;
+    const description = viewingNews.seo_description?.trim() || viewingNews.description;
+    const image = viewingNews.og_image?.trim() || viewingNews.file_url || "";
+    document.title = title;
+    setMeta("description", "name", description);
+    setMeta("og:title", "property", title);
+    setMeta("og:description", "property", description);
+    if (image) setMeta("og:image", "property", image);
+
+    return () => {
+      document.title = previousTitle;
+      Object.entries(previousMeta).forEach(([name, value]) => {
+        const element = document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"], meta[property="${name}"]`);
+        if (!element) return;
+        if (value === null) element.remove();
+        else element.setAttribute("content", value);
+      });
+    };
+  }, [viewingNews]);
 
   const [isInternalUser, setIsInternalUser] = useState(() => {
     if (propIsLoggedIn) return true;
@@ -143,7 +182,7 @@ export default function News({ isLoggedIn: propIsLoggedIn, user: propUser }: New
   ];
 
   return (
-    <section id="news" className="py-16 md:py-24 bg-white">
+    <section id="news" className="py-16 md:py-24 bg-white dark:bg-[#0A0E17] dark:text-slate-100 transition-colors duration-300">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
           
@@ -155,7 +194,7 @@ export default function News({ isLoggedIn: propIsLoggedIn, user: propUser }: New
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true }}
                 transition={{ duration: 0.6 }}
-                className="group cursor-pointer relative hover:shadow-2xl hover:shadow-slate-100/80 transition-all duration-500 p-5 -m-5 rounded-2xl border border-transparent hover:border-slate-100 hover:bg-slate-50/20"
+                className="group cursor-pointer relative hover:shadow-2xl hover:shadow-slate-100/80 dark:hover:shadow-black/20 transition-all duration-500 p-5 -m-5 rounded-2xl border border-transparent hover:border-slate-100 dark:hover:border-slate-800 hover:bg-slate-50/20 dark:hover:bg-[#121824]/60"
                 onClick={() => setViewingNews(featuredNews)}
               >
                 <div className="absolute top-4 right-4 opacity-0 group-hover:opacity-100 transition-opacity duration-300 transform translate-x-2 group-hover:translate-x-0 z-10 bg-white/80 p-2 rounded-lg backdrop-blur-sm">
@@ -176,15 +215,15 @@ export default function News({ isLoggedIn: propIsLoggedIn, user: propUser }: New
                 </div>
                 
                 <div className="space-y-3">
-                  <div className="text-sm text-gray-600 font-medium">
+                  <div className="text-sm text-gray-600 dark:text-slate-400 font-medium">
                     {getCategoryLabel(featuredNews)} | {formatDate(featuredNews.created_at)}
                   </div>
                   
-                  <h2 className="text-3xl font-bold text-[var(--color-text-dark)] leading-tight group-hover:text-[var(--color-primary)] transition-colors uppercase">
+                  <h2 className="text-3xl font-bold text-[var(--color-text-dark)] dark:text-slate-100 leading-tight group-hover:text-[var(--color-primary)] transition-colors uppercase">
                     {featuredNews.title}
                   </h2>
                   
-                  <p className="text-gray-600 text-base leading-relaxed line-clamp-3">
+                  <p className="text-gray-600 dark:text-slate-300 text-base leading-relaxed line-clamp-3">
                     {featuredNews.description}
                   </p>
                 </div>
@@ -199,7 +238,7 @@ export default function News({ isLoggedIn: propIsLoggedIn, user: propUser }: New
           {/* Right Column - Tabs & News List */}
           <div>
             {/* Tabs Header */}
-            <div className="bg-[#f3f4f6] mb-6">
+            <div className="bg-[#f3f4f6] dark:bg-[#121824] mb-6 rounded-lg overflow-hidden">
               <div className="flex">
                 {tabs.map((tab) => (
                   <button
@@ -208,7 +247,7 @@ export default function News({ isLoggedIn: propIsLoggedIn, user: propUser }: New
                     className={`flex-1 py-4 text-sm font-bold uppercase tracking-wide transition-colors ${
                       activeTab === tab.id
                         ? 'bg-[var(--color-primary)] text-white'
-                        : 'text-gray-600 hover:bg-gray-200'
+                        : 'text-gray-600 dark:text-slate-300 hover:bg-gray-200 dark:hover:bg-[#1B2336]'
                     }`}
                   >
                     {tab.label}
@@ -248,10 +287,10 @@ export default function News({ isLoggedIn: propIsLoggedIn, user: propUser }: New
                     </div>
                     
                     <div className="flex-1 flex flex-col justify-center">
-                      <div className="text-xs text-gray-600 mb-1">
+                      <div className="text-xs text-gray-600 dark:text-slate-400 mb-1">
                         {getCategoryLabel(item)} | {formatDate(item.created_at)}
                       </div>
-                      <h4 className="font-bold text-[var(--color-text-dark)] text-sm leading-snug line-clamp-2 group-hover:text-[var(--color-primary)] transition-colors uppercase">
+                      <h4 className="font-bold text-[var(--color-text-dark)] dark:text-slate-100 text-sm leading-snug line-clamp-2 group-hover:text-[var(--color-primary)] transition-colors uppercase">
                         {item.title}
                       </h4>
                     </div>
@@ -295,7 +334,7 @@ export default function News({ isLoggedIn: propIsLoggedIn, user: propUser }: New
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="bg-white text-[var(--color-text-dark)] rounded-lg max-w-3xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl"
+              className="bg-white dark:bg-[#121824] text-[var(--color-text-dark)] dark:text-slate-100 rounded-lg max-w-3xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl"
             >
               <div className="relative h-64 sm:h-80 flex-shrink-0">
                 {viewingNews.file_url ? (
@@ -353,11 +392,11 @@ export default function News({ isLoggedIn: propIsLoggedIn, user: propUser }: New
                   </div>
                 )}
 
-                <p className="text-lg text-[var(--color-text-dark)] font-medium mb-6 leading-relaxed">
+                <p className="text-lg text-[var(--color-text-dark)] dark:text-slate-200 font-medium mb-6 leading-relaxed">
                   {viewingNews.description}
                 </p>
                 
-                <div className="prose prose-lg max-w-none text-gray-600">
+                <div className="prose prose-lg max-w-none text-gray-600 dark:text-slate-300 dark:prose-invert">
                   {viewingNews.content ? (
                     <div className="markdown-body">
                       <ReactMarkdown>{viewingNews.content}</ReactMarkdown>
@@ -368,10 +407,10 @@ export default function News({ isLoggedIn: propIsLoggedIn, user: propUser }: New
                 </div>
               </div>
 
-              <div className="p-4 border-t border-gray-100 bg-gray-50 flex justify-end">
+              <div className="p-4 border-t border-gray-100 dark:border-slate-800 bg-gray-50 dark:bg-[#0A0E17] flex justify-end">
                 <button 
                   onClick={() => setViewingNews(null)}
-                  className="px-6 py-2 bg-gray-200 text-gray-700 font-medium rounded-lg hover:bg-gray-300 transition-colors"
+                  className="px-6 py-2 bg-gray-200 dark:bg-slate-800 text-gray-700 dark:text-slate-200 font-medium rounded-lg hover:bg-gray-300 dark:hover:bg-slate-700 transition-colors"
                 >
                   Đóng
                 </button>

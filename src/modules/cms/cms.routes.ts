@@ -11,6 +11,7 @@ import { extractTextFromFile } from "../../utils/file";
 import { generateConfiguredAiContent, parseConfiguredAiJson } from "../ai/ai.routes";
 import { encodeCursor, decodeCursor } from "../../utils/cursor";
 import { AuthService } from "../auth/auth.service";
+import { normalizeSeoMetadata } from "./seoMetadata";
 
 const router = Router();
 const canEditWeb = requirePermission("manageWeb");
@@ -53,10 +54,12 @@ const getIsApprovedDefault = (req: any) => {
 };
 
 const optionalAuth = (req: any, res: any, next: any) => {
-  if (req.headers.authorization?.startsWith("Bearer ")) {
+  const hasBearer = Boolean(req.headers.authorization?.startsWith("Bearer "));
+  const hasSessionUser = Boolean(req.session?.user);
+  if (hasBearer) {
     return auth(req, res, next);
   }
-  if (req.session?.user) {
+  if (hasSessionUser) {
     const userId = Number(req.session.user.id);
     if (!req.sessionID || !AuthService.isLoginSessionActive(userId, req.sessionID)) {
       delete req.session.user;
@@ -350,12 +353,16 @@ router.get("/news", optionalAuth, (req: any, res: any) => {
   try {
     try { db.prepare("ALTER TABLE news ADD COLUMN related_service TEXT").run(); } catch(e) {}
     try { db.prepare("ALTER TABLE news ADD COLUMN video_url TEXT").run(); } catch(e) {}
+    try { db.prepare("ALTER TABLE news ADD COLUMN seo_title TEXT").run(); } catch(e) {}
+    try { db.prepare("ALTER TABLE news ADD COLUMN seo_description TEXT").run(); } catch(e) {}
+    try { db.prepare("ALTER TABLE news ADD COLUMN seo_slug TEXT").run(); } catch(e) {}
+    try { db.prepare("ALTER TABLE news ADD COLUMN og_image TEXT").run(); } catch(e) {}
 
     const limit = req.query.limit ? Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 20)) : null;
     const cursorStr = req.query.cursor as string;
 
     const canReview = canReviewCmsContent(req);
-    let query = `SELECT id, title, excerpt as description, content, date as created_at, image as file_url, category, related_service, video_url, is_approved FROM news${canReview ? "" : " WHERE is_approved = 1"}`;
+    let query = `SELECT id, title, excerpt as description, content, date as created_at, image as file_url, category, related_service, video_url, seo_title, seo_description, seo_slug, og_image, is_approved FROM news${canReview ? "" : " WHERE is_approved = 1"}`;
     const params: any = {};
 
     if (limit !== null) {
@@ -401,13 +408,18 @@ router.get("/news", optionalAuth, (req: any, res: any) => {
 });
 
 router.post("/news", canEditWeb, async (req: any, res: any) => {
-  const { title, description, content, created_at, file_url, category, related_service, video_url } = req.body;
+  const { title, description, content, created_at, file_url, category, related_service, video_url, og_image } = req.body;
+  const seo = normalizeSeoMetadata(req.body);
   const date = created_at || new Date().toISOString().split('T')[0];
   try {
     try { db.prepare("ALTER TABLE news ADD COLUMN related_service TEXT").run(); } catch(e) {}
     try { db.prepare("ALTER TABLE news ADD COLUMN video_url TEXT").run(); } catch(e) {}
-    const result = db.prepare(`INSERT INTO news (title, excerpt, content, date, image, category, related_service, video_url, is_approved) VALUES (?,?,?,?,?,?,?,?,?)`)
-      .run(val(title), val(description), val(content), val(date), val(file_url), val(category), val(related_service), val(video_url), getIsApprovedDefault(req));
+    try { db.prepare("ALTER TABLE news ADD COLUMN seo_title TEXT").run(); } catch(e) {}
+    try { db.prepare("ALTER TABLE news ADD COLUMN seo_description TEXT").run(); } catch(e) {}
+    try { db.prepare("ALTER TABLE news ADD COLUMN seo_slug TEXT").run(); } catch(e) {}
+    try { db.prepare("ALTER TABLE news ADD COLUMN og_image TEXT").run(); } catch(e) {}
+    const result = db.prepare(`INSERT INTO news (title, excerpt, content, date, image, category, related_service, video_url, seo_title, seo_description, seo_slug, og_image, is_approved) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(val(title), val(description), val(content), val(date), val(file_url), val(category), val(related_service), val(video_url), val(seo.seo_title), val(seo.seo_description), val(seo.seo_slug), val(og_image), getIsApprovedDefault(req));
     await syncRowToFirestore("news", Number(result.lastInsertRowid));
     res.json({ success: true });
   } catch (err: any) {
@@ -416,13 +428,18 @@ router.post("/news", canEditWeb, async (req: any, res: any) => {
 });
 
 router.put("/news/:id", canEditWeb, async (req: any, res: any) => {
-  const { title, description, content, created_at, file_url, category, related_service, video_url } = req.body;
+  const { title, description, content, created_at, file_url, category, related_service, video_url, og_image } = req.body;
+  const seo = normalizeSeoMetadata(req.body);
   const date = created_at || new Date().toISOString().split('T')[0];
   try {
     try { db.prepare("ALTER TABLE news ADD COLUMN related_service TEXT").run(); } catch(e) {}
     try { db.prepare("ALTER TABLE news ADD COLUMN video_url TEXT").run(); } catch(e) {}
-    db.prepare(`UPDATE news SET title=?, excerpt=?, content=?, date=?, image=?, category=?, related_service=?, video_url=?, is_approved=? WHERE id=?`)
-      .run(val(title), val(description), val(content), val(date), val(file_url), val(category), val(related_service), val(video_url), getIsApprovedDefault(req), req.params.id);
+    try { db.prepare("ALTER TABLE news ADD COLUMN seo_title TEXT").run(); } catch(e) {}
+    try { db.prepare("ALTER TABLE news ADD COLUMN seo_description TEXT").run(); } catch(e) {}
+    try { db.prepare("ALTER TABLE news ADD COLUMN seo_slug TEXT").run(); } catch(e) {}
+    try { db.prepare("ALTER TABLE news ADD COLUMN og_image TEXT").run(); } catch(e) {}
+    db.prepare(`UPDATE news SET title=?, excerpt=?, content=?, date=?, image=?, category=?, related_service=?, video_url=?, seo_title=?, seo_description=?, seo_slug=?, og_image=?, is_approved=? WHERE id=?`)
+      .run(val(title), val(description), val(content), val(date), val(file_url), val(category), val(related_service), val(video_url), val(seo.seo_title), val(seo.seo_description), val(seo.seo_slug), val(og_image), getIsApprovedDefault(req), req.params.id);
     await syncRowToFirestore("news", req.params.id);
     res.json({ success: true });
   } catch (err: any) {

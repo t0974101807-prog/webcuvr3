@@ -119,10 +119,17 @@ export function runMigration() {
   }
 
   debugLog("============================================================");
-  if (totalMismatch === 0) {
+  if (migrationErrors.length === 0 && totalMismatch === 0) {
     debugLog("STATUS: SUCCESS - All records migrated and verified successfully.");
   } else {
     console.warn("STATUS: PARTIALLY COMPLETE - Mismatches detected. Please inspect.");
   }
   debugLog("============================================================\n");
+
+  if (migrationErrors.length > 0 || totalMismatch > 0) {
+    return {
+      status: "degraded" as const,
+      reason: "Legacy data migration encountered records that could not be verified.",
+    };
+  }
 }

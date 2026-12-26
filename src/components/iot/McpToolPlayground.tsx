@@ -50,15 +50,15 @@ export function McpToolPlayground({
   const canExecute = Boolean(selected && validArguments && !executing);
 
   return (
-    <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl shadow-xl space-y-4">
-      <div className="flex justify-between items-center border-b border-slate-800 pb-3">
-        <h4 className="font-bold text-white text-sm flex items-center gap-2">
+    <div className="bg-[#fffdfb] border border-[#d6e7e5] p-5 rounded-2xl shadow-sm space-y-4">
+      <div className="flex justify-between items-center border-b border-[#d6e7e5] pb-3">
+        <h4 className="font-bold text-[#123447] text-sm flex items-center gap-2">
           <Terminal aria-hidden="true" className="w-4.5 h-4.5 text-indigo-400" />
           MCP Playgrounds (Tool Runner)
         </h4>
 
         <div className="flex items-center gap-2">
-          <span className="text-[10px] text-slate-400 font-bold uppercase">Giả lập lỗi kết nối:</span>
+          <span className="text-[10px] text-[#5d7380] font-bold uppercase">Giả lập lỗi kết nối:</span>
           <button
             type="button"
             role="switch"
@@ -77,7 +77,7 @@ export function McpToolPlayground({
 
       <div className="space-y-4 text-xs">
         <div>
-          <label htmlFor="mcp-tool-select" className="block text-slate-400 font-semibold mb-1.5">
+          <label htmlFor="mcp-tool-select" className="block text-[#123447] font-semibold mb-1.5">
             Chọn Công cụ MCP (MCP Tools)
           </label>
           <select
@@ -85,10 +85,10 @@ export function McpToolPlayground({
             value={selectedTool}
             onChange={(event) => onToolChange(event.target.value)}
             disabled={tools.length === 0}
-            className="w-full p-3 bg-slate-950 border border-slate-800 text-white rounded-xl font-bold font-mono focus:border-indigo-500 focus:outline-none text-indigo-400 disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full p-3 bg-white border border-[#d6e7e5] text-[#123447] rounded-xl font-bold font-mono focus:border-[#0f766e] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
           >
             {tools.map((tool) => (
-              <option key={tool.name} value={tool.name} className="font-mono bg-slate-900">
+              <option key={tool.name} value={tool.name} className="font-mono bg-white text-[#123447]">
                 [{tool.category}] {tool.name}
               </option>
             ))}
@@ -96,18 +96,18 @@ export function McpToolPlayground({
         </div>
 
         {tools.length === 0 ? (
-          <p role="status" className="p-3 bg-amber-950/30 border border-amber-500/20 rounded-xl text-amber-200">
+          <p role="status" className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800">
             Chưa tải được danh sách công cụ MCP. Kiểm tra trạng thái API rồi tải lại.
           </p>
         ) : selected ? (
-          <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 space-y-2">
-            <p className="text-[11px] text-slate-300 font-medium leading-relaxed">{selected.description}</p>
+          <div className="p-3 bg-[#f7fbfa] rounded-xl border border-[#d6e7e5] space-y-2">
+            <p className="text-[11px] text-slate-700 font-medium leading-relaxed">{selected.description}</p>
             <div className="flex flex-wrap items-center gap-2.5 pt-1 text-[10px] font-mono">
-              <span className="px-2 py-0.5 bg-slate-900 border border-slate-800 text-slate-400 rounded-md">
+              <span className="px-2 py-0.5 bg-[#edf7f5] border border-[#d6e7e5] text-[#45616e] rounded-md">
                 Quyền: {selected.requiredPermission}
               </span>
               {selected.dangerous && (
-                <span className="px-2 py-0.5 bg-rose-500/10 text-rose-400 border border-rose-500/25 rounded-md font-bold flex items-center gap-1">
+                <span className="px-2 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 rounded-md font-bold flex items-center gap-1">
                   <ShieldAlert aria-hidden="true" className="w-3 h-3" />
                   NGUY HIỂM / YÊU CẦU CONFIRMED
                 </span>
@@ -115,11 +115,11 @@ export function McpToolPlayground({
             </div>
           </div>
         ) : (
-          <p role="alert" className="text-amber-200">Công cụ MCP đã chọn không còn khả dụng.</p>
+          <p role="alert" className="text-amber-800">Công cụ MCP đã chọn không còn khả dụng.</p>
         )}
 
         <div>
-          <label htmlFor="mcp-arguments" className="block text-slate-400 font-semibold mb-1.5">
+          <label htmlFor="mcp-arguments" className="block text-slate-600 font-semibold mb-1.5">
             Đối số JSON Payload (Arguments)
           </label>
           <textarea
@@ -129,10 +129,10 @@ export function McpToolPlayground({
             onChange={(event) => onArgumentsChange(event.target.value)}
             aria-invalid={!validArguments}
             aria-describedby="mcp-arguments-status"
-            className="w-full p-3 bg-slate-950 border border-slate-800 text-white font-mono rounded-xl focus:border-indigo-500 focus:outline-none resize-none leading-relaxed"
+            className="w-full p-3 bg-white border border-[#d6e7e5] text-[#123447] font-mono rounded-xl focus:border-[#0f766e] focus:outline-none resize-none leading-relaxed"
           />
           {!validArguments && (
-            <p id="mcp-arguments-status" role="alert" className="mt-1.5 text-rose-300">
+            <p id="mcp-arguments-status" role="alert" className="mt-1.5 text-rose-700">
               Đối số phải là JSON hợp lệ dạng object, ví dụ {"{}"}.
             </p>
           )}
@@ -142,7 +142,7 @@ export function McpToolPlayground({
           type="button"
           onClick={onExecute}
           disabled={!canExecute}
-          className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl shadow-lg transition flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+          className="w-full py-3 bg-[#0f766e] hover:bg-[#0d625b] text-white font-bold rounded-xl shadow-sm transition flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {executing ? (
             <>
@@ -159,11 +159,11 @@ export function McpToolPlayground({
 
         {result && (
           <div className="space-y-1.5">
-            <p className="block text-slate-400 font-semibold">Kết quả phản hồi (Response Payload)</p>
+            <p className="block text-slate-600 font-semibold">Kết quả phản hồi (Response Payload)</p>
             <div className={`p-4 rounded-xl border font-mono text-[10px] overflow-x-auto leading-relaxed max-h-[220px] ${
               result.success
-                ? "bg-emerald-950/15 border-emerald-500/25 text-emerald-400"
-                : "bg-rose-950/15 border-rose-500/25 text-rose-400"
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                : "bg-rose-50 border-rose-200 text-rose-800"
             }`}>
               <pre className="text-left">{JSON.stringify(result, null, 2)}</pre>
             </div>

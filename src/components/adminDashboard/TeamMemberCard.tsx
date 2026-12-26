@@ -47,7 +47,7 @@ export default function TeamMemberCard({ member, canEdit, onEdit, onDelete }: Te
       </div>
       {canEdit && (
         <div className="border-t border-gray-100 pt-4 mt-5 flex items-center justify-between gap-3">
-          <button onClick={() => onEdit(member)} className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#f5eae1] hover:bg-[#ebd8c8] text-[#8c6239] text-xs font-bold rounded-xl transition-colors">
+          <button onClick={() => onEdit(member)} className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#e7f0ef] hover:bg-[#d2e3e1] text-[#01434e] text-xs font-bold rounded-xl transition-colors">
             <Edit2 size={13} /> HIỆU CHỈNH
           </button>
           <button onClick={() => onDelete(member.id)} className="p-2.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl transition-colors" title="Xóa thành viên">

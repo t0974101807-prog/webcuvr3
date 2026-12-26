@@ -49,7 +49,6 @@ export const VideoMeetingModal = lazy(() => import("../VideoMeetingModal").then(
 export const IotSmartGateway = lazy(() => import("../IotSmartGateway").then(m => ({ default: m.IotSmartGateway })));
 export const GlobalSearch = lazy(() => import("../GlobalSearch").then(m => ({ default: m.GlobalSearch })));
 export const SyncStatusDashboard = lazy(() => import("../SyncStatusDashboard").then(m => ({ default: m.SyncStatusDashboard })));
-export const CompanySettingsView = lazy(() => import("../CompanySettingsView"));
 export const ErpLegalMeetingWorkspace = lazy(() => import("../ErpLegalMeetingWorkspace"));
 export const MemoryMonitorView = lazy(() => import("../MemoryMonitorView"));
 export const LiveChatModal = lazy(() => import("../LiveChatModal"));

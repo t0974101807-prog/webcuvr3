@@ -513,6 +513,43 @@ router.post("/users/:id/reset_account", auth, async (req: any, res: any) => {
   }
 });
 
+router.delete("/users/me", auth, async (req: any, res: any) => {
+  const userId = Number(req.user?.id || req.session?.user?.id);
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    return res.status(401).json({ success: false, error: "Phiên đăng nhập không hợp lệ." });
+  }
+
+  const target = db.prepare("SELECT role, username FROM users WHERE id=?").get(userId) as { role?: string; username?: string } | undefined;
+  if (!target) {
+    return res.status(404).json({ success: false, error: "Không tìm thấy tài khoản." });
+  }
+
+  try {
+    db.transaction(() => {
+      db.prepare("DELETE FROM account_login_sessions WHERE user_id=?").run(userId);
+      db.prepare("DELETE FROM monthly_payrolls WHERE user_id=?").run(userId);
+      db.prepare("DELETE FROM evaluations WHERE user_id=?").run(userId);
+      db.prepare("DELETE FROM users WHERE id=?").run(userId);
+    })();
+    await deleteFromFirestore("users", userId);
+  } catch (error: any) {
+    console.error("[AccountDeletion] Failed to delete self account:", error);
+    return res.status(500).json({ success: false, error: "Không thể xóa tài khoản ngay lúc này. Vui lòng thử lại." });
+  }
+
+  disconnectUserSockets(req, userId);
+  try {
+    const io = req.app.get("io");
+    if (io) io.emit("users_updated");
+  } catch {}
+
+  if (req.session?.destroy) {
+    req.session.destroy(() => {});
+  }
+  res.set("Cache-Control", "no-store");
+  return res.json({ success: true, message: "Tài khoản và dữ liệu cá nhân đã được xóa." });
+});
+
 router.delete("/users/:id", canManageUsers, async (req: any, res: any) => {
   const userId = req.params.id;
   const targetUser = db.prepare(`SELECT role, username FROM users WHERE id=?`).get(userId) as any;

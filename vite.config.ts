@@ -7,10 +7,13 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { ensureLocalTlsCertificates } from './scripts/local-tls';
 
 const apiPort = process.env.API_PORT || '3000';
-const apiTarget = process.env.API_TARGET || `https://localhost:${apiPort}`;
 
 export default defineConfig(({ mode, command }) => {
     const isNativeDev = mode === 'native-dev';
+    const appVersion = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')).version;
+    const apiTarget = isNativeDev
+      ? 'http://127.0.0.1:17863'
+      : process.env.API_TARGET || `https://localhost:${apiPort}`;
     const localTls = command === 'serve' && !isNativeDev
       ? ensureLocalTlsCertificates()
       : undefined;
@@ -21,15 +24,34 @@ export default defineConfig(({ mode, command }) => {
       target: apiTarget,
       ...(localTls ? { ca: readFileSync(localTls.caCertificatePath) } : {}),
     };
+    const nativeDevProxy = isNativeDev
+      ? {
+          ...apiProxyTarget,
+          configure(proxy) {
+            const rewriteNativeDevOrigin = (proxyReq, req) => {
+              if (req.headers.origin === 'http://localhost:5173') {
+                proxyReq.setHeader('origin', 'https://tauri.localhost');
+              }
+            };
+            proxy.on('proxyReq', rewriteNativeDevOrigin);
+            proxy.on('proxyReqWs', rewriteNativeDevOrigin);
+            proxy.on('proxyRes', (proxyRes, req) => {
+              if (req.headers.origin === 'http://localhost:5173') {
+                proxyRes.headers['access-control-allow-origin'] = req.headers.origin;
+              }
+            });
+          },
+        }
+      : apiProxyTarget;
     const apiProxy = process.env.LEGALOS_VITE_MIDDLEWARE === 'true'
       ? {}
       : {
-          '/api': apiProxyTarget,
-          '/public-ai': apiProxyTarget,
-          '/uploads': apiProxyTarget,
-          '/health': apiProxyTarget,
+          '/api': nativeDevProxy,
+          '/public-ai': nativeDevProxy,
+          '/uploads': nativeDevProxy,
+          '/health': nativeDevProxy,
           '/socket.io': {
-            ...apiProxyTarget,
+            ...nativeDevProxy,
             ws: true,
           },
         };
@@ -40,6 +62,9 @@ export default defineConfig(({ mode, command }) => {
         }
       : undefined;
     return {
+      define: {
+        __APP_VERSION__: JSON.stringify(appVersion),
+      },
       server: {
         port: isNativeDev ? 5173 : 3000,
         host: isNativeDev ? 'localhost' : '0.0.0.0',
@@ -66,7 +91,8 @@ export default defineConfig(({ mode, command }) => {
       plugins: [
         react(),
         tailwindcss(),
-        VitePWA({
+        ...(['native', 'mobile'].includes(mode) ? [] : [
+          VitePWA({
           registerType: 'autoUpdate',
           injectRegister: 'auto',
           devOptions: {
@@ -89,6 +115,7 @@ export default defineConfig(({ mode, command }) => {
             maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           }
         })
+        ])
       ],
       resolve: {
         alias: [

@@ -47,7 +47,7 @@ export default function RecruitmentTeaser() {
 
   const displayJobs = jobs.slice(0, 2);
   return (
-    <section id="recruitment-teaser" className="py-16 md:py-24 bg-white relative overflow-hidden">
+    <section id="recruitment-teaser" className="py-16 md:py-24 bg-white dark:bg-[#121824] dark:text-slate-100 relative overflow-hidden transition-colors duration-300">
       {/* Decorative background shapes */}
       <div className="absolute top-0 left-0 w-96 h-96 bg-[var(--color-primary)]/5 rounded-full blur-3xl -translate-x-1/2 -translate-y-1/2 -z-10" />
       <div className="absolute bottom-0 right-0 w-[500px] h-[500px] bg-[var(--color-accent)]/5 rounded-full blur-3xl translate-x-1/3 translate-y-1/3 -z-10" />
@@ -56,13 +56,13 @@ export default function RecruitmentTeaser() {
         
         {/* Section Header */}
         <div className="text-center max-w-3xl mx-auto mb-16">
-          <h2 className="text-[var(--color-accent)] font-semibold uppercase tracking-[0.25em] mb-4 text-xs sm:text-sm">
+          <h2 className="text-[var(--color-accent)] dark:text-[#F2D27A] font-semibold uppercase tracking-[0.25em] mb-4 text-xs sm:text-sm">
             Cơ hội nghề nghiệp
           </h2>
-          <h3 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-[var(--color-text-dark)] mb-6 leading-tight">
+          <h3 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-[var(--color-text-dark)] dark:text-slate-100 mb-6 leading-tight">
             Gia Nhập Đội Ngũ Ánh Dương Law
           </h3>
-          <p className="text-base sm:text-lg text-gray-600 leading-relaxed">
+          <p className="text-base sm:text-lg text-gray-600 dark:text-slate-300 leading-relaxed">
             Chúng tôi luôn chào đón những nhân tố tài năng, chính trực và khát khao khẳng định giá trị bản thân trong một môi trường hành nghề luật chuyên nghiệp hàng đầu Việt Nam.
           </p>
         </div>
@@ -74,7 +74,7 @@ export default function RecruitmentTeaser() {
               <Users size={20} />
             </div>
             <div>
-              <h4 className="font-bold text-slate-800 text-sm sm:text-base">Môi trường chuyên nghiệp</h4>
+              <h4 className="font-bold text-slate-800 dark:text-slate-100 text-sm sm:text-base">Môi trường chuyên nghiệp</h4>
               <p className="text-slate-500 text-xs sm:text-sm mt-1 leading-relaxed">
                 Làm việc trực tiếp cùng các Luật sư gạo cội và tham gia xử lý các hồ sơ pháp lý thực chiến hàng đầu.
               </p>
@@ -86,7 +86,7 @@ export default function RecruitmentTeaser() {
               <Coins size={20} />
             </div>
             <div>
-              <h4 className="font-bold text-slate-800 text-sm sm:text-base">Đãi ngộ xứng đáng</h4>
+              <h4 className="font-bold text-slate-800 dark:text-slate-100 text-sm sm:text-base">Đãi ngộ xứng đáng</h4>
               <p className="text-slate-500 text-xs sm:text-sm mt-1 leading-relaxed">
                 Mức lương cứng cạnh tranh, thưởng vụ việc hấp dẫn, thưởng hiệu quả theo dự án rõ ràng, minh bạch.
               </p>
@@ -98,7 +98,7 @@ export default function RecruitmentTeaser() {
               <Award size={20} />
             </div>
             <div>
-              <h4 className="font-bold text-slate-800 text-sm sm:text-base">Lộ trình thăng tiến rõ ràng</h4>
+              <h4 className="font-bold text-slate-800 dark:text-slate-100 text-sm sm:text-base">Lộ trình thăng tiến rõ ràng</h4>
               <p className="text-slate-500 text-xs sm:text-sm mt-1 leading-relaxed">
                 Kế hoạch phát triển cá nhân chi tiết, đào tạo định kỳ giúp bạn nhanh chóng nâng cao chứng chỉ hành nghề.
               </p>
@@ -109,7 +109,7 @@ export default function RecruitmentTeaser() {
         {/* Featured positions */}
         <div className="space-y-6 max-w-4xl mx-auto">
           <h4 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2 justify-center">
-            <Briefcase size={18} className="text-[var(--color-accent)]" />
+            <Briefcase size={18} className="text-[var(--color-accent)] dark:text-[#F2D27A]" />
             Vị trí tuyển dụng nổi bật
           </h4>
 
@@ -149,7 +149,7 @@ export default function RecruitmentTeaser() {
                     <span className="flex items-center gap-1 font-semibold text-amber-600">
                       <Coins size={12} /> {job.salary}
                     </span>
-                    <span className="text-[var(--color-primary)] font-bold group-hover:text-[var(--color-accent)] transition-colors flex items-center gap-1">
+                    <span className="text-[var(--color-primary)] font-bold group-hover:text-[var(--color-accent)] dark:text-[#F2D27A] transition-colors flex items-center gap-1">
                       Xem chi tiết <ArrowRight size={12} className="transition-transform group-hover:translate-x-1" />
                     </span>
                   </div>
@@ -164,7 +164,7 @@ export default function RecruitmentTeaser() {
               onClick={() => navigateTo('/tuyen-dung')}
               className="inline-flex items-center gap-2 px-8 py-4 bg-[var(--color-primary)] hover:bg-[var(--color-primary-light)] text-white font-bold rounded-xl shadow-md transition-all hover:-translate-y-0.5 cursor-pointer text-sm"
             >
-              <span>Xem tất cả vị trí tuyển dụng</span>
+              <span className="text-white">Xem tất cả vị trí tuyển dụng</span>
               <ArrowRight size={16} />
             </button>
           </div>

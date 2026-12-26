@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { io, Socket } from "socket.io-client";
+import { io, Socket } from "../utils/socket-client";
 
 interface CallSession {
   id: string;

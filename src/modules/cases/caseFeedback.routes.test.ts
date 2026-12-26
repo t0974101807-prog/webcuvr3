@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
@@ -68,7 +69,7 @@ function authHeader(key: "primary" | "staff" | "external") {
   const user = users.get(key)!;
   const sessionId = `case-feedback-session-${user.id}`;
   if (!AuthService.isLoginSessionActive(user.id, sessionId)) {
-    assert.equal(AuthService.claimLoginSession(user.id, sessionId, Date.now() + 60 * 60 * 1000), true);
+    assert.equal(AuthService.claimLoginSession(user.id, sessionId, testNow() + 60 * 60 * 1000), true);
   }
   const token = AuthService.generateJwtToken({
     id: user.id,

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../testUtils/testClock";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,8 +16,8 @@ const [{ default: db }, { SystemDataAccess }, { runMigration }] = await Promise.
 ]);
 
 test("legacy startup migration preserves existing domain records and backfills missing IDs", () => {
-  const existingId = `migration-current-${Date.now()}`;
-  const missingId = `migration-missing-${Date.now()}`;
+  const existingId = `migration-current-${testNow()}`;
+  const missingId = `migration-missing-${testNow()}`;
 
   SystemDataAccess.saveRecord({
     id: existingId,
@@ -53,4 +54,19 @@ test("legacy startup migration preserves existing domain records and backfills m
 
   assert.equal(SystemDataAccess.getRecordById(existingId)?.title, "Newer domain value");
   assert.equal(SystemDataAccess.getRecordById(missingId)?.title, "Legacy-only value");
+});
+
+test("legacy startup migration reports degraded when a record cannot be parsed", () => {
+  const malformedId = `migration-malformed-${testNow()}`;
+
+  try {
+    db.prepare("INSERT INTO erp_records (id, data) VALUES (?, ?)").run(malformedId, "not-json");
+
+    const result = runMigration();
+
+    assert.equal(result?.status, "degraded");
+    assert.match(result?.reason ?? "", /could not be verified/i);
+  } finally {
+    db.prepare("DELETE FROM erp_records WHERE id = ?").run(malformedId);
+  }
 });

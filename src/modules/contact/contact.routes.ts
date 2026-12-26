@@ -13,10 +13,37 @@ import path from 'path';
 import multer from 'multer';
 import { SystemDataAccess } from "../../system/data-access/SystemDataAccess";
 import { encryptSecret } from "../../services/secretEncryption";
+import { turnstileHostnameAllowlist, validateCloudflareTurnstile } from "../../services/cloudflareTurnstile";
 import { canAccountAccessLiveChat, createAnonymousLiveChatSession, createPrivateUploadToken, verifyAnonymousLiveChatToken, verifyPrivateUploadToken } from "./liveChatCapability";
 
 const router = express.Router();
 const canEditWeb = requirePermission("manageWeb");
+
+async function verifyPublicContactSubmission(req: any, res: any, next: any) {
+  const secret = process.env.CLOUDFLARE_TURNSTILE_SECRET_KEY?.trim();
+  if (!secret) return next();
+
+  const token = req.body?.turnstileToken;
+  if (typeof token !== "string" || token.length === 0 || token.length > 2048) {
+    return res.status(400).json({ success: false, error: "Please complete the security check and try again." });
+  }
+
+  try {
+    const valid = await validateCloudflareTurnstile(token, {
+      secret,
+      remoteIp: req.ip,
+      expectedAction: "contact",
+      expectedHostnames: turnstileHostnameAllowlist(),
+    });
+    if (!valid) {
+      return res.status(403).json({ success: false, error: "Security verification failed. Please try again." });
+    }
+    return next();
+  } catch (error) {
+    console.error("[Contact] Cloudflare Turnstile verification is unavailable.", error);
+    return res.status(503).json({ success: false, error: "Security verification is temporarily unavailable." });
+  }
+}
 
 const ensureClientAppointmentOwnership = db.transaction(() => {
   const columns = db.pragma("table_info(appointments)") as Array<{ name: string }>;
@@ -265,13 +292,13 @@ const getStatsHandler = (req: any, res: any) => {
 
 router.get("/contact/settings", getContactSettingsHandler);
 router.put("/contact/settings", canEditWeb, updateContactSettingsHandler);
-router.post("/contact/messages", createMessageHandler);
+router.post("/contact/messages", verifyPublicContactSubmission, createMessageHandler);
 router.get("/contact/messages", requireRoles("admin", "director", "manager", "controller"), getMessagesHandler);
 router.get("/contact/stats", requirePermission("viewReports"), getStatsHandler);
 
 router.get("/settings", getContactSettingsHandler);
 router.put("/settings", canEditWeb, updateContactSettingsHandler);
-router.post("/messages", createMessageHandler);
+router.post("/messages", verifyPublicContactSubmission, createMessageHandler);
 router.get("/messages", requireRoles("admin", "director", "manager", "controller"), getMessagesHandler);
 router.get("/stats", requirePermission("viewReports"), getStatsHandler);
 
@@ -645,7 +672,7 @@ router.post("/record-visitor", (req: any, res: any) => {
 });
 
 // Messages Routes
-router.post("/messages", (req: any, res: any) => {
+router.post("/messages", verifyPublicContactSubmission, (req: any, res: any) => {
   const { name, email, phone, content, file_url, file_name } = req.body;
   const created_at = new Date().toISOString();
   const today = created_at.split('T')[0];

@@ -1,6 +1,8 @@
 import dotenv from "dotenv";
 import { randomBytes } from "node:crypto";
+import { configureAppMode } from "./appMode";
 dotenv.config();
+const appMode = configureAppMode();
 
 const configuredSessionSecret = process.env.SESSION_SECRET?.trim();
 const isProduction = process.env.NODE_ENV === "production";
@@ -41,6 +43,7 @@ const sessionSecret = configuredSessionSecret || randomBytes(32).toString("hex")
 const configuredPort = Number(process.env.PORT);
 
 export const config = {
+  APP_MODE: appMode,
   PORT: Number.isFinite(configuredPort) && configuredPort > 0 ? configuredPort : 3000,
   HOST: process.env.HOST || "0.0.0.0",
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || "",
@@ -52,6 +55,9 @@ export const config = {
   HERMES_PROVIDER: process.env.HERMES_PROVIDER || "openai",
   AGENT_RUNTIME_API_URL: (process.env.AGENT_RUNTIME_API_URL || "").replace(/\/+$/, ""),
   AGENT_RUNTIME_API_KEY: process.env.AGENT_RUNTIME_API_KEY || "",
+  AGENT_REACH_API_URL: (process.env.AGENT_REACH_API_URL || "https://agent-reach.ai").replace(/\/+$/, ""),
+  AGENT_REACH_API_KEY: process.env.AGENT_REACH_API_KEY || "",
+  AGENT_REACH_MAX_CHARGE_MICRO_USD: Number(process.env.AGENT_REACH_MAX_CHARGE_MICRO_USD) || 20000,
   OLLAMA_BASE_URL: (process.env.OLLAMA_BASE_URL || "http://localhost:11434").replace(/\/$/, ""),
   MQTT_URL: process.env.MQTT_URL || "",
   MQTT_USERNAME: process.env.MQTT_USERNAME || "",

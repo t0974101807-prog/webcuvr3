@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -71,7 +72,7 @@ function authHeader(username: string) {
   let sessionId = sessionIds.get(user.id);
   if (!sessionId) {
     sessionId = `framework-test-session-${user.id}`;
-    if (!AuthService.claimLoginSession(user.id, sessionId, Date.now() + 60 * 60 * 1000)) {
+    if (!AuthService.claimLoginSession(user.id, sessionId, testNow() + 60 * 60 * 1000)) {
       throw new Error("Unable to create isolated framework-agent test login session.");
     }
     sessionIds.set(user.id, sessionId);

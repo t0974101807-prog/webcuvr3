@@ -41,6 +41,18 @@ test("uses legacy logo values only when a separate logo setting is absent", () =
   });
 });
 
+test("keeps a saved secure-upload logo instead of reverting to the legacy logo", () => {
+  const uploadedLogo = "/api/secure-files/private-123e4567-e89b-12d3-a456-426614174000.png?token=eyJhbGciOiJIUzI1NiJ9.signature";
+  assert.deepEqual(normalizeContactLogoSettings({
+    logo_url: OFFICIAL_BRAND_LOGO_URL,
+    logo_portal_url: uploadedLogo
+  }), {
+    logo_url: OFFICIAL_BRAND_LOGO_URL,
+    logo_cms_url: OFFICIAL_BRAND_LOGO_URL,
+    logo_portal_url: uploadedLogo
+  });
+});
+
 test("uses official defaults when the server has no stored logo settings", () => {
   assert.deepEqual(normalizeContactLogoSettings({}), {
     logo_url: OFFICIAL_BRAND_LOGO_URL,

@@ -4,6 +4,7 @@ import os from "os";
 import fs from "fs";
 import { systemLogs } from "../../server";
 import db from "../../db/database";
+import { handleMockDataReset } from "./mockDataReset";
 import { getAdminFirestore } from "../../firebaseAdmin";
 import { auth, checkResourceAccess, requireAdmin, requirePermission, requireRoles } from "../../middleware/auth";
 import { mapRoleToDb } from "../../utils/role";
@@ -15,7 +16,6 @@ import { SharedDirectoryService } from "../../application/services/sharedDirecto
 import { SystemDataAccess } from "../../system/data-access/SystemDataAccess";
 import { buildDashboardMonthlyCashFlow, countRecentTimestampedEvents, getDashboardStatsRecords, isNewDeviceLoginAudit, isOnLocalDay, summarizeDashboardRecords } from "./dashboardStats";
 import { hostResourceSampler, resolveSqliteDatabasePath } from "../../services/HostResourceSampler";
-import { DEFAULT_BRAND_IDENTITY, normalizeBrandIdentity } from "../../utils/brandIdentity";
 import {
   DEFAULT_COMPANY_CULTURE,
   normalizeCompanyCulture,
@@ -26,12 +26,21 @@ import {
   type CompanyCultureRevisionChange,
 } from "../../utils/companyCulture";
 import qaEvaluationRoutes from "./qa.routes";
+import {
+  getSystemBrandIdentity,
+  getSystemBrandTheme,
+  getSystemThemePreference,
+  putSystemThemePreference,
+  putSystemBrandIdentity,
+} from "./systemSettingsHandlers";
+import { buildSecurityPosture } from "../../services/securityPosture";
 import { isFirestoreManualSyncEnabled } from "../../db/firestoreSyncPolicy";
 import { canSearchPrivateLegalDocuments, filterGlobalSearchRecords, searchLegacyCases, searchLegacyFiles } from "./globalSearchAccess";
 import { requireInternalAuditLogWrite, requireInternalRoleAccess } from "../cases/auditLogAccess";
 import { canViewSystemFinance, requireSystemMonitorAccess } from "./systemAccess";
 import { getSystemAuditStatus } from "./systemAuditStatus";
 import { isValidPrometheusBearerToken, renderPrometheusProcessMetrics } from "./prometheusMetrics";
+import mailCenterRoutes from "./mailCenter.routes";
 import {
   compareVersions,
   parseGitHubReleases,
@@ -47,6 +56,12 @@ import path from "node:path";
 const router = Router();
 const firestoreDb = getAdminFirestore();
 router.use(qaEvaluationRoutes);
+router.get("/brand-identity", auth, getSystemBrandIdentity);
+router.get("/brand-theme", getSystemBrandTheme);
+router.get("/preferences/theme", auth, getSystemThemePreference);
+router.put("/preferences/theme", auth, putSystemThemePreference);
+router.put("/brand-identity", requireRoles("admin", "director"), putSystemBrandIdentity);
+router.use("/mail", mailCenterRoutes);
 
 function loadCompanyCulture() {
   const stored = db.prepare("SELECT value FROM settings WHERE key = ?").get("company_culture") as { value?: string } | undefined;
@@ -143,6 +158,80 @@ function validateReleaseMutationResponse(value: unknown, repository: string, exp
   }
   return { id: release.id as number, htmlUrl: url.toString() };
 }
+
+router.get("/releases/latest", async (req, res) => {
+  if (process.env.APP_UPDATES_PUBLIC !== "true") {
+    return res.status(503).json({ success: false, error: "Public app update checks are not enabled." });
+  }
+
+  const currentVersion = typeof req.query.currentVersion === "string" ? req.query.currentVersion : "";
+  const platform = typeof req.query.platform === "string" ? req.query.platform : "";
+  if (compareVersions(currentVersion, currentVersion) === null) {
+    return res.status(400).json({ success: false, error: "Current app version must use semantic version format." });
+  }
+  if (!["ios", "android", "tauri", "web"].includes(platform)) {
+    return res.status(400).json({ success: false, error: "App platform is invalid." });
+  }
+
+  const safeRepository = getReleaseRepository(res);
+  if (!safeRepository) return;
+
+  let releases: ReturnType<typeof parseGitHubReleases>;
+  if (releaseCache?.repository === safeRepository && releaseCache.expiresAt > Date.now()) {
+    releases = releaseCache.releases;
+  } else {
+    try {
+      const headers = process.env.GITHUB_TOKEN
+        ? githubApiHeaders(process.env.GITHUB_TOKEN)
+        : { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+      const response = await fetch(
+        `https://api.github.com/repos/${safeRepository}/releases?per_page=20`,
+        { headers, signal: AbortSignal.timeout(8_000) },
+      );
+      if (!response.ok) {
+        console.error("Public GitHub releases request failed:", { status: response.status, repository: safeRepository });
+        return res.status(502).json({ success: false, error: "Không thể kiểm tra phiên bản mới. Vui lòng thử lại sau." });
+      }
+      releases = parseGitHubReleases(await response.json(), safeRepository);
+      releaseCache = { repository: safeRepository, releases, expiresAt: Date.now() + 5 * 60 * 1000 };
+    } catch (error) {
+      console.error("Public GitHub releases request failed:", error);
+      return res.status(502).json({ success: false, error: "Không thể kiểm tra phiên bản mới. Vui lòng thử lại sau." });
+    }
+  }
+
+  const latestRelease = releases.find((release) => !release.draft && !release.prerelease) || null;
+  let storeUrl: string | null = null;
+  const configuredStoreUrl = platform === "ios"
+    ? process.env.IOS_APP_STORE_URL
+    : platform === "android"
+      ? process.env.ANDROID_PLAY_STORE_URL
+      : undefined;
+  if (configuredStoreUrl) {
+    try {
+      const url = new URL(configuredStoreUrl);
+      const validStoreHost = platform === "ios"
+        ? url.hostname === "apps.apple.com"
+        : url.hostname === "play.google.com" && url.searchParams.get("id") === "com.anhduonglaw.app";
+      if (url.protocol !== "https:" || !validStoreHost) throw new Error("Store URL does not match the app platform.");
+      storeUrl = url.toString();
+    } catch (error) {
+      console.error("Mobile app store URL is invalid:", { platform, error });
+      return res.status(500).json({ success: false, error: "Liên kết cửa hàng ứng dụng chưa được cấu hình đúng." });
+    }
+  }
+
+  const comparison = latestRelease ? compareVersions(latestRelease.tagName, currentVersion) : null;
+  return res.json({
+    success: true,
+    currentVersion,
+    latestRelease,
+    updateAvailable: comparison !== null && comparison > 0,
+    downloadUrl: latestRelease?.htmlUrl || null,
+    storeUrl,
+    cachedForSeconds: 300,
+  });
+});
 
 router.get("/releases", requireRoles("admin", "director"), async (_req, res) => {
   const safeRepository = getReleaseRepository(res);
@@ -670,31 +759,6 @@ router.get("/dashboard/overview", requireSystemMonitorAccess, (req: any, res: an
   }
 });
 
-  router.get("/brand-identity", auth, (_req, res) => {
-    try {
-      const stored = db.prepare("SELECT value FROM settings WHERE key = ?").get("brand_identity") as { value?: string } | undefined;
-      const parsed = stored?.value ? JSON.parse(stored.value) : DEFAULT_BRAND_IDENTITY;
-      res.json({ success: true, data: normalizeBrandIdentity(parsed) });
-    } catch (error: any) {
-      console.error("GET /system/brand-identity error:", error);
-      res.status(500).json({ success: false, error: "Không thể tải bộ nhận diện thương hiệu" });
-    }
-  });
-
-  router.put("/brand-identity", requireRoles("admin", "director"), (req: any, res: any) => {
-    try {
-      const brandIdentity = normalizeBrandIdentity(req.body);
-      db.prepare(`
-        INSERT INTO settings (key, value) VALUES (?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-      `).run("brand_identity", JSON.stringify(brandIdentity));
-      res.json({ success: true, data: brandIdentity });
-    } catch (error: any) {
-      console.error("PUT /system/brand-identity error:", error);
-      res.status(500).json({ success: false, error: "Không thể lưu bộ nhận diện thương hiệu" });
-    }
-  });
-
 router.get("/company-culture/public", (_req, res) => {
   try {
     res.json({ success: true, data: toPublicCompanyCulture(loadCompanyCulture()) });
@@ -798,6 +862,11 @@ router.post("/audit-logs", requireInternalAuditLogWrite, (req: any, res) => {
     console.error("[AuditLog] Failed to record client-reported event:", error);
     return res.status(500).json({ success: false, error: "Unable to record audit log" });
   }
+});
+
+router.get("/security-posture", requireSystemMonitorAccess, (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.json({ success: true, data: buildSecurityPosture(process.env) });
 });
 
 router.get("/status", requireSystemMonitorAccess, (req, res) => {
@@ -1876,83 +1945,6 @@ router.get("/memory/events", requireSystemMonitorAccess, (req: any, res: any) =>
 });
 
 // Endpoint to reset and clear all simulated / mock data
-router.post("/reset-mock-data", requirePermission("manageUsers"), async (req, res) => {
-  try {
-    if (process.env.NODE_ENV === "production") {
-      return res.status(403).json({ success: false, error: "Mock data reset is disabled in production." });
-    }
-    if (req.body?.confirmation !== "DELETE_SEEDED_MOCK_DATA") {
-      return res.status(400).json({ success: false, error: "Explicit seeded-data reset confirmation is required." });
-    }
-
-    const tablesToCheck = [
-      'erp_records',
-      'cases',
-      'clients',
-      'tasks',
-      'invoices',
-      'payments',
-      'payment_schedules',
-      'payment_transactions',
-      'payment_events',
-      'court_schedule',
-      'voip_calls',
-      'call_events',
-      'system_performance_metrics',
-      'quality_assurance_evaluations',
-      'qc_records',
-      'recycle_bin',
-      'system_events',
-      'system_notifications',
-      'live_messages',
-      'record_messages',
-      'finance_transactions',
-      'company_assets',
-      'company_debts',
-      'tax_reports',
-      'budget_plans',
-      'salary_payment_orders',
-      'visitor_stats',
-      'messages'
-    ];
-    
-    const { clearSeededFirestoreDocuments } = await import("../../db/firestore-sync");
-    const seededCloudRows = await clearSeededFirestoreDocuments();
-    const seededLocalRows = db.transaction(() => {
-      let deleted = 0;
-      for (const table of tablesToCheck) {
-        const columns = db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>;
-        if (columns.some((column) => column.name === "is_seed")) {
-          deleted += db.prepare(`DELETE FROM "${table}" WHERE is_seed = 1`).run().changes;
-        } else if (table === "erp_records" && columns.some((column) => column.name === "data")) {
-          deleted += db.prepare(`
-            DELETE FROM erp_records
-            WHERE CASE WHEN json_valid(data) THEN json_extract(data, '$.is_seed') = 1 ELSE 0 END
-          `).run().changes;
-        }
-      }
-      return deleted;
-    })();
-
-    
-    // Broadcast real-time update if socket is mounted
-    try {
-      const io = req.app.get("socketio");
-      if (io) {
-        io.emit("users_updated");
-        io.to("authenticated_users").emit("erp_record_updated");
-        io.to("authenticated_users").emit("erp_record_deleted");
-      }
-    } catch(se) {}
-
-    res.json({
-      success: true,
-      message: "Đã xóa các bản ghi dữ liệu mẫu được đánh dấu.",
-      deleted: { local: seededLocalRows, cloud: seededCloudRows }
-    });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: err.message });
-  }
-});
+router.post("/reset-mock-data", requirePermission("manageUsers"), handleMockDataReset);
 
 export default router;

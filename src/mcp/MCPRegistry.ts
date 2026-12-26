@@ -1,5 +1,5 @@
 import db from "../db/database";
-import { AgentMemoryService } from "../modules/ai/memory.service";
+import { AgentMemoryService } from "../application/agentMemory/AgentMemoryService";
 
 /* ========================================================================= */
 /* 1. MCP TYPES & INTERFACES                                                 */

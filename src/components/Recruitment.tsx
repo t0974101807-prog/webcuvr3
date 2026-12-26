@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { motion, AnimatePresence } from 'motion/react';
 import { fetchApi } from '../utils/api';
+import { getMappedPathId, toRouteSlug } from '../utils/routes';
 import { 
   Briefcase, 
   MapPin, 
@@ -164,21 +165,47 @@ export default function Recruitment() {
     }
   };
 
-  // Listen for custom events from navbar
+  // Listen for custom events and URL changes from navbar.
   useEffect(() => {
+    const applyUrlTab = () => {
+      const tabSlugs: Record<string, string> = {
+        'vi-tri-tuyen-dung': 'jobs',
+        'moi-truong-phuc-loi': 'culture',
+        'quy-trinh-tuyen-dung': 'process',
+        'nop-ho-so-truc-tuyen': 'apply',
+      };
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      setActiveTab(tabParam || getMappedPathId(window.location.pathname, tabSlugs, 'jobs'));
+    };
+
+    applyUrlTab();
     const handleOpenTab = (e: Event) => {
       const customEvent = e as CustomEvent;
       if (customEvent.detail && customEvent.detail.tab) {
         setActiveTab(customEvent.detail.tab);
-        // If it's a specific job application from modal trigger, let's set it
         if (customEvent.detail.jobTitle) {
           setJobTitle(customEvent.detail.jobTitle);
         }
       }
     };
     window.addEventListener('open-recruitment-tab', handleOpenTab);
-    return () => window.removeEventListener('open-recruitment-tab', handleOpenTab);
+    window.addEventListener('popstate', applyUrlTab);
+    return () => {
+      window.removeEventListener('open-recruitment-tab', handleOpenTab);
+      window.removeEventListener('popstate', applyUrlTab);
+    };
   }, []);
+
+  const selectTab = (tabId: string) => {
+    setActiveTab(tabId);
+    const tabSlug: Record<string, string> = {
+      jobs: 'vi-tri-tuyen-dung',
+      culture: 'moi-truong-phuc-loi',
+      process: 'quy-trinh-tuyen-dung',
+      apply: 'nop-ho-so-truc-tuyen',
+    };
+    window.history.pushState({}, '', `/tuyen-dung/${tabSlug[tabId] || toRouteSlug(tabId)}`);
+  };
 
   // Handle fake file upload
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -250,7 +277,7 @@ export default function Recruitment() {
   const handleApplyNowFromJob = (job: RecruitmentJob) => {
     setJobTitle(job.title);
     setSelectedJob(null);
-    setActiveTab('apply');
+    selectTab('apply');
     // Scroll to the recruitment section with minor delay to sync state
     setTimeout(() => {
       const el = document.getElementById('recruitment');
@@ -268,7 +295,7 @@ export default function Recruitment() {
   });
 
   return (
-    <section id="recruitment" className="py-16 md:py-24 bg-[#FAF9F6] relative overflow-hidden">
+    <section id="recruitment" className="recruitment-page py-16 md:py-24 bg-[#FAF9F6] dark:bg-[#0A0E17] dark:text-slate-100 relative overflow-hidden transition-colors duration-300">
       {/* Decorative background shapes */}
       <div className="absolute top-0 left-0 w-96 h-96 bg-[var(--color-primary)]/5 rounded-full blur-3xl -translate-x-1/2 -translate-y-1/2 -z-10" />
       <div className="absolute bottom-0 right-0 w-[500px] h-[500px] bg-[var(--color-accent)]/5 rounded-full blur-3xl translate-x-1/3 translate-y-1/3 -z-10" />
@@ -277,7 +304,7 @@ export default function Recruitment() {
         
         {/* Section Header */}
         <div className="text-center max-w-3xl mx-auto mb-16">
-          <h2 className="text-[var(--color-accent)] font-semibold uppercase tracking-[0.25em] mb-4 text-xs sm:text-sm">
+          <h2 className="text-[var(--color-accent)] dark:text-[#F2D27A] font-semibold uppercase tracking-[0.25em] mb-4 text-xs sm:text-sm">
             Tuyển dụng & Sự nghiệp
           </h2>
           <h3 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-[var(--color-text-dark)] mb-6 leading-tight">
@@ -299,7 +326,7 @@ export default function Recruitment() {
             <button
               key={tab.id}
               onClick={() => {
-                setActiveTab(tab.id);
+                selectTab(tab.id);
                 if (tab.id === 'apply' && !jobTitle && filteredPositions.length > 0) {
                   setJobTitle(filteredPositions[0].title);
                 }
@@ -402,7 +429,7 @@ export default function Recruitment() {
                           <span className="bg-[var(--color-primary)]/10 text-[var(--color-primary)] text-[10px] sm:text-xs font-bold px-3 py-1 rounded-full uppercase tracking-wider">
                             {job.type}
                           </span>
-                          <div className="flex items-center gap-3 text-xs text-gray-500 font-semibold">
+                          <div className="flex items-center gap-3 text-xs text-gray-500 dark:text-slate-300 font-semibold">
                             <span className="flex items-center gap-1">
                               <MapPin size={13} className="text-red-400" /> {job.location}
                             </span>
@@ -414,7 +441,7 @@ export default function Recruitment() {
                         </div>
 
                         {/* Title */}
-                        <h4 className="text-xl sm:text-2xl font-serif font-bold text-slate-800 mb-3 group-hover:text-[var(--color-primary)] transition-colors line-clamp-1">
+                        <h4 className="text-xl sm:text-2xl font-serif font-bold text-slate-800 dark:text-white mb-3 group-hover:text-[var(--color-primary)] dark:group-hover:text-[var(--color-accent)] transition-colors line-clamp-1">
                           {job.title}
                         </h4>
 
@@ -427,7 +454,7 @@ export default function Recruitment() {
                       {/* Footer Details */}
                       <div className="flex items-center justify-between pt-4 border-t border-slate-100 mt-4">
                         <span className="text-xs text-slate-400 font-medium">Hạn nộp: Nhận hồ sơ thường xuyên</span>
-                        <button className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-primary)] group-hover:text-[var(--color-accent)] transition-colors">
+                        <button className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-primary)] group-hover:text-[var(--color-accent)] dark:text-[#F2D27A] transition-colors">
                           Xem chi tiết <ArrowRight size={14} className="transition-transform group-hover:translate-x-1" />
                         </button>
                       </div>
@@ -586,7 +613,7 @@ export default function Recruitment() {
                   <div className="absolute right-6 top-1/2 -translate-y-1/2 opacity-10 pointer-events-none hidden sm:block">
                     <Send size={120} />
                   </div>
-                  <h4 className="text-2xl sm:text-3xl font-serif font-bold mb-2">Biểu Mẫu Ứng Tuyển Trực Tuyến</h4>
+                  <h4 className="text-2xl sm:text-3xl font-serif font-bold mb-2 text-white">Biểu Mẫu Ứng Tuyển Trực Tuyến</h4>
                   <p className="text-white/80 text-xs sm:text-sm">
                     Hãy điền đầy đủ thông tin bên dưới và tải lên CV của bạn. Chúng tôi sẽ phản hồi trong vòng 48 giờ làm việc.
                   </p>

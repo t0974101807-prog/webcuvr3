@@ -402,11 +402,89 @@ db.exec(`
     value TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS app_license_keys (
+    id TEXT PRIMARY KEY,
+    key_hash TEXT NOT NULL UNIQUE,
+    key_prefix TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
+    max_activations INTEGER NOT NULL,
+    expires_at TEXT,
+    created_by INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS app_license_activations (
+    license_id TEXT NOT NULL REFERENCES app_license_keys(id) ON DELETE CASCADE,
+    installation_hash TEXT NOT NULL,
+    activated_at TEXT NOT NULL,
+    PRIMARY KEY (license_id, installation_hash)
+  );
+  CREATE TABLE IF NOT EXISTS app_license_trials (
+    installation_hash TEXT PRIMARY KEY,
+    started_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_app_license_activations_installation
+    ON app_license_activations(installation_hash);
+
   CREATE TABLE IF NOT EXISTS settings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     key TEXT UNIQUE,
     value TEXT
   );
+  CREATE TABLE IF NOT EXISTS mail_accounts (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    mailbox_type TEXT NOT NULL CHECK (mailbox_type IN ('shared', 'individual')),
+    owner_user_id INTEGER,
+    is_system_default INTEGER NOT NULL DEFAULT 0,
+    smtp_host TEXT NOT NULL,
+    smtp_port INTEGER NOT NULL,
+    smtp_secure INTEGER NOT NULL DEFAULT 0,
+    smtp_user TEXT NOT NULL,
+    smtp_password TEXT NOT NULL,
+    imap_host TEXT NOT NULL,
+    imap_port INTEGER NOT NULL,
+    imap_secure INTEGER NOT NULL DEFAULT 0,
+    imap_user TEXT NOT NULL,
+    imap_password TEXT NOT NULL,
+    created_by INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_mail_accounts_owner
+    ON mail_accounts(owner_user_id, mailbox_type);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_mail_accounts_shared_email
+    ON mail_accounts(lower(email)) WHERE mailbox_type = 'shared';
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_mail_accounts_individual_email
+    ON mail_accounts(owner_user_id, lower(email)) WHERE mailbox_type = 'individual';
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_mail_accounts_system_default
+    ON mail_accounts(is_system_default) WHERE is_system_default = 1;
+  CREATE TABLE IF NOT EXISTS mail_account_members (
+    account_id TEXT NOT NULL REFERENCES mail_accounts(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL,
+    can_read INTEGER NOT NULL DEFAULT 1,
+    can_send INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (account_id, user_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_mail_account_members_user
+    ON mail_account_members(user_id, account_id);
+  CREATE TABLE IF NOT EXISTS mail_logs (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    actor_user_id INTEGER NOT NULL,
+    direction TEXT NOT NULL CHECK (direction IN ('inbound', 'outbound')),
+    recipients TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('sent', 'failed')),
+    message_id TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_mail_logs_account_created
+    ON mail_logs(account_id, created_at DESC);
   CREATE TABLE IF NOT EXISTS feature_requests (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -628,6 +706,24 @@ db.exec(`
     status TEXT DEFAULT 'Active',
     digital_signature TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS hr_insurance_events (
+    id TEXT PRIMARY KEY,
+    employee_id TEXT NOT NULL,
+    employee_name TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    effective_date TEXT NOT NULL,
+    previous_base REAL,
+    new_base REAL,
+    contract_type TEXT,
+    title TEXT,
+    start_date TEXT,
+    note TEXT NOT NULL DEFAULT '',
+    created_by TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_hr_insurance_events_effective_date
+    ON hr_insurance_events(effective_date, employee_id);
 
   CREATE TABLE IF NOT EXISTS hr_equipment (
     id TEXT PRIMARY KEY,

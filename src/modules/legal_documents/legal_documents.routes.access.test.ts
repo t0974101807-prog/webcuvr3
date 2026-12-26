@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -29,7 +30,7 @@ function createUser(username: string, role: string, accountType: string) {
   `).run(username, username, role, accountType);
   const id = Number(result.lastInsertRowid);
   const sessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(id, sessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(id, sessionId, testNow() + 60_000), true);
   const token = AuthService.generateJwtToken({ id, username, name: username, role, account_type: accountType }, sessionId);
   return token;
 }

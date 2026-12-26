@@ -15,6 +15,7 @@ const allowedPasswordResetRoutes = new Set([
   "GET /api/me",
   "GET /api/auth/me",
   "GET /api/auth/auth/me",
+  "GET /api/system/preferences/theme",
   "POST /api/logout",
   "POST /api/auth/logout",
   "POST /api/auth/auth/logout",

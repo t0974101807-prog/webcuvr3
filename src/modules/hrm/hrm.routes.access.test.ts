@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -34,7 +35,7 @@ function createUser(username: string, role: string, accountType = "INTERNAL") {
   `).run(username, "unused-test-hash", username, role, accountType, "45000000", "5000000");
   const id = Number(result.lastInsertRowid);
   const sessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(id, sessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(id, sessionId, testNow() + 60_000), true);
   const token = AuthService.generateJwtToken({ id, username, name: username, role, account_type: accountType }, sessionId);
   return { id, token };
 }
@@ -208,4 +209,43 @@ test("HR dashboard counts directory staff and reads stale device status without 
   assert.equal(result.data.totalEmployees, SharedDirectoryService.listStaff().length);
   assert.equal(result.data.timekeepers.find(device => device.id === staleDeviceId)?.status, "Offline");
   assert.equal(storedDevice.status, "online");
+});
+
+test("insurance event records require HR management permission and preserve employee snapshots", async () => {
+  const staffId = (db.prepare("SELECT id FROM users WHERE username = ?").get("hr-access-test-staff") as { id: number }).id;
+  const denied = await fetch(`${baseUrl}/api/hr/insurance-events`, {
+    headers: { Authorization: `Bearer ${controller.token}` },
+  });
+  assert.equal(denied.status, 403);
+
+  const invalidDecrease = await fetch(`${baseUrl}/api/hr/insurance-events`, {
+    method: "POST",
+    headers: { "content-type": "application/json", Authorization: `Bearer ${hrAdmin.token}` },
+    body: JSON.stringify({
+      employee_id: staffId,
+      event_type: "insurance_decrease",
+      effective_date: "2026-06-01",
+      previous_base: 10_000_000,
+      new_base: 0,
+    }),
+  });
+  assert.equal(invalidDecrease.status, 400);
+
+  const response = await fetch(`${baseUrl}/api/hr/insurance-events`, {
+    method: "POST",
+    headers: { "content-type": "application/json", Authorization: `Bearer ${hrAdmin.token}` },
+    body: JSON.stringify({
+      employee_id: staffId,
+      event_type: "insurance_join",
+      effective_date: "2026-06-01",
+      previous_base: 0,
+      new_base: 15_000_000,
+    }),
+  });
+  const result = await response.json() as { data: Record<string, unknown> };
+
+  assert.equal(response.status, 201);
+  assert.equal(result.data.employee_name, "hr-access-test-staff");
+  assert.equal(result.data.previous_base, 0);
+  assert.equal(result.data.new_base, 15_000_000);
 });

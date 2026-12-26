@@ -22,6 +22,7 @@ import {
 import { buildMonthlyAttendanceRows } from "./hrAttendance";
 import { buildPayrollImportRows } from "../modules/hrm/payrollImport";
 import { canViewPayroll as hasPayrollReadAccess } from "../utils/hrPermissions";
+import { buildWorkforceAnalytics, type HrInsuranceEventType } from "../modules/hrm/workforceAnalytics";
 
 const SYSTEM_TITLES = [
   'Giám đốc',
@@ -51,6 +52,14 @@ const PIT_BRACKETS_2026 = [
   { level: 4, monthly: 'Trên 60 đến 100 triệu', rate: '30%', formula: '30% x TNTT - 9,5 triệu', deduction: '9.500.000 đ' },
   { level: 5, monthly: 'Trên 100 triệu', rate: '35%', formula: '35% x TNTT - 14,5 triệu', deduction: '14.500.000 đ' }
 ];
+
+const INSURANCE_EVENT_LABELS: Record<HrInsuranceEventType, string> = {
+  official_contract: "Ký hợp đồng chính thức",
+  insurance_join: "Báo tăng tham gia BHXH",
+  insurance_increase: "Tăng mức đóng BHXH",
+  insurance_decrease: "Giảm mức đóng BHXH",
+  insurance_stop: "Báo giảm / ngừng BHXH",
+};
 
 const payrollNumber = (value: any) => Number(value || 0).toLocaleString('vi-VN');
 
@@ -126,7 +135,7 @@ export default function HrDashboard({
   const textLabel = isDarkMode ? "text-slate-200" : "text-slate-700";
 
   // Navigation State
-  const [hrSubTool, setHrSubTool] = useState<"dashboard" | "info" | "org" | "attendance" | "requests" | "payroll" | "performance" | "training" | "ai_assistant">("dashboard");
+  const [hrSubTool, setHrSubTool] = useState<"dashboard" | "info" | "analytics" | "org" | "attendance" | "requests" | "payroll" | "performance" | "training" | "ai_assistant">("dashboard");
   const [fullScreenSubTools, setFullScreenSubTools] = useState<Record<string, boolean>>({});
 
   const toggleFullScreen = (tabId: string) => {
@@ -138,6 +147,10 @@ export default function HrDashboard({
 
   const [hrMonth, setHrMonth] = useState(() => getCurrentPayrollPeriod().month);
   const [hrYear, setHrYear] = useState(() => getCurrentPayrollPeriod().year);
+  const [analyticsPeriod, setAnalyticsPeriod] = useState<"month" | "quarter" | "year">("month");
+  const [analyticsQuarter, setAnalyticsQuarter] = useState(() => String(Math.ceil(Number(getCurrentPayrollPeriod().month) / 3)));
+  const [analyticsPopulation, setAnalyticsPopulation] = useState<"workforce" | "insured">("workforce");
+  const [analyticsBreakdown, setAnalyticsBreakdown] = useState<"contractType" | "title" | "tenure" | "insuranceTenure">("contractType");
 
   // API Data States
   const [dashboardData, setDashboardData] = useState<any>(null);
@@ -163,11 +176,34 @@ export default function HrDashboard({
   const [recruitmentList, setRecruitmentList] = useState<any[]>([]);
   const [websiteRecruitment, setWebsiteRecruitment] = useState<any[]>([]);
   const [orgChart, setOrgChart] = useState<any>(null);
+  const [insuranceEvents, setInsuranceEvents] = useState<any[]>([]);
+  const [isSavingInsuranceEvent, setIsSavingInsuranceEvent] = useState(false);
+  const [insuranceEventForm, setInsuranceEventForm] = useState({
+    employee_id: "",
+    event_type: "insurance_join" as HrInsuranceEventType,
+    effective_date: getDateInputValue(new Date()),
+    previous_base: "0",
+    new_base: "",
+    note: "",
+  });
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   // Active / Selected States
   const [selectedPersonnelDetail, setSelectedPersonnelDetail] = useState<any>(null);
   const [isAddPersonnelModalOpen, setIsAddPersonnelModalOpen] = useState<boolean>(false);
+  const [isSavingPersonnel, setIsSavingPersonnel] = useState(false);
+  const [newPersonnelForm, setNewPersonnelForm] = useState(() => ({
+    name: "",
+    email: "",
+    username: "",
+    password: "",
+    title: "Chuyên viên pháp lý",
+    salary: "",
+    department: "Khối Tố tụng & Dân sự",
+    branch: officesList?.[0]?.short_name || officesList?.[0]?.name || "Trụ sở chính",
+    start_date: getDateInputValue(new Date()),
+    contract_type: "HĐLĐ 12-36 tháng",
+  }));
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
   const [selectedPayslipEmployee, setSelectedPayslipEmployee] = useState<any>(null);
   const [payrollEditor, setPayrollEditor] = useState<any>(null);
@@ -644,7 +680,7 @@ export default function HrDashboard({
       const attendancePromise = loadAttendanceData();
       
       const [
-        dashRes, empRes, deptRes, posRes, shiftRes, leaveRes, tripRes, otRes, payRes, kpiRes, contractRes, eqRes, trainRes, recRes, orgRes
+        dashRes, empRes, deptRes, posRes, shiftRes, leaveRes, tripRes, otRes, payRes, kpiRes, contractRes, eqRes, trainRes, recRes, orgRes, insuranceEventRes
       ] = await Promise.all([
         fetchApi("/api/hr/dashboard").then(r => r.json()).catch(() => null),
         fetchApi("/api/hr/employees").then(r => r.json()).catch(() => null),
@@ -660,7 +696,8 @@ export default function HrDashboard({
         fetchApi("/api/hr/equipment").then(r => r.json()).catch(() => null),
         fetchApi("/api/hr/training").then(r => r.json()).catch(() => null),
         fetchApi("/api/hr/recruitment").then(r => r.json()).catch(() => null),
-        fetchApi("/api/hr/org-chart").then(r => r.json()).catch(() => null)
+        fetchApi("/api/hr/org-chart").then(r => r.json()).catch(() => null),
+        fetchApi("/api/hr/insurance-events").then(r => r.json()).catch(() => null)
       ]);
 
       if (dashRes?.success) setDashboardData(dashRes.data);
@@ -678,6 +715,7 @@ export default function HrDashboard({
       if (trainRes?.success) setTrainingList(trainRes.data);
       if (recRes?.success) setRecruitmentList(recRes.data);
       if (orgRes?.success) setOrgChart(orgRes.data);
+      if (insuranceEventRes?.success) setInsuranceEvents(insuranceEventRes.data);
 
       await attendancePromise;
     } catch (error) {
@@ -844,6 +882,28 @@ export default function HrDashboard({
   const displayLeaves = useMemo(() => {
     return leaveData.length > 0 ? leaveData : initialLeaves;
   }, [leaveData, initialLeaves]);
+
+  const workforcePeriod = useMemo(() => {
+    const year = Number(hrYear);
+    let startMonth = Number(hrMonth);
+    let endMonth = startMonth;
+    if (analyticsPeriod === "quarter") {
+      startMonth = (Number(analyticsQuarter) - 1) * 3 + 1;
+      endMonth = startMonth + 2;
+    } else if (analyticsPeriod === "year") {
+      startMonth = 1;
+      endMonth = 12;
+    }
+    const startDate = `${year}-${String(startMonth).padStart(2, "0")}-01`;
+    const lastDay = new Date(Date.UTC(year, endMonth, 0)).getUTCDate();
+    const endDate = `${year}-${String(endMonth).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+    return { startDate, endDate, year };
+  }, [analyticsPeriod, analyticsQuarter, hrMonth, hrYear]);
+
+  const workforceAnalytics = useMemo(
+    () => buildWorkforceAnalytics(displayStaff, insuranceEvents, workforcePeriod),
+    [displayStaff, insuranceEvents, workforcePeriod],
+  );
 
   // Filters for staff
   const filteredStaff = useMemo(() => {
@@ -1187,6 +1247,43 @@ export default function HrDashboard({
     }
   };
 
+  const saveInsuranceEvent = async () => {
+    const eventType = insuranceEventForm.event_type;
+    const payload = {
+      employee_id: insuranceEventForm.employee_id,
+      event_type: eventType,
+      effective_date: insuranceEventForm.effective_date,
+      previous_base: eventType === "official_contract" ? null : eventType === "insurance_join" ? 0 : Number(insuranceEventForm.previous_base),
+      new_base: eventType === "official_contract" ? null : eventType === "insurance_stop" ? 0 : Number(insuranceEventForm.new_base),
+      note: insuranceEventForm.note,
+    };
+    setIsSavingInsuranceEvent(true);
+    try {
+      const response = await fetchApi("/api/hr/insurance-events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || "Không thể ghi nhận biến động BHXH.");
+      setInsuranceEvents(previous => [result.data, ...previous]);
+      setInsuranceEventForm(previous => ({
+        ...previous,
+        employee_id: "",
+        event_type: "insurance_join",
+        previous_base: "0",
+        new_base: "",
+        note: "",
+        effective_date: getDateInputValue(new Date()),
+      }));
+      showToast("Đã ghi nhận biến động nhân sự / BHXH.");
+    } catch (error: any) {
+      showToast(error.message || "Không thể ghi nhận biến động nhân sự / BHXH.");
+    } finally {
+      setIsSavingInsuranceEvent(false);
+    }
+  };
+
   const deleteShift = async (shift: any) => {
     if (!window.confirm(`Xóa ca ${shift.name || shift.code}?`)) return;
     try {
@@ -1200,6 +1297,43 @@ export default function HrDashboard({
     }
   };
 
+
+  const saveNewPersonnel = async () => {
+    if (!newPersonnelForm.name.trim() || !newPersonnelForm.email.trim() || !newPersonnelForm.password) {
+      showToast("Vui lòng nhập họ tên, email và mật khẩu tài khoản.");
+      return;
+    }
+    setIsSavingPersonnel(true);
+    try {
+      const response = await fetchApi("/api/hr/employees", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...newPersonnelForm,
+          role: "lawyer",
+          salary: Number(newPersonnelForm.salary) || 0,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || "Không thể lưu hồ sơ nhân sự.");
+      setIsAddPersonnelModalOpen(false);
+      setNewPersonnelForm(previous => ({
+        ...previous,
+        name: "",
+        email: "",
+        username: "",
+        password: "",
+        salary: "",
+        start_date: getDateInputValue(new Date()),
+      }));
+      await fetchAllHRData();
+      showToast(`Đã tạo hồ sơ nhân sự${result.staff_code ? ` ${result.staff_code}` : ""}.`);
+    } catch (error: any) {
+      showToast(error.message || "Không thể lưu hồ sơ nhân sự.");
+    } finally {
+      setIsSavingPersonnel(false);
+    }
+  };
   const addOrgManager = () => {
     if (!canManageHR) return showToast("Bạn không có quyền chỉnh sửa sơ đồ tổ chức.");
     const managers = Array.isArray(orgChart?.children) ? orgChart.children : [];
@@ -1444,7 +1578,7 @@ export default function HrDashboard({
             </button>
             <button
               onClick={() => setIsAddPersonnelModalOpen(true)}
-              className="px-3.5 py-1.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer shadow-md shadow-indigo-500/20 transition-all"
+              className="px-3.5 py-1.5 bg-[#01434e] hover:bg-[#0d5b66] text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer shadow-md shadow-[#01434e]/20 transition-all"
             >
               <Plus size={12} />
               <span>Thêm Nhân sự</span>
@@ -1458,7 +1592,8 @@ export default function HrDashboard({
         {[
           { id: "dashboard", label: "Bàn làm việc HR", icon: <LayoutDashboard size={14} /> },
           { id: "info", label: "Hồ sơ 360°", icon: <Users size={14} />, badge: `${displayStaff.length} NS` },
-          { id: "org", label: "Cơ cấu & Ca làm", icon: <Building2 size={14} /> },
+          ...(canManageHR ? [{ id: "analytics", label: "Thống kê nhân sự & BHXH", icon: <BarChart3 size={14} /> }] : []),
+          { id: "org", label: "Sơ đồ nhân sự & Ca làm", icon: <Building2 size={14} /> },
           { id: "attendance", label: "Chấm công & Đi ca", icon: <Clock size={14} /> },
           { id: "requests", label: "Yêu cầu & Workflow", icon: <ClipboardList size={14} />, badge: displayLeaves.filter(l => l.status === "Pending" || l.status === "Chờ duyệt").length || null },
           ...(canReadPayroll ? [{ id: "payroll", label: "Bảng lương & Payslip", icon: <DollarSign size={14} /> }] : []),
@@ -1471,8 +1606,10 @@ export default function HrDashboard({
             onClick={() => setHrSubTool(tab.id as any)}
             className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
               hrSubTool === tab.id
-                ? "bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md shadow-indigo-500/30"
-                : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/60"
+                ? "bg-[#01434e] text-white shadow-md shadow-[#01434e]/30"
+                : isDarkMode
+                  ? "text-slate-400 hover:text-slate-100 hover:bg-slate-800/60"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
             }`}
           >
             {tab.icon}
@@ -1648,7 +1785,7 @@ export default function HrDashboard({
                 <button
                   onClick={triggerSimulateCheckIn}
                   disabled={isSimulating}
-                  className="w-full py-2.5 bg-gradient-to-r from-cyan-500 to-indigo-500 hover:from-cyan-400 hover:to-indigo-400 text-white font-black text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-cyan-500/20 cursor-pointer disabled:opacity-50"
+                  className="w-full py-2.5 bg-[#01434e] hover:bg-[#0d5b66] text-white font-black text-xs rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-[#01434e]/20 cursor-pointer disabled:opacity-50"
                 >
                   <PlayCircle size={14} />
                   <span>Ghi bản chấm công mô phỏng</span>
@@ -1785,7 +1922,7 @@ export default function HrDashboard({
                 <div key={i} className={`p-4 rounded-xl border ${cardBg} hover:border-indigo-500/50 transition-all flex flex-col justify-between space-y-4`}>
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-500 to-purple-500 text-white font-black flex items-center justify-center text-sm shadow">
+                      <div className="w-10 h-10 rounded-full bg-[#01434e] text-white font-black flex items-center justify-center text-sm shadow">
                         {u.name?.split(' ').pop()?.[0] || 'L'}
                       </div>
                       <div>
@@ -1871,6 +2008,201 @@ export default function HrDashboard({
               );
             })}
           </div>
+        </div>
+      )}
+
+      {hrSubTool === "analytics" && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-300 pb-3 dark:border-slate-700">
+            <div>
+              <h3 className={`text-base font-bold ${textTitle}`}>Thống kê nhân sự & bảo hiểm xã hội</h3>
+              <p className={`mt-1 text-xs ${subText}`}>Theo dõi hợp đồng, thâm niên và biến động tham gia BHXH theo kỳ hiệu lực.</p>
+            </div>
+            <span className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold ${isDarkMode ? "bg-amber-400/10 text-amber-300" : "bg-amber-50 text-amber-800 border border-amber-200"}`}>
+              Chỉ tính dữ liệu biến động đã ghi nhận
+            </span>
+          </div>
+
+          <div className={`flex flex-wrap items-center gap-3 rounded-xl border p-3 ${cardBg}`}>
+            <div className="flex rounded-lg border border-slate-300 p-1 dark:border-slate-700" role="group" aria-label="Kỳ thống kê nhân sự">
+              {([
+                ["month", "Tháng"],
+                ["quarter", "Quý"],
+                ["year", "Năm"],
+              ] as const).map(([period, label]) => (
+                <button
+                  key={period}
+                  type="button"
+                  onClick={() => setAnalyticsPeriod(period)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-bold ${analyticsPeriod === period ? "bg-[#01434e] text-white" : isDarkMode ? "text-slate-300 hover:bg-slate-800" : "text-slate-700 hover:bg-slate-100"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {analyticsPeriod === "month" && (
+              <select aria-label="Tháng thống kê" value={hrMonth} onChange={event => setHrMonth(event.target.value)} className={`rounded-lg border px-3 py-2 text-xs ${isDarkMode ? "border-slate-700 bg-slate-900 text-slate-100" : "border-slate-300 bg-white text-slate-800"}`}>
+                {Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>Tháng {String(index + 1).padStart(2, "0")}</option>)}
+              </select>
+            )}
+            {analyticsPeriod === "quarter" && (
+              <select aria-label="Quý thống kê" value={analyticsQuarter} onChange={event => setAnalyticsQuarter(event.target.value)} className={`rounded-lg border px-3 py-2 text-xs ${isDarkMode ? "border-slate-700 bg-slate-900 text-slate-100" : "border-slate-300 bg-white text-slate-800"}`}>
+                {[1, 2, 3, 4].map(quarter => <option key={quarter} value={quarter}>Quý {quarter}</option>)}
+              </select>
+            )}
+            <label className={`flex items-center gap-2 text-xs font-semibold ${textLabel}`}>
+              Năm
+              <input aria-label="Năm thống kê" type="number" min="2000" max="2100" value={hrYear} onChange={event => setHrYear(event.target.value)} onBlur={() => {
+                const year = Number(hrYear);
+                if (!Number.isInteger(year) || year < 2000 || year > 2100) setHrYear(String(new Date().getFullYear()));
+              }} className={`w-24 rounded-lg border px-2.5 py-2 ${isDarkMode ? "border-slate-700 bg-slate-900 text-slate-100" : "border-slate-300 bg-white text-slate-800"}`} />
+            </label>
+            <span className={`ml-auto text-xs ${subText}`}>{workforcePeriod.startDate} – {workforcePeriod.endDate}</span>
+          </div>
+
+          <div className={`rounded-lg border p-3 text-xs ${isDarkMode ? "border-amber-500/30 bg-amber-500/10 text-amber-200" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
+            {displayStaff.filter(employee => !insuranceEvents.some(item => String(item.employee_id) === String(employee.id) && item.event_type !== "official_contract")).length} nhân sự chưa có lịch sử biến động BHXH trong hệ thống. Số người tham gia bên dưới phản ánh các hồ sơ đã có lịch sử ghi nhận, không đại diện cho dữ liệu chưa nhập.
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+            {[
+              { label: "Đang tham gia có ghi nhận", value: workforceAnalytics.activeParticipants.toLocaleString("vi-VN"), detail: "Tính đến cuối kỳ", color: "text-teal-700 dark:text-teal-300" },
+              { label: "Ký hợp đồng chính thức", value: workforceAnalytics.officialContracts.toLocaleString("vi-VN"), detail: "Trong kỳ đã chọn", color: "text-blue-700 dark:text-blue-300" },
+              { label: "Báo tăng tham gia BHXH", value: workforceAnalytics.insuranceJoins.toLocaleString("vi-VN"), detail: "Người tham gia mới", color: "text-emerald-700 dark:text-emerald-300" },
+              { label: "Tăng mức đóng", value: workforceAnalytics.insuranceIncreases.toLocaleString("vi-VN"), detail: `Tăng cơ sở đóng ${workforceAnalytics.baseIncrease.toLocaleString("vi-VN")} ₫`, color: "text-sky-700 dark:text-sky-300" },
+              { label: "Giảm mức đóng", value: workforceAnalytics.insuranceDecreases.toLocaleString("vi-VN"), detail: `Giảm cơ sở đóng ${workforceAnalytics.baseDecrease.toLocaleString("vi-VN")} ₫`, color: "text-orange-700 dark:text-orange-300" },
+              { label: "Báo giảm / ngừng BHXH", value: workforceAnalytics.insuranceStops.toLocaleString("vi-VN"), detail: "Ngừng tham gia trong kỳ", color: "text-rose-700 dark:text-rose-300" },
+            ].map(metric => (
+              <div key={metric.label} className={`min-w-0 rounded-xl border p-4 ${cardBg}`}>
+                <p className={`text-[11px] font-bold ${subText}`}>{metric.label}</p>
+                <p className={`mt-2 text-2xl font-black ${metric.color}`}>{metric.value}</p>
+                <p className={`mt-1 break-words text-[11px] ${subText}`}>{metric.detail}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 xl:grid-cols-5">
+            <section className={`rounded-xl border p-4 xl:col-span-3 ${cardBg}`}>
+              <h4 className={`mb-3 text-sm font-bold ${textTitle}`}>Biến động nhân sự & BHXH theo tháng · {workforcePeriod.year}</h4>
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={workforceAnalytics.monthlyTrend} margin={{ top: 8, right: 12, left: -18, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={isDarkMode ? "#334155" : "#dbe2ea"} />
+                    <XAxis dataKey="month" tick={{ fill: isDarkMode ? "#cbd5e1" : "#475569", fontSize: 11 }} />
+                    <YAxis allowDecimals={false} tick={{ fill: isDarkMode ? "#cbd5e1" : "#475569", fontSize: 11 }} />
+                    <Tooltip contentStyle={{ backgroundColor: isDarkMode ? "#0f172a" : "#ffffff", borderColor: isDarkMode ? "#475569" : "#cbd5e1", color: isDarkMode ? "#f8fafc" : "#0f172a" }} />
+                    <Legend />
+                    <Bar dataKey="officialContracts" name="Hợp đồng chính thức" fill="#2563eb" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="insuranceJoins" name="Báo tăng BHXH" fill="#059669" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="increases" name="Tăng mức đóng" fill="#0284c7" radius={[3, 3, 0, 0]} />
+                    <Bar dataKey="decreases" name="Giảm / ngừng BHXH" fill="#e11d48" radius={[3, 3, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+
+            <section className={`rounded-xl border p-4 xl:col-span-2 ${cardBg}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className={`text-sm font-bold ${textTitle}`}>{analyticsPopulation === "workforce" ? "Hồ sơ nhân sự theo" : "Người tham gia BHXH theo"}</h4>
+                <select aria-label="Tập hợp nhân sự" value={analyticsPopulation} onChange={event => {
+                  const population = event.target.value as typeof analyticsPopulation;
+                  setAnalyticsPopulation(population);
+                  if (population === "workforce" && analyticsBreakdown === "insuranceTenure") setAnalyticsBreakdown("contractType");
+                }} className={`rounded-lg border px-2.5 py-1.5 text-xs ${isDarkMode ? "border-slate-700 bg-slate-900 text-slate-100" : "border-slate-300 bg-white text-slate-800"}`}>
+                  <option value="workforce">Hồ sơ hiện có</option>
+                  <option value="insured">Có lịch sử BHXH đang tham gia</option>
+                </select>
+                <select aria-label="Nhóm thống kê nhân sự" value={analyticsBreakdown} onChange={event => setAnalyticsBreakdown(event.target.value as typeof analyticsBreakdown)} className={`rounded-lg border px-2.5 py-1.5 text-xs ${isDarkMode ? "border-slate-700 bg-slate-900 text-slate-100" : "border-slate-300 bg-white text-slate-800"}`}>
+                  <option value="contractType">Loại hợp đồng</option>
+                  <option value="title">Chức vụ</option>
+                  <option value="tenure">Thâm niên làm việc</option>
+                  {analyticsPopulation === "insured" && <option value="insuranceTenure">Thâm niên tham gia BHXH</option>}
+                </select>
+              </div>
+              <p className={`mt-2 text-[11px] ${subText}`}>Loại hợp đồng và chức vụ lấy từ hồ sơ hiện tại; lịch sử thay đổi các thông tin này chưa được lưu riêng.</p>
+              <div className="mt-3 divide-y divide-slate-200 dark:divide-slate-700">
+                {(analyticsPopulation === "workforce" ? workforceAnalytics.workforceBreakdowns[analyticsBreakdown as "contractType" | "title" | "tenure"] : workforceAnalytics.breakdowns[analyticsBreakdown]).map(row => (
+                  <div key={row.label} className="flex items-center justify-between gap-3 py-2.5 text-xs">
+                    <span className={`min-w-0 truncate ${textLabel}`}>{row.label}</span>
+                    <strong className={`shrink-0 ${textTitle}`}>{row.count}</strong>
+                  </div>
+                ))}
+                {(analyticsPopulation === "workforce" ? workforceAnalytics.workforceBreakdowns[analyticsBreakdown as "contractType" | "title" | "tenure"] : workforceAnalytics.breakdowns[analyticsBreakdown]).length === 0 && <p className={`py-8 text-center text-xs ${subText}`}>Chưa có dữ liệu cho lựa chọn này.</p>}
+              </div>
+            </section>
+          </div>
+
+          <section className={`rounded-xl border p-4 ${cardBg}`}>
+            <div className="mb-4">
+              <h4 className={`text-sm font-bold ${textTitle}`}>Ghi nhận hợp đồng và biến động BHXH</h4>
+              <p className={`mt-1 text-xs ${subText}`}>Mức đóng nhập theo lương làm căn cứ đóng BHXH, không phải số tiền khấu trừ trên bảng lương.</p>
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-6">
+              <label className={`text-xs font-semibold ${textLabel}`}>
+                Nhân sự
+                <select value={insuranceEventForm.employee_id} onChange={event => setInsuranceEventForm(previous => ({ ...previous, employee_id: event.target.value }))} className={`mt-1 w-full rounded-lg border px-2.5 py-2 ${isDarkMode ? "border-slate-700 bg-slate-900 text-slate-100" : "border-slate-300 bg-white text-slate-800"}`}>
+                  <option value="">Chọn nhân sự</option>
+                  {displayStaff.map(employee => <option key={employee.id} value={employee.id}>{employee.name}</option>)}
+                </select>
+              </label>
+              <label className={`text-xs font-semibold ${textLabel}`}>
+                Loại biến động
+                <select value={insuranceEventForm.event_type} onChange={event => setInsuranceEventForm(previous => ({ ...previous, event_type: event.target.value as HrInsuranceEventType }))} className={`mt-1 w-full rounded-lg border px-2.5 py-2 ${isDarkMode ? "border-slate-700 bg-slate-900 text-slate-100" : "border-slate-300 bg-white text-slate-800"}`}>
+                  {Object.entries(INSURANCE_EVENT_LABELS).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+                </select>
+              </label>
+              <label className={`text-xs font-semibold ${textLabel}`}>
+                Ngày hiệu lực
+                <input type="date" value={insuranceEventForm.effective_date} onChange={event => setInsuranceEventForm(previous => ({ ...previous, effective_date: event.target.value }))} className={`mt-1 w-full rounded-lg border px-2.5 py-2 ${isDarkMode ? "border-slate-700 bg-slate-900 text-slate-100" : "border-slate-300 bg-white text-slate-800"}`} />
+              </label>
+              {(["insurance_increase", "insurance_decrease", "insurance_stop"] as HrInsuranceEventType[]).includes(insuranceEventForm.event_type) && (
+                <label className={`text-xs font-semibold ${textLabel}`}>
+                  Mức đóng trước (₫)
+                  <input type="number" min="0" step="1000" value={insuranceEventForm.previous_base} onChange={event => setInsuranceEventForm(previous => ({ ...previous, previous_base: event.target.value }))} className={`mt-1 w-full rounded-lg border px-2.5 py-2 ${isDarkMode ? "border-slate-700 bg-slate-900 text-slate-100" : "border-slate-300 bg-white text-slate-800"}`} />
+                </label>
+              )}
+              {(["insurance_join", "insurance_increase", "insurance_decrease"] as HrInsuranceEventType[]).includes(insuranceEventForm.event_type) && (
+                <label className={`text-xs font-semibold ${textLabel}`}>
+                  Mức đóng sau (₫)
+                  <input type="number" min="0" step="1000" value={insuranceEventForm.new_base} onChange={event => setInsuranceEventForm(previous => ({ ...previous, new_base: event.target.value }))} className={`mt-1 w-full rounded-lg border px-2.5 py-2 ${isDarkMode ? "border-slate-700 bg-slate-900 text-slate-100" : "border-slate-300 bg-white text-slate-800"}`} />
+                </label>
+              )}
+              <label className={`text-xs font-semibold ${textLabel}`}>
+                Ghi chú
+                <input maxLength={500} value={insuranceEventForm.note} onChange={event => setInsuranceEventForm(previous => ({ ...previous, note: event.target.value }))} className={`mt-1 w-full rounded-lg border px-2.5 py-2 ${isDarkMode ? "border-slate-700 bg-slate-900 text-slate-100" : "border-slate-300 bg-white text-slate-800"}`} />
+              </label>
+            </div>
+            <div className="mt-3 flex justify-end">
+              <button type="button" onClick={saveInsuranceEvent} disabled={isSavingInsuranceEvent || !insuranceEventForm.employee_id} className="rounded-lg bg-[#01434e] px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
+                {isSavingInsuranceEvent ? "Đang lưu…" : "Ghi nhận biến động"}
+              </button>
+            </div>
+          </section>
+
+          <section className={`overflow-hidden rounded-xl border ${cardBg}`}>
+            <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-700">
+              <h4 className={`text-sm font-bold ${textTitle}`}>Lịch sử biến động gần đây</h4>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[720px] text-left text-xs">
+                <thead className={isDarkMode ? "bg-slate-900 text-slate-300" : "bg-slate-100 text-slate-700"}>
+                  <tr><th className="px-4 py-2.5">Ngày</th><th className="px-4 py-2.5">Nhân sự</th><th className="px-4 py-2.5">Biến động</th><th className="px-4 py-2.5">Mức đóng trước / sau</th><th className="px-4 py-2.5">Ghi chú</th></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                  {insuranceEvents.slice(0, 10).map(event => (
+                    <tr key={event.id}>
+                      <td className={`whitespace-nowrap px-4 py-2.5 ${textLabel}`}>{event.effective_date}</td>
+                      <td className={`px-4 py-2.5 font-semibold ${textTitle}`}>{event.employee_name}</td>
+                      <td className={`px-4 py-2.5 ${textLabel}`}>{INSURANCE_EVENT_LABELS[event.event_type as HrInsuranceEventType] || event.event_type}</td>
+                      <td className={`px-4 py-2.5 tabular-nums ${textLabel}`}>{event.previous_base == null && event.new_base == null ? "—" : `${Number(event.previous_base || 0).toLocaleString("vi-VN")} / ${Number(event.new_base || 0).toLocaleString("vi-VN")} ₫`}</td>
+                      <td className={`max-w-56 truncate px-4 py-2.5 ${subText}`}>{event.note || "—"}</td>
+                    </tr>
+                  ))}
+                  {insuranceEvents.length === 0 && <tr><td colSpan={5} className={`px-4 py-8 text-center ${subText}`}>Chưa có biến động được ghi nhận.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
       )}
 
@@ -3296,7 +3628,7 @@ export default function HrDashboard({
       {/* 3. Modal: Add New Personnel Form */}
       {isAddPersonnelModalOpen && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className={`w-full max-w-lg rounded-2xl border ${cardBg} p-6 space-y-4 animate-in zoom-in-95 duration-200`}>
+          <div className={`w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border ${cardBg} p-6 space-y-4 animate-in zoom-in-95 duration-200`}>
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className={`text-base font-bold ${textTitle} flex items-center gap-2`}>
                 <Plus size={18} className="text-purple-400" />
@@ -3307,68 +3639,55 @@ export default function HrDashboard({
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className={`block ${textLabel} font-bold mb-1`}>Họ và Tên Nhân sự</label>
-                <input
-                  type="text"
-                  placeholder="Ví dụ: Lê Minh Hoàng"
-                  className={`w-full px-3 py-2 rounded-xl border ${innerBoxBg} ${textLabel} outline-none`}
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className={`block ${textLabel} font-bold mb-1`}>Chức danh</label>
-                  <select
-                    className={`w-full px-3 py-2 rounded-xl border ${innerBoxBg} ${textLabel} outline-none cursor-pointer`}
-                    defaultValue="Chuyên viên pháp lý"
-                  >
-                    {SYSTEM_TITLES.map((title, index) => (
-                      <option key={index} value={title}>{title}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className={`block ${textLabel} font-bold mb-1`}>Lương cơ bản (gross)</label>
-                  <input
-                    type="number"
-                    placeholder="25000000"
-                    className={`w-full px-3 py-2 rounded-xl border ${innerBoxBg} ${textLabel} outline-none`}
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className={`block ${textLabel} font-bold mb-1`}>Bộ phận</label>
-                  <select className={`w-full px-3 py-2 rounded-xl border ${innerBoxBg} ${textLabel} outline-none cursor-pointer`}>
-                    <option value="Khối Tố tụng & Dân sự">Khối Tố tụng & Dân sự</option>
-                    <option value="Khối Doanh nghiệp & M&A">Khối Doanh nghiệp & M&A</option>
-                    <option value="Khối Đất đai & BĐS">Khối Đất đai & BĐS</option>
-                    <option value="Khối Hành chính & HR">Khối Hành chính & HR</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className={`block ${textLabel} font-bold mb-1`}>Chi nhánh</label>
-                  <select className={`w-full px-3 py-2 rounded-xl border ${innerBoxBg} ${textLabel} outline-none cursor-pointer`}>
-                    {officesList && officesList.length > 0 ? (
-                      officesList.map((office: any) => (
-                        <option key={office.id} value={office.short_name || office.name}>
-                          {office.name}
-                        </option>
-                      ))
-                    ) : (
-                      <>
-                        <option value="Trụ sở chính">Trụ sở chính</option>
-                        <option value="Chi nhánh Hà Nội">Chi nhánh Hà Nội</option>
-                        <option value="Chi nhánh Đà Nẵng">Chi nhánh Đà Nẵng</option>
-                      </>
-                    )}
-                  </select>
-                </div>
-              </div>
+            <div className="grid grid-cols-1 gap-3 text-xs md:grid-cols-2">
+              <label className={`font-bold ${textLabel}`}>
+                Họ và tên
+                <input required value={newPersonnelForm.name} onChange={event => setNewPersonnelForm(previous => ({ ...previous, name: event.target.value }))} placeholder="Họ và tên nhân sự" className={`mt-1 w-full rounded-xl border px-3 py-2 font-normal ${innerBoxBg} ${textLabel} outline-none`} />
+              </label>
+              <label className={`font-bold ${textLabel}`}>
+                Email tài khoản
+                <input required type="email" value={newPersonnelForm.email} onChange={event => setNewPersonnelForm(previous => ({ ...previous, email: event.target.value }))} placeholder="ten@congty.vn" className={`mt-1 w-full rounded-xl border px-3 py-2 font-normal ${innerBoxBg} ${textLabel} outline-none`} />
+              </label>
+              <label className={`font-bold ${textLabel}`}>
+                Tên đăng nhập <span className="font-normal">(để trống sẽ lấy từ email)</span>
+                <input value={newPersonnelForm.username} onChange={event => setNewPersonnelForm(previous => ({ ...previous, username: event.target.value }))} className={`mt-1 w-full rounded-xl border px-3 py-2 font-normal ${innerBoxBg} ${textLabel} outline-none`} />
+              </label>
+              <label className={`font-bold ${textLabel}`}>
+                Mật khẩu ban đầu
+                <input required type="password" autoComplete="new-password" value={newPersonnelForm.password} onChange={event => setNewPersonnelForm(previous => ({ ...previous, password: event.target.value }))} className={`mt-1 w-full rounded-xl border px-3 py-2 font-normal ${innerBoxBg} ${textLabel} outline-none`} />
+              </label>
+              <label className={`font-bold ${textLabel}`}>
+                Chức danh
+                <select value={newPersonnelForm.title} onChange={event => setNewPersonnelForm(previous => ({ ...previous, title: event.target.value }))} className={`mt-1 w-full rounded-xl border px-3 py-2 ${innerBoxBg} ${textLabel} outline-none`}>
+                  {SYSTEM_TITLES.map(title => <option key={title} value={title}>{title}</option>)}
+                </select>
+              </label>
+              <label className={`font-bold ${textLabel}`}>
+                Loại hợp đồng
+                <select value={newPersonnelForm.contract_type} onChange={event => setNewPersonnelForm(previous => ({ ...previous, contract_type: event.target.value }))} className={`mt-1 w-full rounded-xl border px-3 py-2 ${innerBoxBg} ${textLabel} outline-none`}>
+                  {["HĐLĐ không xác định thời hạn", "HĐLĐ 12-36 tháng", "HĐLĐ dưới 12 tháng", "Thử việc", "Tập sự", "Thực tập"].map(contractType => <option key={contractType} value={contractType}>{contractType}</option>)}
+                </select>
+              </label>
+              <label className={`font-bold ${textLabel}`}>
+                Ngày bắt đầu làm việc
+                <input required type="date" value={newPersonnelForm.start_date} onChange={event => setNewPersonnelForm(previous => ({ ...previous, start_date: event.target.value }))} className={`mt-1 w-full rounded-xl border px-3 py-2 font-normal ${innerBoxBg} ${textLabel} outline-none`} />
+              </label>
+              <label className={`font-bold ${textLabel}`}>
+                Lương cơ bản (gross)
+                <input type="number" min="0" step="1000" value={newPersonnelForm.salary} onChange={event => setNewPersonnelForm(previous => ({ ...previous, salary: event.target.value }))} placeholder="25000000" className={`mt-1 w-full rounded-xl border px-3 py-2 font-normal ${innerBoxBg} ${textLabel} outline-none`} />
+              </label>
+              <label className={`font-bold ${textLabel}`}>
+                Bộ phận
+                <select value={newPersonnelForm.department} onChange={event => setNewPersonnelForm(previous => ({ ...previous, department: event.target.value }))} className={`mt-1 w-full rounded-xl border px-3 py-2 ${innerBoxBg} ${textLabel} outline-none`}>
+                  {["Khối Tố tụng & Dân sự", "Khối Doanh nghiệp & M&A", "Khối Đất đai & BĐS", "Khối Hành chính & HR"].map(department => <option key={department} value={department}>{department}</option>)}
+                </select>
+              </label>
+              <label className={`font-bold ${textLabel}`}>
+                Chi nhánh
+                <select value={newPersonnelForm.branch} onChange={event => setNewPersonnelForm(previous => ({ ...previous, branch: event.target.value }))} className={`mt-1 w-full rounded-xl border px-3 py-2 ${innerBoxBg} ${textLabel} outline-none`}>
+                  {officesList && officesList.length > 0 ? officesList.map((office: any) => <option key={office.id} value={office.short_name || office.name}>{office.name}</option>) : <option value="Trụ sở chính">Trụ sở chính</option>}
+                </select>
+              </label>
             </div>
 
             <div className="pt-3 border-t border-slate-800 flex justify-end gap-2">
@@ -3379,14 +3698,11 @@ export default function HrDashboard({
                 Hủy
               </button>
               <button
-                onClick={() => {
-                  showToast("Đã thêm mới & lưu trữ thành công hồ sơ nhân sự vào cơ sở dữ liệu Legal OS!");
-                  setIsAddPersonnelModalOpen(false);
-                  fetchAllHRData();
-                }}
-                className="px-4 py-2 bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-bold text-xs rounded-xl cursor-pointer"
+                onClick={saveNewPersonnel}
+                disabled={isSavingPersonnel}
+                className="px-4 py-2 bg-[#01434e] hover:bg-[#0d5b66] text-white font-bold text-xs rounded-xl cursor-pointer disabled:opacity-50"
               >
-                Lưu Hồ Sơ
+                {isSavingPersonnel ? "Đang lưu…" : "Lưu Hồ Sơ"}
               </button>
             </div>
           </div>

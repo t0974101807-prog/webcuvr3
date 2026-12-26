@@ -186,7 +186,7 @@ export default function CourtFeeCalculator({ isEmbedded = false }: { isEmbedded?
     <div className={`bg-white overflow-hidden ${isEmbedded ? 'rounded-2xl border border-slate-100' : 'rounded-lg shadow-xl border border-gray-100'}`}>
       <div className="bg-[var(--color-primary)] p-6 md:p-8 text-white flex flex-col md:flex-row items-start md:items-center gap-6">
         <div className="p-4 bg-white/10 rounded-lg backdrop-blur-sm">
-          <Calculator size={40} className="text-[var(--color-accent)]" />
+          <Calculator size={40} className="text-[var(--color-accent)] dark:text-[#F2D27A]" />
         </div>
         <div>
           <h3 className="text-3xl font-serif font-bold mb-2">Công Cụ Tính Án Phí</h3>
@@ -348,10 +348,10 @@ export default function CourtFeeCalculator({ isEmbedded = false }: { isEmbedded?
                   {advanceFee !== null && (
                     <div className="pt-6 border-t border-gray-200">
                       <p className="text-sm text-gray-600 mb-1">Tạm ứng án phí (50%)</p>
-                      <div className="text-xl md:text-2xl font-serif font-bold text-[var(--color-accent)] break-all">
+                      <div className="text-xl md:text-2xl font-serif font-bold text-[var(--color-accent)] dark:text-[#F2D27A] break-all">
                         {formatVndAmount(advanceFee)}
                       </div>
-                      <p className="text-sm text-[var(--color-accent)] mt-2 font-medium italic">
+                      <p className="text-sm text-[var(--color-accent)] dark:text-[#F2D27A] mt-2 font-medium italic">
                         {docTienBangChu(advanceFee)}
                       </p>
                     </div>

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { waitForTestInterval } from "../testUtils/testClock";
 import { createSocket, type Socket } from "node:dgram";
 import { test } from "node:test";
 import * as snmp from "net-snmp";
@@ -12,10 +13,10 @@ async function getAvailableUdpPort(): Promise<number> {
   });
   const address = socket.address();
   if (typeof address === "string") {
-    socket.close();
+    await new Promise<void>((resolve) => socket.close(resolve));
     throw new Error("Could not reserve a local UDP port.");
   }
-  socket.close();
+  await new Promise<void>((resolve) => socket.close(resolve));
   return address.port;
 }
 
@@ -185,7 +186,7 @@ test("polls an SNMP agent locally and reports identity, interface state, and tra
       transmitBytesPerSecond: 0,
     }]);
 
-    await new Promise(resolve => setTimeout(resolve, pollIntervalMs + 50));
+    await waitForTestInterval(pollIntervalMs + 50);
     mib.setTableSingleCell("testIfXTable", 6, [1], encodeCounter64(51_000n));
     mib.setTableSingleCell("testIfXTable", 10, [1], encodeCounter64(77_000n));
     const second = await getLanTopologySnapshot();

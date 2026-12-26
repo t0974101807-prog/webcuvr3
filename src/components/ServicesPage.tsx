@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { navigateTo, fetchApi } from '../utils/api';
 import { useContactSettings } from '../hooks/useContactSettings';
+import { getPathSegment, toRouteSlug } from '../utils/routes';
 
 const iconMap: Record<string, any> = {
   Building2, Scale, Briefcase, Heart, FileText, Globe, Gavel, Shield, Users, Leaf
@@ -288,11 +289,19 @@ export default function ServicesPage() {
         setServices(finalServices);
         setLoading(false);
 
-        // 2. Pre-select item based on URL query parameter
-        const params = new URLSearchParams(window.location.search);
-        const itemParam = params.get('item');
+        // 2. Pre-select item based on URL path or legacy query parameter.
+        const itemParam = new URLSearchParams(window.location.search).get('item');
+        const itemSlug = getPathSegment(window.location.pathname);
         if (itemParam) {
           const match = finalServices.find(s => s.title.toLowerCase() === itemParam.toLowerCase());
+          if (match) {
+            setActiveServiceId(match.title);
+            window.history.replaceState({}, '', `/dich-vu/${toRouteSlug(match.title)}`);
+            return;
+          }
+        }
+        if (itemSlug) {
+          const match = finalServices.find(s => toRouteSlug(s.title) === itemSlug);
           if (match) {
             setActiveServiceId(match.title);
             return;
@@ -315,10 +324,18 @@ export default function ServicesPage() {
         setServices(fallbackList);
         setLoading(false);
 
-        const params = new URLSearchParams(window.location.search);
-        const itemParam = params.get('item');
+        const itemParam = new URLSearchParams(window.location.search).get('item');
+        const itemSlug = getPathSegment(window.location.pathname);
         if (itemParam) {
           const match = fallbackList.find(s => s.title.toLowerCase() === itemParam.toLowerCase());
+          if (match) {
+            setActiveServiceId(match.title);
+            window.history.replaceState({}, '', `/dich-vu/${toRouteSlug(match.title)}`);
+            return;
+          }
+        }
+        if (itemSlug) {
+          const match = fallbackList.find(s => toRouteSlug(s.title) === itemSlug);
           if (match) {
             setActiveServiceId(match.title);
             return;
@@ -346,7 +363,7 @@ export default function ServicesPage() {
     if (!activeService) return;
     
     // Set query string in URL without full page reload
-    const newUrl = `${window.location.pathname}?item=${encodeURIComponent(activeService.title)}`;
+    const newUrl = `/dich-vu/${toRouteSlug(activeService.title)}`;
     window.history.replaceState({}, '', newUrl);
 
     // Fetch related news articles
@@ -372,7 +389,7 @@ export default function ServicesPage() {
   }
 
   return (
-    <div className="bg-[#FAF9F6] min-h-screen">
+    <div className="services-page bg-[#FAF9F6] min-h-screen">
       {/* Page Hero Header */}
       <div className="relative bg-[var(--color-primary)] text-white py-20 overflow-hidden border-b border-white/10">
         <div className="absolute inset-0 opacity-15 bg-[radial-gradient(circle_at_30%_30%,var(--color-accent),transparent_60%)]" />
@@ -383,7 +400,7 @@ export default function ServicesPage() {
               <nav className="flex items-center justify-center lg:justify-start gap-2 text-xs md:text-sm text-white/60 mb-3 font-semibold uppercase tracking-wider">
                 <span className="hover:text-white transition-colors cursor-pointer" onClick={() => navigateTo('/')}>Trang chủ</span>
                 <ChevronRight size={12} />
-                <span className="text-[var(--color-accent)]">Dịch vụ</span>
+                <span className="text-[var(--color-accent)] dark:text-[#F2D27A]">Dịch vụ</span>
               </nav>
               <h1 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-white mb-4">
                 Dịch Vụ Pháp Lý Trọn Gói
@@ -413,7 +430,7 @@ export default function ServicesPage() {
           <div className="lg:col-span-4 lg:sticky lg:top-24 space-y-4">
             <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200/60 max-h-[75vh] overflow-y-auto flex flex-col gap-1 scrollbar-thin">
               <div className="px-3 py-2 border-b border-slate-100 mb-2">
-                <span className="text-slate-400 font-bold text-[10px] uppercase tracking-widest block">Danh sách dịch vụ pháp lý</span>
+                <span className="text-slate-600 font-bold text-[10px] uppercase tracking-widest block">Danh sách dịch vụ pháp lý</span>
               </div>
               {services.map((service) => {
                 const Icon = iconMap[service.icon] || Scale;
@@ -424,12 +441,12 @@ export default function ServicesPage() {
                     onClick={() => setActiveServiceId(service.title)}
                     className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl text-xs xl:text-sm font-bold transition-all w-full text-left cursor-pointer ${
                       isSelected 
-                        ? 'bg-[var(--color-primary)] text-white shadow-md' 
-                        : 'text-slate-600 hover:bg-slate-50 hover:text-[var(--color-primary)]'
+                        ? 'bg-[#DCE9E6] text-[var(--color-primary)] ring-1 ring-[#C5D8D3] shadow-sm' 
+                        : 'text-slate-700 hover:bg-slate-50 hover:text-[var(--color-primary)]'
                     }`}
                   >
                     <div className="flex items-center gap-3 truncate">
-                      <Icon size={16} className={isSelected ? 'text-[var(--color-accent)]' : 'text-slate-400'} />
+                      <Icon size={16} className={isSelected ? 'text-[#8A6A12]' : 'text-slate-500'} />
                       <span className="truncate">{service.title}</span>
                     </div>
                     <ChevronRight size={14} className={`opacity-60 transition-transform ${isSelected ? 'translate-x-1' : ''}`} />
@@ -468,10 +485,10 @@ export default function ServicesPage() {
                 >
                   <div className="space-y-4">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-full bg-[var(--color-accent)]/10 flex items-center justify-center text-[var(--color-accent)]">
+                      <div className="w-10 h-10 rounded-full bg-[var(--color-accent)]/10 flex items-center justify-center text-[var(--color-accent)] dark:text-[#F2D27A]">
                         {React.createElement(iconMap[activeService.icon] || Scale, { size: 20 })}
                       </div>
-                      <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-[0.2em] block">
+                      <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-[0.2em] block">
                         Chi tiết dịch vụ
                       </span>
                     </div>
@@ -483,7 +500,7 @@ export default function ServicesPage() {
                   </div>
 
                   {/* Summary / Description */}
-                  <p className="text-slate-600 font-semibold text-sm md:text-base border-l-4 border-[var(--color-accent)] pl-4 italic leading-relaxed">
+                  <p className="text-slate-600 dark:text-slate-300 font-semibold text-sm md:text-base border-l-4 border-[var(--color-accent)] pl-4 italic leading-relaxed">
                     {activeService.description}
                   </p>
 
@@ -497,7 +514,7 @@ export default function ServicesPage() {
                   {/* Attachment Document / Form (if exists) */}
                   {activeService.file_url && (
                     <div className="pt-6 border-t border-slate-100">
-                      <h4 className="text-sm font-bold text-slate-800 mb-3 flex items-center gap-2">
+                      <h4 className="text-sm font-bold text-slate-800 dark:text-white mb-3 flex items-center gap-2">
                         <FileText size={16} className="text-[var(--color-primary)]" />
                         <span>Mẫu tờ khai / Biểu mẫu / Văn bản hướng dẫn đi kèm:</span>
                       </h4>
@@ -517,7 +534,7 @@ export default function ServicesPage() {
                   {relatedNews.length > 0 && (
                     <div className="pt-8 border-t border-slate-100 space-y-4">
                       <h4 className="text-lg font-serif font-bold text-[var(--color-primary)] flex items-center gap-2">
-                        <BookOpen size={18} className="text-[var(--color-accent)]" />
+                        <BookOpen size={18} className="text-[var(--color-accent)] dark:text-[#F2D27A]" />
                         <span>Tin bài & Hướng dẫn Pháp luật liên quan</span>
                       </h4>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -538,14 +555,14 @@ export default function ServicesPage() {
                                 <Calendar size={10} />
                                 <span>{new Date(newsItem.created_at || Date.now()).toLocaleDateString('vi-VN')}</span>
                               </div>
-                              <h5 className="font-bold text-slate-800 text-xs sm:text-sm line-clamp-2 group-hover:text-[var(--color-primary)] transition-colors mb-2">
+                              <h5 className="font-bold text-slate-800 dark:text-slate-100 text-xs sm:text-sm line-clamp-2 group-hover:text-[var(--color-primary)] dark:group-hover:text-[var(--color-accent)] transition-colors mb-2">
                                 {newsItem.title}
                               </h5>
                               <p className="text-slate-500 text-xs line-clamp-2 leading-relaxed">
                                 {newsItem.description}
                               </p>
                             </div>
-                            <div className="flex items-center gap-1 text-[11px] font-bold text-[var(--color-primary)] mt-3 group-hover:text-[var(--color-accent)] transition-colors">
+                            <div className="flex items-center gap-1 text-[11px] font-bold text-[var(--color-primary)] mt-3 group-hover:text-[var(--color-accent)] dark:text-[#F2D27A] transition-colors">
                               <span>Xem bài viết</span>
                               <ArrowUpRight size={12} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                             </div>

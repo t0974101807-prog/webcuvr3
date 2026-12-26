@@ -125,14 +125,14 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices }) => {
   const selectedDevice = selectedPin ? getDeviceDetails(selectedPin) : null;
 
   return (
-    <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl relative overflow-hidden h-full flex flex-col justify-between shadow-2xl">
+    <div className="bg-[#fffdfb] border border-[#d6e7e5] p-6 rounded-2xl relative overflow-hidden h-full flex flex-col justify-between shadow-sm">
       {/* Blueprint Header */}
-      <div className="flex items-center justify-between border-b border-slate-800 pb-4 mb-4">
+      <div className="flex items-center justify-between border-b border-[#dfeae8] pb-4 mb-4">
         <div className="flex items-center gap-2">
-          <Layers className="w-5 h-5 text-indigo-400" />
-          <h3 className="font-bold text-white text-base">Bản đồ Sơ đồ tòa nhà & Thiết bị Live</h3>
+          <Layers className="w-5 h-5 text-[#0f766e]" />
+          <h3 className="font-bold text-[#123447] text-base">Bản đồ Sơ đồ tòa nhà & Thiết bị Live</h3>
         </div>
-        <div className="flex items-center gap-4 text-xs text-slate-400">
+        <div className="flex items-center gap-4 text-xs text-[#5d7380]">
           <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500 block" /> FaceID</span>
           <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-indigo-500 block" /> Trạm DHT</span>
           <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-amber-500 block" /> RFID</span>
@@ -145,7 +145,7 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices }) => {
         {/* SVG Office blueprint */}
         <div 
           id="digital-twin-map-container"
-          className="lg:col-span-2 relative bg-slate-950 rounded-xl border border-slate-800/80 p-4 h-[350px] flex items-center justify-center select-none overflow-hidden"
+          className="lg:col-span-2 relative bg-[#f7fbfa] rounded-xl border border-[#d6e7e5] p-4 h-[350px] flex items-center justify-center select-none overflow-hidden"
         >
           <svg viewBox="0 0 800 500" className="w-full h-full opacity-70 pointer-events-none">
             {/* Grid Pattern */}
@@ -157,27 +157,27 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices }) => {
             <rect width="100%" height="100%" fill="url(#grid)" />
 
             {/* Main Outer Walls */}
-            <rect x="50" y="40" width="700" height="420" fill="none" stroke="#312e81" strokeWidth="3" rx="12" />
+            <rect x="50" y="40" width="700" height="420" fill="none" stroke="#9fc8c2" strokeWidth="3" rx="12" />
 
             {/* Room Dividers */}
             {/* Meeting Room 1 */}
-            <rect x="50" y="40" width="250" height="200" fill="none" stroke="#1e1b4b" strokeWidth="2" strokeDasharray="4 2" />
+            <rect x="50" y="40" width="250" height="200" fill="none" stroke="#c6ddd8" strokeWidth="2" strokeDasharray="4 2" />
             {/* Meeting Room 2 */}
-            <rect x="50" y="240" width="250" height="220" fill="none" stroke="#1e1b4b" strokeWidth="2" />
+            <rect x="50" y="240" width="250" height="220" fill="none" stroke="#c6ddd8" strokeWidth="2" />
             
             {/* Director's Office */}
-            <rect x="500" y="40" width="250" height="200" fill="none" stroke="#1e1b4b" strokeWidth="2" />
+            <rect x="500" y="40" width="250" height="200" fill="none" stroke="#c6ddd8" strokeWidth="2" />
             {/* Server Room */}
-            <rect x="550" y="300" width="200" height="160" fill="none" stroke="#1e1b4b" strokeWidth="2" strokeDasharray="4 2" />
+            <rect x="550" y="300" width="200" height="160" fill="none" stroke="#c6ddd8" strokeWidth="2" strokeDasharray="4 2" />
 
             {/* Hallway & Working Open Space */}
             {/* Interior labels */}
-            <text x="175" y="140" fill="#4f46e5" fontSize="16" fontWeight="bold" textAnchor="middle" className="tracking-wide">Phòng Họp 1</text>
-            <text x="175" y="350" fill="#4f46e5" fontSize="16" fontWeight="bold" textAnchor="middle" className="tracking-wide">Phòng Họp 2</text>
-            <text x="625" y="140" fill="#4f46e5" fontSize="16" fontWeight="bold" textAnchor="middle" className="tracking-wide">P. Giám đốc</text>
+            <text x="175" y="140" fill="#0f766e" fontSize="16" fontWeight="bold" textAnchor="middle" className="tracking-wide">Phòng Họp 1</text>
+            <text x="175" y="350" fill="#0f766e" fontSize="16" fontWeight="bold" textAnchor="middle" className="tracking-wide">Phòng Họp 2</text>
+            <text x="625" y="140" fill="#0f766e" fontSize="16" fontWeight="bold" textAnchor="middle" className="tracking-wide">P. Giám đốc</text>
             <text x="650" y="380" fill="#e11d48" fontSize="16" fontWeight="bold" textAnchor="middle" className="tracking-wide">Phòng Server</text>
-            <text x="400" y="250" fill="#6366f1" fontSize="18" fontWeight="bold" textAnchor="middle" className="tracking-wide">Khu Làm Việc Chung</text>
-            <text x="400" y="440" fill="#10b981" fontSize="16" fontWeight="bold" textAnchor="middle" className="tracking-wide">Lễ Tân & Cổng Chính</text>
+            <text x="400" y="250" fill="#5d7380" fontSize="18" fontWeight="bold" textAnchor="middle" className="tracking-wide">Khu Làm Việc Chung</text>
+            <text x="400" y="440" fill="#0f766e" fontSize="16" fontWeight="bold" textAnchor="middle" className="tracking-wide">Lễ Tân & Cổng Chính</text>
 
             {/* Doors markers */}
             <path d="M 300 120 A 40 40 0 0 1 300 160" fill="none" stroke="#4f46e5" strokeWidth="2" />
@@ -218,7 +218,7 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices }) => {
                   isOffline ? "bg-rose-500" : isWarning ? "bg-amber-500" : pin.color
                 }`} />
                 {/* Core Pin */}
-                <div className={`h-4.5 w-4.5 rounded-full border-2 border-slate-900 shadow-lg flex items-center justify-center transition-all ${
+                <div className={`h-4.5 w-4.5 rounded-full border-2 border-white shadow-lg flex items-center justify-center transition-all ${
                   isSelected ? "scale-125 ring-4 ring-indigo-500/50" : ""
                 } ${
                   isOffline ? "bg-rose-500" : isWarning ? "bg-amber-500" : pin.color
@@ -231,12 +231,12 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices }) => {
         </div>
 
         {/* Selected Pin Details Sidebar */}
-        <div className="bg-slate-950 p-5 rounded-xl border border-slate-800 flex flex-col justify-between h-[350px]">
+        <div className="bg-[#f7fbfa] p-5 rounded-xl border border-[#d6e7e5] flex flex-col justify-between h-[350px]">
           {selectedDevice ? (
             <div className="flex flex-col justify-between h-full space-y-4">
               <div>
                 <div className="flex items-start justify-between">
-                  <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-slate-800 text-slate-400">
+                  <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-[#edf7f5] text-[#0f766e] border border-[#cfe3e1]">
                     {selectedDevice.room}
                   </span>
                   <span className={`flex items-center gap-1 text-xs font-semibold ${
@@ -249,28 +249,28 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices }) => {
                   </span>
                 </div>
 
-                <h4 className="text-white font-bold text-base mt-2 tracking-tight">{selectedDevice.name}</h4>
-                <p className="text-[11px] text-slate-400 font-mono mt-0.5">{selectedDevice.id}</p>
+                <h4 className="text-[#123447] font-bold text-base mt-2 tracking-tight">{selectedDevice.name}</h4>
+                <p className="text-[11px] text-[#5d7380] font-mono mt-0.5">{selectedDevice.id}</p>
 
                 {/* Telemetry info */}
                 <div className="grid grid-cols-2 gap-2 mt-4 text-xs">
-                  <div className="p-2 bg-slate-900 rounded border border-slate-800">
-                    <p className="text-slate-400 text-[10px]">Địa chỉ IP</p>
-                    <p className="text-slate-200 font-mono mt-0.5">{selectedDevice.ip}</p>
+                  <div className="p-2 bg-white rounded border border-[#d6e7e5]">
+                    <p className="text-[#5d7380] text-[10px]">Địa chỉ IP</p>
+                    <p className="text-[#123447] font-mono mt-0.5">{selectedDevice.ip}</p>
                   </div>
-                  <div className="p-2 bg-slate-900 rounded border border-slate-800">
-                    <p className="text-slate-400 text-[10px]">Địa chỉ MAC</p>
-                    <p className="text-slate-200 font-mono text-[10px] mt-0.5">{selectedDevice.mac}</p>
+                  <div className="p-2 bg-white rounded border border-[#d6e7e5]">
+                    <p className="text-[#5d7380] text-[10px]">Địa chỉ MAC</p>
+                    <p className="text-[#123447] font-mono text-[10px] mt-0.5">{selectedDevice.mac}</p>
                   </div>
-                  <div className="p-2 bg-slate-900 rounded border border-slate-800">
-                    <p className="text-slate-400 text-[10px]">Tín hiệu Wi-Fi</p>
-                    <p className="text-slate-200 font-semibold mt-0.5 flex items-center gap-1">
+                  <div className="p-2 bg-white rounded border border-[#d6e7e5]">
+                    <p className="text-[#5d7380] text-[10px]">Tín hiệu Wi-Fi</p>
+                    <p className="text-[#123447] font-semibold mt-0.5 flex items-center gap-1">
                       <Wifi className="w-3.5 h-3.5" /> {selectedDevice.rssi == null ? "Chưa báo cáo" : `${selectedDevice.rssi} dBm`}
                     </p>
                   </div>
-                  <div className="p-2 bg-slate-900 rounded border border-slate-800">
-                    <p className="text-slate-400 text-[10px]">Heartbeat gần nhất</p>
-                    <p className="text-slate-200 font-semibold mt-0.5">{selectedDevice.lastSeen ? new Date(selectedDevice.lastSeen).toLocaleString() : "Chưa kết nối"}</p>
+                  <div className="p-2 bg-white rounded border border-[#d6e7e5]">
+                    <p className="text-[#5d7380] text-[10px]">Heartbeat gần nhất</p>
+                    <p className="text-[#123447] font-semibold mt-0.5">{selectedDevice.lastSeen ? new Date(selectedDevice.lastSeen).toLocaleString() : "Chưa kết nối"}</p>
                   </div>
                 </div>
               </div>
@@ -281,7 +281,7 @@ export const IotDigitalTwin: React.FC<DigitalTwinProps> = ({ devices }) => {
               </div>
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center h-full text-center text-slate-500 space-y-2">
+            <div className="flex flex-col items-center justify-center h-full text-center text-[#5d7380] space-y-2">
               <Map className="w-8 h-8 opacity-20" />
               <p className="text-xs">Chọn một thiết bị trên bản đồ để xem thông tin và trạng thái kết nối.</p>
             </div>

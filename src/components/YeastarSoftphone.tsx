@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { fetchApi } from "../utils/api";
-import { io } from "socket.io-client";
+import { io } from "../utils/socket-client";
 import { mapRoleToDb } from "../utils/role";
 import { getCallControlOutcome, getInitialCallUiState } from "../controllers/telephonyState";
 import { 

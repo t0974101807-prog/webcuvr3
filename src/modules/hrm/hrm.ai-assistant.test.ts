@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -59,7 +60,7 @@ db.prepare(`
 
 function createToken(id: number, username: string, name: string, role: string) {
   const sessionId = `hr-ai-test-session-${id}-${randomUUID()}`;
-  assert.equal(AuthService.claimLoginSession(id, sessionId, Date.now() + 60 * 60 * 1000), true);
+  assert.equal(AuthService.claimLoginSession(id, sessionId, testNow() + 60 * 60 * 1000), true);
   return AuthService.generateJwtToken({ id, username, name, role }, sessionId);
 }
 const managerToken = createToken(managerId, "hr-ai-test-manager", "Synthetic HR Manager", "manager");

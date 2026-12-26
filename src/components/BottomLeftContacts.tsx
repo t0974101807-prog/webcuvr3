@@ -61,7 +61,7 @@ export default function BottomLeftContacts() {
   ];
 
   return (
-    <div className="fixed bottom-6 left-6 z-[60] flex flex-col items-start gap-3">
+    <div className="fixed bottom-4 left-4 z-[40] flex flex-col items-start gap-3 sm:bottom-6 sm:left-6">
       {/* Expanded Contacts Menu */}
       <AnimatePresence>
         {isOpen && (
@@ -84,7 +84,7 @@ export default function BottomLeftContacts() {
                 {item.icon}
 
                 {/* Left Tooltip sliding to the right */}
-                <span className="absolute left-14 pl-1 hidden group-hover:block whitespace-nowrap bg-[#0F172A] text-white text-xs font-medium px-2.5 py-1.5 rounded-md shadow-md animate-in fade-in slide-in-from-left-2 duration-150 border border-slate-700/50">
+                <span className="absolute left-14 pl-1 hidden group-hover:block whitespace-nowrap bg-[#0F172A] dark:bg-[#1D242B] text-white text-xs font-medium px-2.5 py-1.5 rounded-md shadow-md animate-in fade-in slide-in-from-left-2 duration-150 border border-slate-700/50 dark:border-slate-700">
                   {item.label}
                 </span>
               </motion.a>

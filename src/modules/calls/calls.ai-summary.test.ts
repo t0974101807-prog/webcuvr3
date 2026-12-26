@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -39,7 +40,7 @@ for (const user of [
   { id: customerId, username: "call-ai-summary-customer", name: "Synthetic Customer", role: "client", account_type: "CUSTOMER" },
 ]) {
   const sessionId = `call-ai-summary-session-${user.id}-${randomUUID()}`;
-  assert.equal(AuthService.claimLoginSession(user.id, sessionId, Date.now() + 60 * 60 * 1000), true);
+  assert.equal(AuthService.claimLoginSession(user.id, sessionId, testNow() + 60 * 60 * 1000), true);
   userTokens.set(user.id, AuthService.generateJwtToken(user, sessionId));
 }
 

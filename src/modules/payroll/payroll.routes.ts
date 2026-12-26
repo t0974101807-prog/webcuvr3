@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { auth, getAccountType, requirePermission } from "../../middleware/auth";
 import db from "../../db/database";
+import { createSystemMailer } from "../../services/systemMailTransport";
 import { mapRoleToDb } from "../../utils/role";
 import { canViewPayroll } from "../../utils/hrPermissions";
 import { enrichUsersWithStaffCode } from "../../utils/staffCode";
@@ -203,16 +204,14 @@ router.get("/monthly-payrolls", auth, (req: any, res: any) => {
   let dbPayrolls: any[];
   if (hasAccess) {
     dbPayrolls = db.prepare(`
-      SELECT p.*, u.name as user_name,
-             COALESCE((SELECT SUM(bonus_amount) FROM evaluations e WHERE e.user_id = p.user_id AND e.month = p.month AND e.year = p.year AND e.target_type = 'personnel'), 0) as synced_bonus
+      SELECT p.*, u.name as user_name, u.email as user_email
       FROM monthly_payrolls p 
       JOIN users u ON p.user_id = u.id
       WHERE p.month = ? AND p.year = ?
     `).all(month, year);
   } else {
     dbPayrolls = db.prepare(`
-      SELECT p.*, u.name as user_name,
-             COALESCE((SELECT SUM(bonus_amount) FROM evaluations e WHERE e.user_id = p.user_id AND e.month = p.month AND e.year = p.year AND e.target_type = 'personnel'), 0) as synced_bonus
+      SELECT p.*, u.name as user_name, u.email as user_email
       FROM monthly_payrolls p 
       JOIN users u ON p.user_id = u.id
       WHERE p.month = ? AND p.year = ? AND p.user_id = ?
@@ -220,7 +219,7 @@ router.get("/monthly-payrolls", auth, (req: any, res: any) => {
   }
   
   // Fetch all users to obtain latest profiles & computed staff codes
-  const allUsers = db.prepare(`SELECT id, name, role, title, branch, salary, account_type FROM users`).all() as Array<Record<string, any>>;
+  const allUsers = db.prepare(`SELECT id, name, role, title, branch, salary, email, account_type FROM users`).all() as Array<Record<string, any>>;
   const enrichedUsers = enrichUsersWithStaffCode(allUsers.filter(user => getAccountType(user) === "INTERNAL"));
 
   const targetUsers = enrichedUsers.filter(u => {
@@ -230,6 +229,7 @@ router.get("/monthly-payrolls", auth, (req: any, res: any) => {
   });
 
   const results: any[] = [];
+  const userById = new Map(enrichedUsers.map((employee) => [employee.id, employee]));
   
   for (const u of targetUsers) {
     const existing = dbPayrolls.find(p => p.user_id === u.id);
@@ -237,30 +237,9 @@ router.get("/monthly-payrolls", auth, (req: any, res: any) => {
     
     if (existing) {
       existing.is_virtual = false;
-      existing.staff_code = u.staff_code;
-      existing.title = u.title || u.role;
-      existing.branch = u.branch || "";
-      existing.user_name = u.name;
-      
-      const latestGross = parseSalaryNumber(u.salary) || existing.gross || 0;
-      if (existing.gross !== latestGross) {
-        existing.gross = latestGross;
-      }
-      
-      existing.total_salary = (existing.gross || 0) + (existing.food_allowance || 0) + (existing.gas_allowance || 0) + (existing.phone_allowance || 0);
-      existing.bonus = sumBonus;
-      
-      // Re-calculate taxes and net
-      const calcs = calculatePayrollTaxes(existing.gross, existing.dependents || 0);
-      existing.insurance = calcs.insurance;
-      existing.tax = calcs.tax;
-      existing.net = existing.total_salary + (existing.other_benefits || 0) + existing.bonus - (existing.violations || 0) - (existing.insurance || 0) - (existing.tax || 0);
-      
-      // Update DB to ensure persistence of the synchronized details
-      db.prepare(`UPDATE monthly_payrolls SET staff_code=?, title=?, branch=?, gross=?, insurance=?, tax=?, total_salary=?, bonus=?, net=? WHERE id=?`).run(
-        existing.staff_code, existing.title, existing.branch, existing.gross, existing.insurance, existing.tax, existing.total_salary, existing.bonus, existing.net, existing.id
-      );
-      
+      const currentEmployee = userById.get(existing.user_id);
+      existing.user_name = currentEmployee?.name || u.name;
+      existing.user_email = currentEmployee?.email || "";
       results.push(existing);
     } else {
       const grossVal = parseSalaryNumber(u.salary) || 0;
@@ -277,6 +256,7 @@ router.get("/monthly-payrolls", auth, (req: any, res: any) => {
         staff_code: u.staff_code,
         title: u.title || u.role,
         branch: u.branch || "",
+        user_email: u.email || "",
         working_days: 26,
         dependents: 0,
         gross: grossVal,
@@ -308,6 +288,114 @@ router.get("/monthly-payrolls", auth, (req: any, res: any) => {
   res.json(results);
 });
 
+router.post("/monthly-payrolls/:id/email", canManageFinance, async (req: any, res: any) => {
+  const payrollId = Number(req.params.id);
+  if (!Number.isSafeInteger(payrollId) || payrollId <= 0) {
+    return res.status(400).json({ success: false, error: "Mã phiếu lương không hợp lệ." });
+  }
+
+  const pdfBase64 = req.body?.pdfBase64;
+  if (
+    typeof pdfBase64 !== "string"
+    || pdfBase64.length > 8_000_000
+    || !/^[A-Za-z0-9+/]+={0,2}$/.test(pdfBase64)
+  ) {
+    return res.status(422).json({ success: false, error: "Tệp PDF không hợp lệ hoặc vượt quá dung lượng cho phép." });
+  }
+  const pdfBuffer = Buffer.from(pdfBase64, "base64");
+  if (
+    pdfBuffer.length < 5
+    || pdfBuffer.length > 6_000_000
+    || pdfBuffer.subarray(0, 5).toString("ascii") !== "%PDF-"
+    || pdfBuffer.toString("base64").replace(/=+$/, "") !== pdfBase64.replace(/=+$/, "")
+  ) {
+    return res.status(422).json({ success: false, error: "Tệp đính kèm phải là PDF hợp lệ." });
+  }
+
+  const payroll = db.prepare(`
+    SELECT p.*, u.name AS user_name, u.email AS user_email,
+           u.account_type, u.role
+    FROM monthly_payrolls p
+    JOIN users u ON u.id = p.user_id
+    WHERE p.id = ?
+  `).get(payrollId) as any;
+  if (!payroll || getAccountType(payroll) !== "INTERNAL") {
+    return res.status(404).json({ success: false, error: "Không tìm thấy phiếu lương đã lưu." });
+  }
+
+  const recipient = String(payroll.user_email || "").trim();
+  if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(recipient)) {
+    return res.status(422).json({ success: false, error: "Nhân sự chưa có địa chỉ email hợp lệ trong hồ sơ." });
+  }
+
+  const systemMailer = createSystemMailer();
+  if (!systemMailer) {
+    return res.status(503).json({ success: false, error: "Chưa cấu hình SMTP để gửi phiếu lương." });
+  }
+  const { mailer, from } = systemMailer;
+  const escapeHtml = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    "\"": "&quot;",
+    "'": "&#39;",
+  })[character] || character);
+  const salaryLines: Array<[string, number]> = [
+    ["Lương cơ bản", payroll.gross],
+    ["Phụ cấp ăn trưa", payroll.food_allowance],
+    ["Phụ cấp xăng xe", payroll.gas_allowance],
+    ["Phụ cấp điện thoại", payroll.phone_allowance],
+    ["Phúc lợi khác", payroll.other_benefits],
+    ["Thưởng", payroll.bonus],
+    ["Vi phạm / khấu trừ", payroll.violations],
+    ["Bảo hiểm", payroll.insurance],
+    ["Thuế TNCN", payroll.tax],
+    ["Tổng lương", payroll.total_salary],
+    ["Thực nhận", payroll.net],
+  ];
+  const formatMoney = (value: number) => `${Number(value || 0).toLocaleString("vi-VN")} ₫`;
+  const salaryRows = salaryLines.map(([label, amount]) => `
+    <tr>
+      <td style="padding:10px;border-bottom:1px solid #e2e8f0">${label}</td>
+      <td style="padding:10px;border-bottom:1px solid #e2e8f0;text-align:right">${formatMoney(amount)}</td>
+    </tr>
+  `).join("");
+  try {
+    await mailer.sendMail({
+      from,
+      to: recipient,
+      subject: `Phiếu lương ${payroll.month}/${payroll.year}`,
+      text: [
+        `Kính gửi ${payroll.user_name || "Anh/Chị"},`,
+        `Phiếu lương kỳ ${payroll.month}/${payroll.year}:`,
+        ...salaryLines.map(([label, amount]) => `${label}: ${formatMoney(amount)}`),
+        "",
+        "Ánh Dương Law Firm",
+      ].join("\n"),
+      html: `
+        <div style="font-family:Arial,sans-serif;color:#172033;max-width:680px;margin:auto">
+          <h2 style="color:#1d4ed8">Phiếu lương ${payroll.month}/${payroll.year}</h2>
+          <p>Kính gửi <strong>${escapeHtml(payroll.user_name || "Anh/Chị")}</strong> (${escapeHtml(payroll.staff_code || "")}),</p>
+          <p>Kỳ lương: ${payroll.month}/${payroll.year} · Ngày công: ${escapeHtml(payroll.working_days ?? 0)}</p>
+          <table style="width:100%;border-collapse:collapse">${salaryRows}</table>
+          <p style="color:#64748b;font-size:12px;margin-top:24px">Phiếu lương được gửi từ số liệu đã lưu trong hệ thống.</p>
+        </div>
+      `,
+      attachments: [{
+        filename: `Payslip_${payroll.month}_${payroll.year}.pdf`,
+        content: pdfBuffer,
+        contentType: "application/pdf",
+      }],
+    });
+    return res.json({ success: true });
+  } catch (error) {
+    console.error("[Payroll] Payslip email delivery failed.", error);
+    return res.status(502).json({ success: false, error: "Không gửi được email phiếu lương. Vui lòng thử lại sau." });
+  } finally {
+    mailer.close();
+  }
+});
+
 router.delete("/monthly-payrolls/:id", canManageFinance, (req: any, res: any) => {
   db.prepare(`DELETE FROM monthly_payrolls WHERE id=?`).run(req.params.id);
   res.json({ success: true });
@@ -331,27 +419,6 @@ router.post("/evaluations", canManageFinance, (req: any, res: any) => {
     db.prepare(`INSERT INTO evaluations (user_id, month, year, rating, bonus_amount, notes, target_type, target_name) VALUES (?,?,?,?,?,?,?,?)`).run(
       uId, month, year, rating, bonus_amount, notes, tType, tName
     );
-  }
-
-  // Auto-sync bonus to monthly_payrolls if it's an individual/personnel reward
-  if (tType === "personnel" && uId) {
-    const payroll = db.prepare(`SELECT * FROM monthly_payrolls WHERE user_id=? AND month=? AND year=?`).get(uId, month, year) as any;
-    const sumBonus = (db.prepare(`SELECT SUM(bonus_amount) as s FROM evaluations WHERE user_id=? AND month=? AND year=? AND target_type='personnel'`).get(uId, month, year) as any)?.s || 0;
-    
-    if (payroll) {
-      const net = (payroll.total_salary || 0) + (payroll.other_benefits || 0) + sumBonus - (payroll.violations || 0) - (payroll.insurance || 0) - (payroll.tax || 0);
-      db.prepare(`UPDATE monthly_payrolls SET bonus=?, net=? WHERE id=?`).run(sumBonus, net, payroll.id);
-    } else {
-      // Determine defaults for new payroll based on User info
-      const user = db.prepare(`SELECT * FROM users WHERE id=?`).get(uId) as any;
-      if (user) {
-        const gross = 0;
-        const net = sumBonus;
-        db.prepare(`INSERT INTO monthly_payrolls (user_id, month, year, staff_code, title, branch, working_days, dependents, gross, insurance, tax, net, food_allowance, gas_allowance, phone_allowance, other_benefits, bonus, violations, total_salary) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-          uId, month, year, user.staff_code || '', user.title || user.role || '', user.branch || 'Hà Nội', 26, 0, gross, 0, 0, net, 0, 0, 0, 0, sumBonus, 0, 0
-        );
-      }
-    }
   }
 
   res.json({ success: true });
@@ -448,17 +515,7 @@ router.get("/evaluations", auth, (req: any, res: any) => {
 });
 
 router.delete("/evaluations/:id", canManageFinance, (req: any, res: any) => {
-  const evalRec = db.prepare(`SELECT user_id, month, year, target_type FROM evaluations WHERE id=?`).get(req.params.id) as any;
   db.prepare(`DELETE FROM evaluations WHERE id=?`).run(req.params.id);
-  
-  if (evalRec && evalRec.target_type === "personnel" && evalRec.user_id) {
-    const payroll = db.prepare(`SELECT * FROM monthly_payrolls WHERE user_id=? AND month=? AND year=?`).get(evalRec.user_id, evalRec.month, evalRec.year) as any;
-    if (payroll) {
-      const sumBonus = (db.prepare(`SELECT SUM(bonus_amount) as s FROM evaluations WHERE user_id=? AND month=? AND year=? AND target_type='personnel'`).get(evalRec.user_id, evalRec.month, evalRec.year) as any)?.s || 0;
-      const net = (payroll.total_salary || 0) + (payroll.other_benefits || 0) + sumBonus - (payroll.violations || 0) - (payroll.insurance || 0) - (payroll.tax || 0);
-      db.prepare(`UPDATE monthly_payrolls SET bonus=?, net=? WHERE id=?`).run(sumBonus, net, payroll.id);
-    }
-  }
 
   res.json({ success: true });
 });
@@ -536,24 +593,23 @@ export function syncQcAndPayroll(userId: number, month: number, year: number) {
       WHERE user_id = ? AND month = ? AND year = ?
     `).get(userId, month, year) as any;
 
-    const gross = parseSalaryNumber(user.salary) || 0;
+    const gross = payroll ? Number(payroll.gross) || 0 : parseSalaryNumber(user.salary) || 0;
+    const staffCode = payroll?.staff_code || user.staff_code || "";
+    const title = payroll?.title || user.title || user.role || "";
+    const branch = payroll?.branch || user.branch || "";
     const dependents = payroll ? (payroll.dependents || 0) : 0;
     const food = payroll ? (payroll.food_allowance || 0) : 0;
     const gas = payroll ? (payroll.gas_allowance || 0) : 0;
     const phone = payroll ? (payroll.phone_allowance || 0) : 0;
     const otherBenefits = payroll ? (payroll.other_benefits || 0) : 0;
 
-    const calcs = calculatePayrollTaxes(gross, dependents);
+    const calcs = payroll
+      ? { insurance: Number(payroll.insurance) || 0, tax: Number(payroll.tax) || 0 }
+      : calculatePayrollTaxes(gross, dependents);
     const totalSalary = gross + food + gas + phone;
     const net = totalSalary + otherBenefits + sumBonus - totalViolationsFines - calcs.insurance - calcs.tax;
 
-    if (payroll) {
-      db.prepare(`
-        UPDATE monthly_payrolls 
-        SET gross = ?, insurance = ?, tax = ?, violations = ?, bonus = ?, net = ?, total_salary = ?
-        WHERE id = ?
-      `).run(gross, calcs.insurance, calcs.tax, totalViolationsFines, sumBonus, net, totalSalary, payroll.id);
-    } else {
+    if (!payroll) {
       db.prepare(`
         INSERT INTO monthly_payrolls (
           user_id, month, year, staff_code, title, branch, working_days, dependents, 
@@ -561,7 +617,7 @@ export function syncQcAndPayroll(userId: number, month: number, year: number) {
           other_benefits, bonus, violations, total_salary
         ) VALUES (?, ?, ?, ?, ?, ?, 26, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        userId, month, year, user.staff_code || '', user.title || user.role || '', user.branch || '',
+        userId, month, year, staffCode, title, branch,
         dependents, gross, calcs.insurance, calcs.tax, net, food, gas, phone, 
         otherBenefits, sumBonus, totalViolationsFines, totalSalary
       );

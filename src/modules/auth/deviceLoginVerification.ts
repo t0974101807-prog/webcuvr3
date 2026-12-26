@@ -1,7 +1,8 @@
 import { createHmac, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
-import nodemailer, { type Transporter } from "nodemailer";
+import type { Transporter } from "nodemailer";
 import db from "../../db/database";
 import { config } from "../../config/env";
+import { createSystemMailer, getSystemMailSettings } from "../../services/systemMailTransport";
 
 const challengeLifetimeMs = 10 * 60 * 1000;
 const maxChallengesPerHour = 5;
@@ -9,10 +10,7 @@ const maxVerificationAttempts = 5;
 
 function canUseLocalVerification(): boolean {
   return process.env.NODE_ENV === "development"
-    && !config.SMTP_HOST.trim()
-    && !config.SMTP_USER.trim()
-    && !config.SMTP_PASSWORD
-    && !config.SMTP_FROM.trim();
+    && !getSystemMailSettings();
 }
 
 export class DeviceLoginVerificationError extends Error {
@@ -39,26 +37,15 @@ function hash(value: string): string {
   return createHmac("sha256", config.SESSION_SECRET).update(value).digest("hex");
 }
 
-function getMailer(): Transporter {
-  const host = config.SMTP_HOST.trim();
-  const user = config.SMTP_USER.trim();
-  const password = config.SMTP_PASSWORD;
-  const from = config.SMTP_FROM.trim() || user;
-  if (!host || !user || !password || !from) {
+function getMailer(): { mailer: Transporter; from: string } {
+  const systemMailer = createSystemMailer();
+  if (!systemMailer) {
     throw new DeviceLoginVerificationError(
       "EMAIL_NOT_CONFIGURED",
       "Chưa cấu hình email bảo mật. Vui lòng liên hệ quản trị viên để hoàn tất cấu hình SMTP.",
     );
   }
-
-  return nodemailer.createTransport({
-    host,
-    port: config.SMTP_PORT,
-    secure: config.SMTP_SECURE,
-    requireTLS: !config.SMTP_SECURE,
-    auth: { user, pass: password },
-    tls: { minVersion: "TLSv1.2" },
-  });
+  return systemMailer;
 }
 
 function maskEmail(email: string): string {
@@ -73,10 +60,10 @@ async function sendCode(email: string, code: string): Promise<void> {
     return;
   }
 
-  const mailer = getMailer();
+  const { mailer, from } = getMailer();
   try {
     await mailer.sendMail({
-      from: config.SMTP_FROM.trim() || config.SMTP_USER.trim(),
+      from,
       to: email,
       subject: "Mã xác minh đăng nhập thiết bị mới",
       text: [

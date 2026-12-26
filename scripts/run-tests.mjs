@@ -2,13 +2,19 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const rootDir = resolve(__dirname, "..");
+const testConcurrency = process.env.TEST_CONCURRENCY || "1";
+if (!/^[1-3]$/.test(testConcurrency)) {
+  throw new Error("TEST_CONCURRENCY must be an integer from 1 to 3.");
+}
 const testDataDir = mkdtempSync(resolve(tmpdir(), "legal-os-tests-"));
+const testPortLockDir = resolve(testDataDir, "port-locks");
+mkdirSync(testPortLockDir);
 const testAdminPassword = randomBytes(32).toString("hex");
 const sourceDir = resolve(rootDir, "src");
 
@@ -42,9 +48,11 @@ try {
     NODE_ENV: "test",
     ADMIN_INITIAL_PASSWORD: testAdminPassword,
     SQLITE_DATA_DIR: testDataDir,
-    SQLITE_DB_PATH: resolve(testDataDir, "lawfirm.db"),
+    SQLITE_DB_PATH: "",
+    TEST_ISOLATION_ROOT: testDataDir,
+    TEST_PORT_LOCK_DIR: testPortLockDir,
   };
-  const sourceTestResult = spawnSync(process.execPath, ["--import", "tsx", "--test", "--test-concurrency=1", ...findTestFiles(sourceDir)], {
+  const sourceTestResult = spawnSync(process.execPath, ["--import", resolve(__dirname, "test-db-isolation.mjs"), "--import", "tsx", "--test", `--test-concurrency=${testConcurrency}`, ...findTestFiles(sourceDir)], {
     cwd: rootDir,
     stdio: "inherit",
     env: sourceTestEnv,

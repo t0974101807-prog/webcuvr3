@@ -150,9 +150,9 @@ export const AITrainingStudio: React.FC<AITrainingStudioProps> = ({ language = "
   );
 
   return (
-    <div className="space-y-6">
+    <div className="ai-training-studio-light space-y-6">
       {/* Top Navigation Sub-Tabs */}
-      <div className="flex items-center gap-3 bg-white p-2 rounded-2xl border border-slate-200/80 shadow-sm overflow-x-auto">
+      <div id="ai-training-studio" className="flex items-center gap-3 bg-white p-2 rounded-2xl border border-slate-200/80 shadow-sm overflow-x-auto">
         <button
           onClick={() => setActiveTab("fine_tuning")}
           className={`px-5 py-2.5 rounded-xl font-bold text-xs transition-all flex items-center gap-2 cursor-pointer ${
@@ -197,21 +197,21 @@ export const AITrainingStudio: React.FC<AITrainingStudioProps> = ({ language = "
       ) : (
         <>
           {/* Header */}
-          <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-6 rounded-2xl border border-indigo-500/20 text-white shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="bg-gradient-to-r from-[#eff8f7] via-[#eef5ff] to-[#fdf2f8] p-6 rounded-2xl border border-[#cfe3e1] text-slate-900 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="space-y-1">
-              <div className="flex items-center gap-2 text-indigo-400 font-bold text-xs uppercase tracking-wider">
+              <div className="flex items-center gap-2 text-[#7c3aed] font-bold text-xs uppercase tracking-wider">
                 <BrainCircuit size={18} />
                 <span>AI Fine-Tuning & Knowledge Engine</span>
               </div>
               <h2 className="text-xl font-bold font-serif">Huấn Luyện & Tùy Chỉnh Trợ Lý AI</h2>
-              <p className="text-xs text-slate-300 max-w-2xl leading-relaxed">
+              <p className="text-xs text-slate-600 max-w-2xl leading-relaxed">
                 Cung cấp tri thức pháp lý đặc thù, quy trình nghiệp vụ nội bộ, biểu mẫu chuẩn và cách phản hồi cho Trợ lý AI Ánh Dương Law. Dữ liệu huấn luyện sẽ được đưa trực tiếp vào RAG Context.
               </p>
             </div>
 
-            <div className="bg-indigo-600/20 border border-indigo-400/30 px-4 py-2.5 rounded-xl text-right shrink-0">
-              <span className="text-[10px] uppercase font-bold text-indigo-300 block">Tổng số Quy tắc Đã Học</span>
-              <span className="text-2xl font-extrabold text-white font-mono">{rules.length}</span>
+            <div className="bg-gradient-to-r from-[#dff3ef] to-[#e0e7ff] border border-[#b9d8d5] px-4 py-2.5 rounded-xl text-right shrink-0">
+              <span className="text-[10px] uppercase font-bold text-[#0f766e] block">Tổng số Quy tắc Đã Học</span>
+              <span className="text-2xl font-extrabold text-[#123447] font-mono">{rules.length}</span>
             </div>
           </div>
 

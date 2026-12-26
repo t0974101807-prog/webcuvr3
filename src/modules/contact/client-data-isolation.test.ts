@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -54,7 +55,7 @@ function createPortalUser(
   const id = Number(result.lastInsertRowid);
   const sid = randomUUID();
   db.prepare("INSERT INTO account_login_sessions (user_id, session_id, expires_at) VALUES (?, ?, ?)")
-    .run(id, sid, Date.now() + 60_000);
+    .run(id, sid, testNow() + 60_000);
   const token = jwt.sign({
     id,
     username,

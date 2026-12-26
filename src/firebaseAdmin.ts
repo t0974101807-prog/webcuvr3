@@ -30,8 +30,8 @@ const credentialPath = process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
 const localAdcPath = path.join(os.homedir(), ".config", "gcloud", "application_default_credentials.json");
 const hasWorkloadIdentity = Boolean(process.env.K_SERVICE || process.env.KUBERNETES_SERVICE_HOST);
 const hasCredentials = credentialPath
-  ? fs.existsSync(path.resolve(credentialPath))
-  : hasWorkloadIdentity || fs.existsSync(localAdcPath) || Boolean(process.env.FIRESTORE_EMULATOR_HOST);
+  ? process.env.APP_MODE !== "simulation" && fs.existsSync(path.resolve(credentialPath))
+  : process.env.APP_MODE !== "simulation" && (hasWorkloadIdentity || fs.existsSync(localAdcPath) || Boolean(process.env.FIRESTORE_EMULATOR_HOST));
 
 let firestore: Firestore | null = null;
 let unavailableReason: string | null = null;
@@ -51,7 +51,9 @@ if (hasCredentials) {
     console.error(`[Firestore Admin] ${unavailableReason}`);
   }
 } else {
-  unavailableReason = "Firebase Admin credentials are not configured; SQLite remains the active data store.";
+  unavailableReason = process.env.APP_MODE === "simulation"
+    ? "Firebase Admin is disabled in simulation mode; simulated state remains local."
+    : "Firebase Admin credentials are not configured; SQLite remains the active data store.";
   console.warn(`[Firestore Admin] ${unavailableReason}`);
 }
 

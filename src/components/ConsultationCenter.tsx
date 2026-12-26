@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { fetchApi } from '../utils/api';
-import { io } from 'socket.io-client';
+import { io } from '../utils/socket-client';
 import DateTimeInput from "./DateTimeInput";
 import YeastarSoftphone from './YeastarSoftphone';
 import { normalizeConsultationCallLog } from "./consultationCallLog";
@@ -381,9 +381,9 @@ export default function ConsultationCenter({
   }, []);
 
   return (
-    <div className="space-y-6">
+    <div className="consultation-center-workspace space-y-6">
       {/* Consultation Dashboard Header */}
-      <div className="bg-gradient-to-r from-indigo-950 via-slate-900 to-blue-950 text-white p-6 rounded-2xl shadow-xl relative overflow-hidden border border-indigo-500/20">
+      <div className="bg-[#01434e] text-white p-6 rounded-2xl shadow-xl relative overflow-hidden border border-[#0d6870]/60">
         <div className="absolute right-0 top-0 opacity-10 pointer-events-none translate-x-12 translate-y-2">
           <Headphones size={200} className="text-white" />
         </div>
@@ -437,8 +437,8 @@ export default function ConsultationCenter({
           onClick={() => setActiveSubTab('calls')}
           className={`pb-3 font-serif font-bold text-sm transition-all relative flex items-center gap-2 cursor-pointer ${
             activeSubTab === 'calls' 
-              ? 'text-indigo-950 border-b-2 border-indigo-600' 
-              : 'text-slate-500 hover:text-indigo-950 border-b-2 border-transparent'
+              ? 'text-[#123447] border-b-2 border-[#0f766e]' 
+              : 'text-slate-500 hover:text-[#0f766e] border-b-2 border-transparent'
           }`}
         >
           <PhoneCall size={16} />
@@ -448,8 +448,8 @@ export default function ConsultationCenter({
           onClick={() => setActiveSubTab('notes')}
           className={`pb-3 font-serif font-bold text-sm transition-all relative flex items-center gap-2 cursor-pointer ${
             activeSubTab === 'notes' 
-              ? 'text-indigo-950 border-b-2 border-indigo-600' 
-              : 'text-slate-500 hover:text-indigo-950 border-b-2 border-transparent'
+              ? 'text-[#123447] border-b-2 border-[#0369a1]' 
+              : 'text-slate-500 hover:text-[#0369a1] border-b-2 border-transparent'
           }`}
         >
           <FileText size={16} />
@@ -459,8 +459,8 @@ export default function ConsultationCenter({
           onClick={() => setActiveSubTab('appointments')}
           className={`pb-3 font-serif font-bold text-sm transition-all relative flex items-center gap-2 cursor-pointer ${
             activeSubTab === 'appointments' 
-              ? 'text-indigo-950 border-b-2 border-indigo-600' 
-              : 'text-slate-500 hover:text-indigo-950 border-b-2 border-transparent'
+              ? 'text-[#123447] border-b-2 border-[#059669]' 
+              : 'text-slate-500 hover:text-[#059669] border-b-2 border-transparent'
           }`}
         >
           <Calendar size={16} />

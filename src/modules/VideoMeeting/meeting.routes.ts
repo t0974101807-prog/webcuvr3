@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Router } from "express";
+import multer from "multer";
 import { AccessToken } from "livekit-server-sdk";
 import db from "../../db/database";
 import { auth, checkResourceAccess } from "../../middleware/auth";
@@ -19,6 +20,16 @@ const router = Router();
 const roomNamePattern = /^[a-zA-Z0-9_-]{6,128}$/;
 const MAX_MINUTES_BYTES = 1024 * 1024;
 const MAX_MINUTES_TITLE_LENGTH = 150;
+const MAX_MEETING_AUDIO_BYTES = 25 * 1024 * 1024;
+const MAX_SPEECH_TEXT_LENGTH = 6000;
+const MAX_TTS_PCM_BYTES = 24 * 1024 * 1024;
+const MEETING_AUDIO_EXTENSIONS = new Set([
+  ".avi", ".flac", ".m4a", ".mkv", ".mov", ".mp3", ".mp4", ".ogg", ".opus", ".wav", ".webm",
+]);
+const meetingAudioUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_MEETING_AUDIO_BYTES, files: 1, fields: 1, fieldSize: 1000 },
+}).single("audio");
 
 function sendApiError(res: any, status: number, code: string, message: string) {
   return res.status(status).json({ error: { code, message } });
@@ -43,6 +54,187 @@ function canEditCase(user: any, record: any): boolean {
   const userName = String(user?.name || user?.username || "");
   const relatedStaff = Array.isArray(record.relatedStaff) ? record.relatedStaff : [];
   return record.mainAssignee === userName || relatedStaff.includes(userName);
+}
+
+function requireMeetingCaseAccess(mode: "read" | "edit") {
+  return (req: any, res: any, next: any) => {
+    const user = req.user || req.session?.user;
+    const caseId = String(req.params.caseId || "").trim();
+    const access = getAccessibleCase(user, caseId);
+    if (access.status) {
+      return sendApiError(
+        res,
+        access.status,
+        access.status === 404 ? "CASE_NOT_FOUND" : "FORBIDDEN",
+        access.status === 404 ? "Không tìm thấy hồ sơ." : "Bạn không có quyền truy cập hồ sơ này.",
+      );
+    }
+    if (mode === "edit" && !canEditCase(user, access.record)) {
+      return sendApiError(res, 403, "FORBIDDEN", "Bạn không có quyền xử lý nội dung cho hồ sơ này.");
+    }
+    req.meetingCaseId = caseId;
+    req.meetingCaseRecord = access.record;
+    next();
+  };
+}
+
+function uploadMeetingAudio(req: any, res: any, next: any) {
+  meetingAudioUpload(req, res, (error: any) => {
+    if (!error) return next();
+    if (error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE") {
+      return sendApiError(res, 413, "AUDIO_TOO_LARGE", "Tệp âm thanh không được vượt quá 25 MiB.");
+    }
+    if (error instanceof multer.MulterError) {
+      return sendApiError(res, 422, "INVALID_AUDIO_UPLOAD", "Chỉ nhận một tệp âm thanh hoặc video mỗi lần.");
+    }
+    console.error("Unable to receive meeting audio:", error);
+    return sendApiError(res, 400, "INVALID_AUDIO_UPLOAD", "Không thể nhận tệp âm thanh.");
+  });
+}
+
+function getVibeVoiceAsrEndpoint(): URL | null {
+  const configuredUrl = process.env.VIBEVOICE_ASR_BASE_URL?.trim();
+  if (!configuredUrl) return null;
+  try {
+    const url = new URL(configuredUrl);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+    url.pathname = `${url.pathname.replace(/\/+$/, "")}/v1/chat/completions`;
+    url.search = "";
+    url.hash = "";
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function getVibeVoiceTtsEndpoint(text: string): URL | null {
+  const configuredUrl = process.env.VIBEVOICE_TTS_WS_URL?.trim();
+  if (!configuredUrl) return null;
+  try {
+    const url = new URL(configuredUrl);
+    if (!["ws:", "wss:"].includes(url.protocol) || url.username || url.password) return null;
+    url.searchParams.set("text", text);
+    const voice = process.env.VIBEVOICE_TTS_VOICE?.trim();
+    if (voice) url.searchParams.set("voice", voice);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function meetingAudioMimeType(filename: string): string {
+  const extension = filename.slice(filename.lastIndexOf(".")).toLowerCase();
+  const mimeTypes: Record<string, string> = {
+    ".avi": "video/x-msvideo",
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+    ".mkv": "video/x-matroska",
+    ".mov": "video/quicktime",
+    ".mp3": "audio/mpeg",
+    ".mp4": "video/mp4",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/ogg",
+    ".wav": "audio/wav",
+    ".webm": "audio/webm",
+  };
+  return mimeTypes[extension] || "application/octet-stream";
+}
+
+function createPcmWav(pcm: Buffer, sampleRate: number): Buffer {
+  if (pcm.length === 0 || pcm.length % 2 !== 0) {
+    throw new Error("VibeVoice returned invalid PCM audio.");
+  }
+  const wav = Buffer.allocUnsafe(44 + pcm.length);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(36 + pcm.length, 4);
+  wav.write("WAVE", 8);
+  wav.write("fmt ", 12);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(pcm.length, 40);
+  pcm.copy(wav, 44);
+  return wav;
+}
+
+async function synthesizeVibeVoiceSpeech(endpoint: URL): Promise<Buffer> {
+  const sampleRateValue = Number(process.env.VIBEVOICE_TTS_SAMPLE_RATE || 24000);
+  const sampleRate = Number.isSafeInteger(sampleRateValue) && sampleRateValue >= 8000 && sampleRateValue <= 96000
+    ? sampleRateValue
+    : 24000;
+  const socket = new WebSocket(endpoint);
+  return new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+    const timeout = setTimeout(() => {
+      socket.close();
+      const error = new Error("VibeVoice TTS timed out.");
+      error.name = "TimeoutError";
+      finish(error);
+    }, 180_000);
+
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (error) reject(error);
+      else if (totalBytes === 0) reject(new Error("VibeVoice returned no speech audio."));
+      else {
+        try {
+          resolve(createPcmWav(Buffer.concat(chunks, totalBytes), sampleRate));
+        } catch (audioError) {
+          reject(audioError instanceof Error ? audioError : new Error("VibeVoice returned invalid speech audio."));
+        }
+      }
+    };
+
+    socket.addEventListener("message", (event) => {
+      const data = event.data;
+      if (typeof data === "string") {
+        try {
+          const message = JSON.parse(data);
+          if (message?.event === "backend_error" || message?.event === "generation_error") {
+            socket.close();
+            finish(new Error("VibeVoice could not generate speech."));
+          }
+        } catch {
+          socket.close();
+          finish(new Error("VibeVoice returned an invalid status message."));
+        }
+        return;
+      }
+
+      const appendChunk = (chunk: Buffer) => {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_TTS_PCM_BYTES) {
+          socket.close();
+          finish(new Error("VibeVoice speech output exceeded the size limit."));
+          return;
+        }
+        chunks.push(chunk);
+      };
+      if (data instanceof ArrayBuffer) appendChunk(Buffer.from(data));
+      else if (ArrayBuffer.isView(data)) {
+        appendChunk(Buffer.from(data.buffer, data.byteOffset, data.byteLength));
+      } else if (data instanceof Blob) {
+        void data.arrayBuffer().then((buffer) => appendChunk(Buffer.from(buffer))).catch(() => {
+          socket.close();
+          finish(new Error("VibeVoice returned unreadable speech audio."));
+        });
+      } else {
+        socket.close();
+        finish(new Error("VibeVoice returned an unsupported audio frame."));
+      }
+    });
+    socket.addEventListener("error", () => finish(new Error("VibeVoice TTS connection failed.")));
+    socket.addEventListener("close", () => finish());
+  });
 }
 
 function getMinutesPagination(query: Record<string, unknown>) {
@@ -541,6 +733,161 @@ router.post("/token", async (req: any, res: any) => {
     res.status(503).json({ error: "Không thể kết nối phòng họp." });
   }
 });
+
+router.post(
+  "/cases/:caseId/transcribe",
+  auth,
+  requireMeetingCaseAccess("edit"),
+  uploadMeetingAudio,
+  async (req: any, res: any) => {
+    const file = req.file as Express.Multer.File | undefined;
+    if (!file || file.size === 0) {
+      return sendApiError(res, 422, "AUDIO_REQUIRED", "Chọn một tệp âm thanh hoặc video có nội dung.");
+    }
+    const extension = file.originalname.slice(file.originalname.lastIndexOf(".")).toLowerCase();
+    if (!MEETING_AUDIO_EXTENSIONS.has(extension)) {
+      return sendApiError(
+        res,
+        422,
+        "UNSUPPORTED_AUDIO_FORMAT",
+        "Định dạng được hỗ trợ: WAV, MP3, M4A, MP4, WebM, OGG, OPUS, FLAC, MOV, MKV hoặc AVI.",
+      );
+    }
+
+    const endpoint = getVibeVoiceAsrEndpoint();
+    if (!endpoint) {
+      return sendApiError(
+        res,
+        503,
+        "VIBEVOICE_ASR_NOT_CONFIGURED",
+        "Dịch vụ VibeVoice ASR chưa được cấu hình với URL hợp lệ.",
+      );
+    }
+
+    const hotwords = typeof req.body?.hotwords === "string" ? req.body.hotwords.trim().slice(0, 500) : "";
+    const audioUrl = `data:${meetingAudioMimeType(file.originalname)};base64,${file.buffer.toString("base64")}`;
+    const prompt = [
+      "Transcribe this audio faithfully. Preserve timestamps and speaker IDs when available.",
+      "Return only the transcript, with each segment containing Start time, End time, Speaker ID, and Content.",
+      hotwords ? `Names and legal terms that may occur: ${hotwords}` : "",
+    ].filter(Boolean).join("\n");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10 * 60 * 1000);
+    try {
+      const apiKey = process.env.VIBEVOICE_ASR_API_KEY?.trim();
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+          model: process.env.VIBEVOICE_ASR_MODEL?.trim() || "vibevoice",
+          messages: [
+            {
+              role: "system",
+              content: "You transcribe audio accurately. Do not summarize, translate, or invent speech.",
+            },
+            {
+              role: "user",
+              content: [
+                { type: "audio_url", audio_url: { url: audioUrl } },
+                { type: "text", text: prompt },
+              ],
+            },
+          ],
+          max_tokens: 32768,
+          temperature: 0,
+          stream: false,
+          top_p: 1,
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        console.error("VibeVoice ASR returned HTTP status:", response.status);
+        return sendApiError(res, 502, "VIBEVOICE_ASR_FAILED", "Dịch vụ VibeVoice không thể phiên âm tệp này.");
+      }
+
+      const result = await response.json() as {
+        choices?: Array<{ message?: { content?: unknown } }>;
+      };
+      const rawContent = result.choices?.[0]?.message?.content;
+      const transcript = typeof rawContent === "string"
+        ? rawContent.trim()
+        : Array.isArray(rawContent)
+          ? rawContent
+            .filter((part): part is { text: string } => Boolean(part && typeof part === "object" && "text" in part && typeof part.text === "string"))
+            .map(part => part.text)
+            .join("\n")
+            .trim()
+          : "";
+      if (!transcript) {
+        return sendApiError(res, 502, "VIBEVOICE_EMPTY_TRANSCRIPT", "Dịch vụ VibeVoice không trả về nội dung phiên âm.");
+      }
+      if (transcript.includes("\u0000")) {
+        return sendApiError(res, 502, "VIBEVOICE_INVALID_TRANSCRIPT", "Dịch vụ VibeVoice trả về nội dung phiên âm không hợp lệ.");
+      }
+      if (Buffer.byteLength(transcript, "utf8") > MAX_MINUTES_BYTES) {
+        return sendApiError(res, 422, "TRANSCRIPT_TOO_LARGE", "Bản phiên âm vượt quá giới hạn lưu biên bản 1 MiB.");
+      }
+      return res.json({ transcript });
+    } catch (error) {
+      if (controller.signal.aborted) {
+        return sendApiError(res, 504, "VIBEVOICE_ASR_TIMEOUT", "Yêu cầu phiên âm hết thời gian chờ.");
+      }
+      console.error("VibeVoice ASR request failed:", error);
+      return sendApiError(res, 502, "VIBEVOICE_ASR_UNAVAILABLE", "Không thể kết nối dịch vụ VibeVoice ASR.");
+    } finally {
+      clearTimeout(timeout);
+    }
+  },
+);
+
+router.post(
+  "/cases/:caseId/speech",
+  auth,
+  requireMeetingCaseAccess("read"),
+  async (req: any, res: any) => {
+    const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+    if (!text || text.length > MAX_SPEECH_TEXT_LENGTH || text.includes("\u0000")) {
+      return sendApiError(
+        res,
+        422,
+        "INVALID_SPEECH_TEXT",
+        `Nội dung đọc phải có từ 1 đến ${MAX_SPEECH_TEXT_LENGTH} ký tự.`,
+      );
+    }
+    const endpoint = getVibeVoiceTtsEndpoint(text);
+    if (!endpoint) {
+      return sendApiError(
+        res,
+        503,
+        "VIBEVOICE_TTS_NOT_CONFIGURED",
+        "Dịch vụ VibeVoice TTS chưa được cấu hình với WebSocket URL hợp lệ.",
+      );
+    }
+
+    try {
+      const wav = await synthesizeVibeVoiceSpeech(endpoint);
+      res.set({
+        "Cache-Control": "no-store",
+        "Content-Disposition": 'inline; filename="meeting-transcript.wav"',
+        "Content-Type": "audio/wav",
+        "X-Content-Type-Options": "nosniff",
+      });
+      return res.send(wav);
+    } catch (error) {
+      if (error instanceof Error && error.name === "TimeoutError") {
+        return sendApiError(res, 504, "VIBEVOICE_TTS_TIMEOUT", "Yêu cầu tạo giọng đọc hết thời gian chờ.");
+      }
+      console.error(
+        "VibeVoice TTS request failed:",
+        error instanceof Error ? error.name : "UnknownError",
+      );
+      return sendApiError(res, 502, "VIBEVOICE_TTS_FAILED", "Không thể tạo giọng đọc từ dịch vụ VibeVoice.");
+    }
+  },
+);
 
 router.get("/cases/:caseId/minutes", auth, (req: any, res: any) => {
   try {

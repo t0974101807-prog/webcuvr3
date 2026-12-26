@@ -65,7 +65,7 @@ export const CasePaymentTab: React.FC<CasePaymentTabProps> = ({
       const res = await rawRes.json();
 
       if (res && res.success) {
-        setSuccessMsg(`✅ ${res.message}`);
+        setSuccessMsg(`🧪 GIAO DỊCH MÔ PHỎNG: ${res.message}`);
         await loadData();
       } else {
         alert(res?.error || "Không thể giả lập thanh toán");

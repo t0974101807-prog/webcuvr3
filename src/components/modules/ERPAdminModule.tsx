@@ -1,8 +1,8 @@
 import React from "react";
 import ActivityLogsView from "../ActivityLogsView";
-import CompanySettingsView from "../CompanySettingsView";
 import { IotSmartGateway } from "../IotSmartGateway";
 import LanTopologyView from "../LanTopologyView";
+import MailCenterView from "../MailCenterView";
 import MemoryMonitorView from "../MemoryMonitorView";
 import SecurityView from "../SecurityView";
 
@@ -16,7 +16,7 @@ export type ERPAdminModuleProps = {
   users: any[];
   events: any[];
   offices: any[];
-  isFullscreen: boolean;
+  canManageAccounts: boolean;
 };
 
 export function ERPAdminModule({
@@ -27,11 +27,11 @@ export function ERPAdminModule({
   users,
   events,
   offices,
-  isFullscreen,
+  canManageAccounts,
 }: ERPAdminModuleProps) {
   if (activeTab === "iot_gateway") return <IotSmartGateway language={language} />;
   if (activeTab === "company_settings") {
-    return <CompanySettingsView language={language} isFullscreen={isFullscreen} />;
+    return <MailCenterView canManageAccounts={canManageAccounts} />;
   }
   if (activeTab === "activity_logs") {
     return <ActivityLogsView user={user} language={language} isEmbedded={true} />;

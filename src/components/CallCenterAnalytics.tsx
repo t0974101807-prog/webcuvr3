@@ -44,7 +44,7 @@ import {
   Area 
 } from "recharts";
 import { fetchApi } from "../utils/api";
-import { io } from "socket.io-client";
+import { io } from "../utils/socket-client";
 import { motion, AnimatePresence } from "motion/react";
 import { isMissedCall, normalizeCallRecords } from "./erp/callHelpers";
 import { getCallCenterGatewayStatus, getCallCenterGatewayStatusLabel, type CallCenterGatewayStatus } from "./callCenterGatewayStatus";

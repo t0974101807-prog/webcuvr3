@@ -47,6 +47,10 @@ test("configured API base takes precedence and production keeps same-origin requ
     "http://localhost:3000/api/login"
   );
   assert.equal(
+    resolveApiUrl("/api/secure-files/private-123e4567-e89b-12d3-a456-426614174000.png?token=abc.def", "http://localhost:3000"),
+    "http://localhost:3000/api/secure-files/private-123e4567-e89b-12d3-a456-426614174000.png?token=abc.def"
+  );
+  assert.equal(
     resolveApiUrl("/api/login"),
     "/api/login"
   );
@@ -198,6 +202,7 @@ test("auth status requests without a bearer token still use the session cookie",
       removeItem: (key: string) => values.delete(key),
     },
   });
+
   globalThis.fetch = async (_input, init) => {
     credentials = init?.credentials;
     return new Response(JSON.stringify({ success: true, user: { id: 7 } }), {
@@ -211,4 +216,16 @@ test("auth status requests without a bearer token still use the session cookie",
   assert.equal(credentials, "include");
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { success: true, user: { id: 7 } });
+});
+
+test("native mobile requests fail explicitly when no API origin is configured", async () => {
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { Capacitor: { isNativePlatform: () => true } },
+  });
+
+  const response = await fetchApi("/api/auth/me");
+
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error, /ứng dụng mobile/);
 });

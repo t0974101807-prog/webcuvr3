@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -41,7 +42,7 @@ function createUser(username: string, role: string, accountType: string) {
   `).run(username, "unused-test-hash", username, role, accountType);
   const id = Number(result.lastInsertRowid);
   const sessionId = randomUUID();
-  assert.equal(AuthService.claimLoginSession(id, sessionId, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(id, sessionId, testNow() + 60_000), true);
   const token = AuthService.generateJwtToken(
     { id, username, name: username, role, account_type: accountType },
     sessionId,
@@ -178,7 +179,7 @@ test("changing an account's type revokes its active session", async () => {
   assert.equal(staleTokenResponse.status, 401);
 
   const staleClaimsSession = randomUUID();
-  assert.equal(AuthService.claimLoginSession(target.id, staleClaimsSession, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(target.id, staleClaimsSession, testNow() + 60_000), true);
   const staleClaimsToken = AuthService.generateJwtToken(
     { id: target.id, username: target.username, name: target.username, role: "controller", account_type: "INTERNAL" },
     staleClaimsSession,

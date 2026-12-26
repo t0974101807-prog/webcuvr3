@@ -402,7 +402,7 @@ export default function LegalServices({ isLoggedIn = false, user, onLoginClick }
   };
 
   return (
-    <section id="legal-services" className="py-16 md:py-24 bg-white text-[var(--color-text-dark)] relative overflow-hidden">
+    <section id="legal-services" className="py-16 md:py-24 bg-white dark:bg-[#121824] text-[var(--color-text-dark)] dark:text-slate-100 relative overflow-hidden transition-colors duration-300">
       {/* Hidden File Input */}
       <input 
         type="file" 
@@ -422,7 +422,7 @@ export default function LegalServices({ isLoggedIn = false, user, onLoginClick }
               initial={{ opacity: 0, x: -20 }}
               whileInView={{ opacity: 1, x: 0 }}
               viewport={{ once: true }}
-              className="text-[var(--color-accent)] font-medium uppercase tracking-[0.2em] mb-4 text-xs sm:text-sm"
+              className="text-[var(--color-accent)] dark:text-[#F2D27A] font-medium uppercase tracking-[0.2em] mb-4 text-xs sm:text-sm"
             >
               Dịch Vụ
             </motion.h2>
@@ -433,7 +433,7 @@ export default function LegalServices({ isLoggedIn = false, user, onLoginClick }
               transition={{ delay: 0.1 }}
               className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-[var(--color-text-dark)] leading-tight mb-6"
             >
-              <span className="text-gray-600">Chuyên Sâu & Toàn Diện</span>
+              <span className="text-gray-600 dark:text-slate-300">Chuyên Sâu & Toàn Diện</span>
             </motion.h3>
           </div>
           <motion.p 
@@ -441,7 +441,7 @@ export default function LegalServices({ isLoggedIn = false, user, onLoginClick }
             whileInView={{ opacity: 1 }}
             viewport={{ once: true }}
             transition={{ delay: 0.2 }}
-            className="text-gray-600 text-base sm:text-lg max-w-md leading-relaxed"
+            className="text-gray-600 dark:text-slate-300 text-base sm:text-lg max-w-md leading-relaxed"
           >
             Chúng tôi cung cấp đa dạng các dịch vụ pháp lý, tập trung vào chất lượng 
             và hiệu quả thực tế cho khách hàng.
@@ -459,7 +459,7 @@ export default function LegalServices({ isLoggedIn = false, user, onLoginClick }
                 transition={{ duration: 0.5, delay: (index % 6) * 0.1 }}
                 viewport={{ once: true }}
                 onClick={() => navigateTo(`/dich-vu?item=${encodeURIComponent(service.title)}`)}
-                className="group relative bg-white border border-gray-100 shadow-sm p-8 rounded-xl hover:shadow-xl hover:-translate-y-1 transition-all duration-500 flex flex-col cursor-pointer active:scale-[0.98]"
+                className="group relative bg-white dark:bg-[#0A0E17] border border-gray-100 dark:border-slate-800 shadow-sm p-8 rounded-xl hover:shadow-xl hover:-translate-y-1 transition-all duration-500 flex flex-col cursor-pointer active:scale-[0.98]"
               >
                 {/* Upload Button for Logged In Users */}
                 {isLoggedIn && (
@@ -470,7 +470,7 @@ export default function LegalServices({ isLoggedIn = false, user, onLoginClick }
                         handleUploadClick(service.id);
                       }}
                       disabled={uploadingId === service.id}
-                      className="p-2 rounded-lg bg-gray-100 hover:bg-[var(--color-primary)] text-gray-600 hover:text-white transition-all"
+                      className="p-2 rounded-lg bg-gray-100 dark:bg-slate-800 hover:bg-[var(--color-primary)] text-gray-600 dark:text-slate-300 hover:text-white transition-all"
                       title="Tải lên tài liệu"
                     >
                       {uploadingId === service.id ? (
@@ -483,10 +483,10 @@ export default function LegalServices({ isLoggedIn = false, user, onLoginClick }
                 )}
 
                 <div className="absolute top-8 right-8 opacity-0 group-hover:opacity-100 transition-opacity duration-300 transform translate-x-2 group-hover:translate-x-0">
-                  <ArrowUpRight className="text-[var(--color-accent)]" size={24} />
+                  <ArrowUpRight className="text-[var(--color-accent)] dark:text-[#F2D27A]" size={24} />
                 </div>
                 
-                <div className="w-12 h-12 rounded-full bg-[var(--color-accent)]/10 flex items-center justify-center text-[var(--color-accent)] mb-8 group-hover:scale-110 transition-transform duration-500">
+                <div className="w-12 h-12 rounded-full bg-[var(--color-accent)]/10 flex items-center justify-center text-[var(--color-accent)] dark:text-[#F2D27A] mb-8 group-hover:scale-110 transition-transform duration-500">
                   <IconComponent size={28} />
                 </div>
                 
@@ -494,13 +494,13 @@ export default function LegalServices({ isLoggedIn = false, user, onLoginClick }
                   {service.title}
                 </h4>
                 
-                <p className="text-gray-600 leading-relaxed group-hover:text-[var(--color-text-dark)] transition-colors mb-6 flex-grow">
+                <p className="text-gray-600 dark:text-slate-300 leading-relaxed group-hover:text-[var(--color-text-dark)] dark:group-hover:text-slate-100 transition-colors mb-6 flex-grow">
                   {service.description}
                 </p>
 
                 {/* View Details Button */}
                 <button
-                  className="flex items-center gap-2 text-sm text-[var(--color-primary)] font-medium hover:text-[var(--color-accent)] transition-colors mb-4 group/btn w-fit"
+                  className="flex items-center gap-2 text-sm text-[var(--color-primary)] font-medium hover:text-[var(--color-accent)] dark:text-[#F2D27A] transition-colors mb-4 group/btn w-fit"
                 >
                   <span>Xem chi tiết</span>
                   <ChevronRight size={14} className="group-hover/btn:translate-x-1 transition-transform" />
@@ -513,7 +513,7 @@ export default function LegalServices({ isLoggedIn = false, user, onLoginClick }
                       href={service.file_url} 
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center justify-center gap-2 w-full py-2 rounded-lg bg-gray-50 hover:bg-[var(--color-primary)] hover:text-white text-[var(--color-primary)] shadow-sm transition-all font-medium text-sm group/link"
+                      className="flex items-center justify-center gap-2 w-full py-2 rounded-lg bg-gray-50 dark:bg-slate-800 hover:bg-[var(--color-primary)] hover:text-white text-[var(--color-primary)] shadow-sm transition-all font-medium text-sm group/link"
                     >
                       <Download size={16} className="group-hover/link:animate-bounce" />
                       <span className="truncate max-w-[200px]">{service.file_name || 'Tải tài liệu'}</span>
@@ -531,7 +531,7 @@ export default function LegalServices({ isLoggedIn = false, user, onLoginClick }
           <div className="flex justify-center mt-12">
             <button
               onClick={() => setShowAll(!showAll)}
-              className="flex items-center gap-2 px-6 py-3 border border-slate-200 hover:border-[var(--color-primary)]/40 text-slate-700 hover:text-[var(--color-primary)] font-bold rounded-xl transition-all shadow-sm hover:shadow-md bg-white text-sm cursor-pointer"
+              className="flex items-center gap-2 px-6 py-3 border border-slate-200 dark:border-slate-700 hover:border-[var(--color-primary)]/40 text-slate-700 dark:text-slate-200 hover:text-[var(--color-primary)] font-bold rounded-xl transition-all shadow-sm hover:shadow-md bg-white dark:bg-[#0A0E17] text-sm cursor-pointer"
             >
               <span>{showAll ? 'Thu gọn bớt' : 'Xem thêm tất cả dịch vụ'}</span>
               <motion.div
@@ -560,9 +560,9 @@ export default function LegalServices({ isLoggedIn = false, user, onLoginClick }
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
               onClick={(e) => e.stopPropagation()}
-              className="bg-white text-[var(--color-text-dark)] rounded-lg max-w-2xl w-full max-h-[80vh] overflow-hidden flex flex-col shadow-2xl"
+              className="bg-white dark:bg-[#121824] text-[var(--color-text-dark)] dark:text-slate-100 rounded-lg max-w-2xl w-full max-h-[80vh] overflow-hidden flex flex-col shadow-2xl"
             >
-              <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+              <div className="p-6 border-b border-gray-100 dark:border-slate-800 flex justify-between items-center bg-gray-50 dark:bg-[#0A0E17]">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-full bg-[var(--color-primary)]/10 flex items-center justify-center text-[var(--color-primary)]">
                     {(() => {
@@ -574,18 +574,18 @@ export default function LegalServices({ isLoggedIn = false, user, onLoginClick }
                 </div>
                 <button 
                   onClick={() => setViewingService(null)}
-                  className="p-2 hover:bg-gray-200 rounded-lg transition-colors text-gray-600"
+                  className="p-2 hover:bg-gray-200 dark:hover:bg-slate-800 rounded-lg transition-colors text-gray-600 dark:text-slate-300"
                 >
                   <X size={20} />
                 </button>
               </div>
               
               <div className="p-8 overflow-y-auto">
-                <p className="text-lg text-gray-700 font-medium mb-6 italic border-l-4 border-[var(--color-accent)] pl-4">
+                <p className="text-lg text-gray-700 dark:text-slate-200 font-medium mb-6 italic border-l-4 border-[var(--color-accent)] pl-4">
                   {viewingService.description}
                 </p>
                 
-                <div className="prose prose-lg max-w-none text-gray-600 mb-8">
+                <div className="prose prose-lg max-w-none text-gray-600 dark:text-slate-300 dark:prose-invert mb-8">
                   {viewingService.content ? (
                     <div className="markdown-body">
                       <ReactMarkdown>{viewingService.content}</ReactMarkdown>
@@ -622,7 +622,7 @@ export default function LegalServices({ isLoggedIn = false, user, onLoginClick }
                 )}
               </div>
 
-              <div className="p-6 border-t border-gray-100 bg-gray-50 flex justify-end">
+              <div className="p-6 border-t border-gray-100 dark:border-slate-800 bg-gray-50 dark:bg-[#0A0E17] flex justify-end">
                 <button 
                   onClick={() => setViewingService(null)}
                   className="px-6 py-2 bg-gray-200 text-gray-700 font-medium rounded-lg hover:bg-gray-300 transition-colors"

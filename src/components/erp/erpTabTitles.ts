@@ -27,7 +27,7 @@ export const ERP_TAB_TITLES: Record<string, { vi: string; en: string }> = {
   employees: { vi: "Trung tâm Giám sát Nhân sự & Lộ trình Cấp bậc", en: "HR Monitoring & Lawyer Progression Center" },
   iot_gateway: { vi: "Enterprise IoT Center (Giám sát thiết bị)", en: "Enterprise IoT Center (Device Monitoring)" },
   permissions: { vi: "Phân quyền hệ thống", en: "System Permissions" },
-  company_settings: { vi: "Công cụ Tạo Gmail Hàng loạt (Pro)", en: "Gmail Creator Pro" },
+  company_settings: { vi: "Mail Center", en: "Mail Center" },
   security: { vi: "Trung tâm Bảo mật & Giám sát Hệ thống", en: "System Security & WAF Monitoring" },
   record_types: { vi: "Danh mục loại hồ sơ", en: "Record Categories" },
   notifications: { vi: "Thông báo hệ thống", en: "System Notifications" },

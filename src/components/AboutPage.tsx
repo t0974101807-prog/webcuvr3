@@ -2,10 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Building2, Users, Award, Network, Shield, CheckCircle2, 
-  Target, ChevronRight, Download, FileText, MapPin, Briefcase, Star, HelpCircle, Phone, Mail, ArrowRight
+  Target, ChevronRight, Download, FileText, MapPin, Briefcase, Star, HelpCircle, Phone, Mail
 } from 'lucide-react';
 import { navigateTo, fetchApi } from '../utils/api';
 import { useContactSettings } from '../hooks/useContactSettings';
+import { getMappedPathId, toRouteSlug } from '../utils/routes';
 
 export default function AboutPage() {
   const [activeTab, setActiveTab] = useState('overview');
@@ -15,8 +16,20 @@ export default function AboutPage() {
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    
-    // Check if there is a specific tab requested in the custom event or query parameter
+
+    const applyUrlTab = () => {
+      const tabSlugs: Record<string, string> = {
+        'gioi-thieu-chung': 'overview',
+        'tam-nhin-su-menh': 'values',
+        'so-do-to-chuc': 'structure',
+        'he-thong-chi-nhanh': 'branches',
+        'thanh-tuu-nang-luc': 'achievements',
+      };
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      setActiveTab(tabParam || getMappedPathId(window.location.pathname, tabSlugs, 'overview'));
+    };
+
+    applyUrlTab();
     const handleOpenAboutTab = (e: Event) => {
       const customEvent = e as CustomEvent<{ tab?: string }>;
       if (customEvent.detail?.tab) {
@@ -24,8 +37,24 @@ export default function AboutPage() {
       }
     };
     window.addEventListener('open-about-tab', handleOpenAboutTab);
-    return () => window.removeEventListener('open-about-tab', handleOpenAboutTab);
+    window.addEventListener('popstate', applyUrlTab);
+    return () => {
+      window.removeEventListener('open-about-tab', handleOpenAboutTab);
+      window.removeEventListener('popstate', applyUrlTab);
+    };
   }, []);
+
+  const selectTab = (tabId: string) => {
+    setActiveTab(tabId);
+    const tabSlug: Record<string, string> = {
+      overview: 'gioi-thieu-chung',
+      values: 'tam-nhin-su-menh',
+      structure: 'so-do-to-chuc',
+      branches: 'he-thong-chi-nhanh',
+      achievements: 'thanh-tuu-nang-luc',
+    };
+    window.history.pushState({}, '', `/gioi-thieu/${tabSlug[tabId] || toRouteSlug(tabId)}`);
+  };
 
   const [branches, setBranches] = useState<any[]>([]);
 
@@ -60,7 +89,7 @@ export default function AboutPage() {
   return (
     <div className="bg-[#FAF9F6] min-h-screen">
       {/* Page Hero Header Banner */}
-      <div className="relative bg-[var(--color-primary)] text-white py-20 overflow-hidden">
+      <div className="relative bg-[var(--color-primary)] text-white py-12 sm:py-14 lg:py-16 overflow-hidden">
         <div className="absolute inset-0 opacity-15 bg-[radial-gradient(circle_at_30%_30%,var(--color-accent),transparent_60%)]" />
         <div className="absolute -bottom-1/2 -right-1/4 w-[600px] h-[600px] bg-white/5 rounded-full blur-3xl" />
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 text-center lg:text-left">
@@ -69,9 +98,9 @@ export default function AboutPage() {
               <nav className="flex items-center justify-center lg:justify-start gap-2 text-xs md:text-sm text-white/60 mb-3 font-semibold uppercase tracking-wider">
                 <span className="hover:text-white transition-colors cursor-pointer" onClick={() => navigateTo('/')}>Trang chủ</span>
                 <ChevronRight size={12} />
-                <span className="text-[var(--color-accent)]">Giới thiệu</span>
+                <span className="text-[var(--color-accent)] dark:text-[#F2D27A]">Giới thiệu</span>
               </nav>
-              <h1 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-white mb-4">
+              <h1 className="text-3xl sm:text-4xl md:text-5xl font-serif font-bold text-white mb-3 md:mb-4">
                 Giới Thiệu & Năng Lực Doanh Nghiệp
               </h1>
               <p className="text-white/80 text-sm md:text-base max-w-2xl leading-relaxed">
@@ -92,50 +121,36 @@ export default function AboutPage() {
       </div>
 
       {/* Main Content Layout with Sticky Left Sidebar */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 md:py-16">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 md:py-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           
-          {/* LEFT COLUMN: Sidebar Navigation (3 cols) */}
-          <div className="lg:col-span-3 lg:sticky lg:top-24 space-y-4">
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-100 flex flex-row lg:flex-col overflow-x-auto lg:overflow-x-visible gap-1 whitespace-nowrap scrollbar-none">
+          {/* TOP COLUMN: Tab Navigation */}
+          <div className="lg:col-span-12">
+            <div className="bg-white p-2 rounded-2xl shadow-sm border border-slate-100 grid grid-cols-2 sm:grid-cols-5 gap-2">
               {tabs.map((tab) => {
                 const Icon = tab.icon;
                 const isSelected = activeTab === tab.id;
                 return (
                   <button
                     key={tab.id}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`flex items-center gap-3 px-4 py-3 rounded-xl text-xs xl:text-sm font-bold transition-all w-full text-left cursor-pointer ${
+                    onClick={() => selectTab(tab.id)}
+                    className={`flex min-h-14 sm:min-h-16 items-center justify-center gap-2 px-2 sm:px-3 rounded-xl text-[11px] sm:text-xs xl:text-sm font-bold leading-tight text-center transition-all w-full cursor-pointer ${
                       isSelected 
-                        ? 'bg-[var(--color-primary)] text-white shadow-md' 
-                        : 'text-slate-600 hover:bg-slate-50 hover:text-[var(--color-primary)]'
+                        ? 'bg-[#DCE9E6] text-[var(--color-primary)] ring-1 ring-[#C5D8D3] shadow-sm' 
+                        : 'text-[#52666B] bg-white hover:bg-[#F4F7F6] hover:text-[var(--color-primary)]'
                     }`}
                   >
-                    <Icon size={16} className={isSelected ? 'text-[var(--color-accent)]' : 'text-slate-400'} />
-                    <span>{tab.label}</span>
+                    <Icon size={17} className={`shrink-0 ${isSelected ? 'text-[#9A7415]' : 'text-[#98A6A8]'}`} />
+                    <span className="leading-tight whitespace-normal">{tab.label}</span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="hidden lg:block bg-gradient-to-br from-[var(--color-primary)] to-[var(--color-primary-light)] text-white p-6 rounded-2xl shadow-md relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-24 h-24 bg-white/5 rounded-full blur-2xl" />
-              <h4 className="font-serif font-bold text-base mb-2 text-white">Bảo vệ Pháp lý 24/7</h4>
-              <p className="text-white/75 text-xs leading-relaxed mb-4">
-                Hãng luật của chúng tôi lấy chất lượng tư vấn và sự tin cậy làm tôn chỉ hàng đầu trong mọi hoạt động.
-              </p>
-              <button 
-                onClick={() => navigateTo('/lien-he')}
-                className="w-full py-2.5 bg-white text-[var(--color-primary)] hover:bg-[var(--color-accent)] hover:text-slate-900 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
-              >
-                <span>Yêu cầu tư vấn</span>
-                <ArrowRight size={12} />
-              </button>
-            </div>
           </div>
 
-          {/* RIGHT COLUMN: Tab Views (9 cols) */}
-          <div className="lg:col-span-9 bg-white rounded-3xl p-6 sm:p-8 md:p-10 shadow-lg border border-slate-100 min-h-[500px]">
+          {/* TAB CONTENT */}
+          <div className="lg:col-span-12 bg-white rounded-2xl sm:rounded-3xl p-5 sm:p-8 md:p-10 shadow-lg border border-slate-100 min-h-[500px]">
             <AnimatePresence mode="wait">
               
               {/* 1. OVERVIEW VIEW */}
@@ -149,7 +164,7 @@ export default function AboutPage() {
                   className="space-y-8"
                 >
                   <div className="space-y-3">
-                    <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-[0.2em] block">Tổng quan doanh nghiệp</span>
+                    <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-[0.2em] block">Tổng quan doanh nghiệp</span>
                     <h2 className="text-2xl sm:text-3xl md:text-4xl font-serif font-bold text-[var(--color-primary)]">
                       Công Ty Luật TNHH Ánh Dương
                     </h2>
@@ -157,8 +172,8 @@ export default function AboutPage() {
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
-                    <div className="space-y-4 text-slate-600 leading-relaxed text-sm md:text-base">
-                      <p className="font-semibold text-slate-800 border-l-4 border-[var(--color-primary)] pl-4 italic">
+                    <div className="space-y-4 text-slate-600 dark:text-slate-300 leading-relaxed text-sm md:text-base">
+                      <p className="font-semibold text-slate-800 dark:text-slate-100 border-l-4 border-[var(--color-primary)] pl-4 italic">
                         Ánh Dương Law là hãng luật chuyên nghiệp hàng đầu tại Việt Nam, cung cấp giải pháp pháp lý toàn diện từ doanh nghiệp, đầu tư, kế toán thuế đến giải quyết tranh chấp pháp luật dân sự, hình sự.
                       </p>
                       <p>
@@ -186,19 +201,19 @@ export default function AboutPage() {
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-6 border-t border-slate-100">
                     <div className="p-4 bg-slate-50 rounded-xl text-center">
                       <p className="text-3xl font-bold text-[var(--color-primary)] font-serif">15+</p>
-                      <p className="text-slate-500 text-xs mt-1 font-medium">Năm kinh nghiệm</p>
+                      <p className="text-slate-700 dark:text-slate-300 text-xs mt-1 font-semibold">Năm kinh nghiệm</p>
                     </div>
                     <div className="p-4 bg-slate-50 rounded-xl text-center">
-                      <p className="text-3xl font-bold text-[var(--color-accent)] font-serif">{branches.length}</p>
-                      <p className="text-slate-500 text-xs mt-1 font-medium">Chi nhánh phủ rộng</p>
+                      <p className="text-3xl font-bold text-[var(--color-accent)] dark:text-[#F2D27A] font-serif">{branches.length}</p>
+                      <p className="text-slate-700 dark:text-slate-300 text-xs mt-1 font-semibold">Chi nhánh phủ rộng</p>
                     </div>
                     <div className="p-4 bg-slate-50 rounded-xl text-center">
                       <p className="text-3xl font-bold text-[var(--color-primary)] font-serif">100+</p>
-                      <p className="text-slate-500 text-xs mt-1 font-medium">Nhân sự chuyên môn</p>
+                      <p className="text-slate-700 dark:text-slate-300 text-xs mt-1 font-semibold">Nhân sự chuyên môn</p>
                     </div>
                     <div className="p-4 bg-slate-50 rounded-xl text-center">
                       <p className="text-3xl font-bold text-[var(--color-primary)] font-serif">20k+</p>
-                      <p className="text-slate-500 text-xs mt-1 font-medium">Khách hàng thành công</p>
+                      <p className="text-slate-700 dark:text-slate-300 text-xs mt-1 font-semibold">Khách hàng thành công</p>
                     </div>
                   </div>
 
@@ -210,7 +225,7 @@ export default function AboutPage() {
                       </div>
                       <div>
                         <h4 className="font-bold text-slate-900 text-sm">Hỗ trợ 24/7 tức thời</h4>
-                        <p className="text-slate-500 text-xs mt-1">Đội ngũ luôn túc trực, phản hồi tư vấn sơ bộ trong vòng 15 - 30 phút.</p>
+                        <p className="text-slate-600 text-xs mt-1 leading-relaxed">Đội ngũ luôn túc trực, phản hồi tư vấn sơ bộ trong vòng 15 - 30 phút.</p>
                       </div>
                     </div>
                     <div className="flex gap-3">
@@ -219,7 +234,7 @@ export default function AboutPage() {
                       </div>
                       <div>
                         <h4 className="font-bold text-slate-900 text-sm">Báo giá dịch vụ trọn gói</h4>
-                        <p className="text-slate-500 text-xs mt-1">Minh bạch ngân sách ngay đầu, cam kết không phát sinh phụ phí ẩn.</p>
+                        <p className="text-slate-600 text-xs mt-1 leading-relaxed">Minh bạch ngân sách ngay đầu, cam kết không phát sinh phụ phí ẩn.</p>
                       </div>
                     </div>
                     <div className="flex gap-3">
@@ -228,7 +243,7 @@ export default function AboutPage() {
                       </div>
                       <div>
                         <h4 className="font-bold text-slate-900 text-sm">Trả kết quả tận nơi miễn phí</h4>
-                        <p className="text-slate-500 text-xs mt-1">Hỗ trợ ký hồ sơ tại nhà và trả kết quả tận tay an toàn qua bưu điện.</p>
+                        <p className="text-slate-600 text-xs mt-1 leading-relaxed">Hỗ trợ ký hồ sơ tại nhà và trả kết quả tận tay an toàn qua bưu điện.</p>
                       </div>
                     </div>
                   </div>
@@ -246,7 +261,7 @@ export default function AboutPage() {
                   className="space-y-8"
                 >
                   <div className="space-y-3">
-                    <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-[0.2em] block">Triết lý và Hành trình</span>
+                    <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-[0.2em] block">Triết lý và Hành trình</span>
                     <h2 className="text-2xl sm:text-3xl md:text-4xl font-serif font-bold text-[var(--color-primary)]">
                       Tầm Nhìn & Sứ Mệnh Chiến Lược
                     </h2>
@@ -267,7 +282,7 @@ export default function AboutPage() {
 
                     <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm relative overflow-hidden group">
                       <div className="absolute top-0 right-0 w-24 h-24 bg-[var(--color-accent)]/5 rounded-bl-full -z-10 group-hover:bg-[var(--color-accent)]/10 transition-colors" />
-                      <div className="w-12 h-12 rounded-xl bg-[var(--color-accent)]/10 flex items-center justify-center text-[var(--color-accent)] mb-4">
+                      <div className="w-12 h-12 rounded-xl bg-[var(--color-accent)]/10 flex items-center justify-center text-[var(--color-accent)] dark:text-[#F2D27A] mb-4">
                         <Shield size={24} />
                       </div>
                       <h3 className="font-serif font-bold text-slate-900 text-lg mb-3">Sứ mệnh cốt lõi</h3>
@@ -291,7 +306,7 @@ export default function AboutPage() {
                       </div>
 
                       <div className="space-y-2 p-4 bg-slate-50 rounded-xl border border-slate-100">
-                        <div className="text-xs font-bold text-[var(--color-accent)] bg-[var(--color-accent)]/15 text-[var(--color-primary)] py-1 px-3 rounded-full w-fit">
+                        <div className="text-xs font-bold text-[var(--color-accent)] dark:text-[#F2D27A] bg-[var(--color-accent)]/15 text-[var(--color-primary)] py-1 px-3 rounded-full w-fit">
                           02. TRỌN CHỮ TÍN
                         </div>
                         <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">
@@ -309,7 +324,7 @@ export default function AboutPage() {
                       </div>
 
                       <div className="space-y-2 p-4 bg-slate-50 rounded-xl border border-slate-100">
-                        <div className="text-xs font-bold text-[var(--color-accent)] bg-[var(--color-accent)]/15 text-[var(--color-primary)] py-1 px-3 rounded-full w-fit">
+                        <div className="text-xs font-bold text-[var(--color-accent)] dark:text-[#F2D27A] bg-[var(--color-accent)]/15 text-[var(--color-primary)] py-1 px-3 rounded-full w-fit">
                           04. HIỆU QUẢ THỰC TẾ
                         </div>
                         <p className="text-slate-600 text-xs sm:text-sm leading-relaxed">
@@ -332,7 +347,7 @@ export default function AboutPage() {
                   className="space-y-8"
                 >
                   <div className="space-y-3">
-                    <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-[0.2em] block">Hệ thống quản trị bộ máy</span>
+                    <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-[0.2em] block">Hệ thống quản trị bộ máy</span>
                     <h2 className="text-2xl sm:text-3xl md:text-4xl font-serif font-bold text-[var(--color-primary)]">
                       Sơ Đồ Tổ Chức Bộ Máy Hoạt Động
                     </h2>
@@ -367,25 +382,25 @@ export default function AboutPage() {
                       <div className="bg-white border border-slate-150 p-4 rounded-xl text-center shadow-sm hover:border-[var(--color-primary)] transition-all">
                         <Briefcase className="mx-auto text-[var(--color-primary)] mb-2" size={20} />
                         <h4 className="font-bold text-slate-800 text-xs sm:text-sm">Bộ phận Doanh nghiệp</h4>
-                        <p className="text-[10px] text-slate-400 mt-1">Đăng ký kinh doanh, giấy phép đầu tư, M&A</p>
+                        <p className="text-[11px] leading-relaxed text-slate-600 mt-1">Đăng ký kinh doanh, giấy phép đầu tư, M&A</p>
                       </div>
 
                       <div className="bg-white border border-slate-150 p-4 rounded-xl text-center shadow-sm hover:border-[var(--color-primary)] transition-all">
                         <Shield className="mx-auto text-[var(--color-primary)] mb-2" size={20} />
                         <h4 className="font-bold text-slate-800 text-xs sm:text-sm">Bộ phận Tranh tụng</h4>
-                        <p className="text-[10px] text-slate-400 mt-1">Luật sư tranh luận, bào chữa tại tòa</p>
+                        <p className="text-[11px] leading-relaxed text-slate-600 mt-1">Luật sư tranh luận, bào chữa tại tòa</p>
                       </div>
 
                       <div className="bg-white border border-slate-150 p-4 rounded-xl text-center shadow-sm hover:border-[var(--color-primary)] transition-all">
                         <Building2 className="mx-auto text-[var(--color-primary)] mb-2" size={20} />
                         <h4 className="font-bold text-slate-800 text-xs sm:text-sm">Bộ phận Giấy phép con</h4>
-                        <p className="text-[10px] text-slate-400 mt-1">ATVSTP, visa lữ hành, công bố sản phẩm</p>
+                        <p className="text-[11px] leading-relaxed text-slate-600 mt-1">ATVSTP, visa lữ hành, công bố sản phẩm</p>
                       </div>
 
                       <div className="bg-white border border-slate-150 p-4 rounded-xl text-center shadow-sm hover:border-[var(--color-primary)] transition-all">
                         <FileText className="mx-auto text-[var(--color-primary)] mb-2" size={20} />
                         <h4 className="font-bold text-slate-800 text-xs sm:text-sm">Kế toán & Thuế</h4>
-                        <p className="text-[10px] text-slate-400 mt-1">Quyết toán thuế doanh nghiệp, hoàn thuế TNCN</p>
+                        <p className="text-[11px] leading-relaxed text-slate-600 mt-1">Quyết toán thuế doanh nghiệp, hoàn thuế TNCN</p>
                       </div>
                     </div>
 
@@ -409,7 +424,7 @@ export default function AboutPage() {
                   className="space-y-6"
                 >
                   <div className="space-y-3">
-                    <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-[0.2em] block">Sẵn sàng phục vụ tức thời</span>
+                    <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-[0.2em] block">Sẵn sàng phục vụ tức thời</span>
                     <h2 className="text-2xl sm:text-3xl md:text-4xl font-serif font-bold text-[var(--color-primary)]">
                       Hệ Thống {branches.length} Chi Nhánh Toàn Quốc
                     </h2>
@@ -474,12 +489,12 @@ export default function AboutPage() {
                             </span>
                           </div>
                           
-                          <p className="text-slate-500 text-xs leading-relaxed flex items-start gap-1.5">
+                          <p className="text-slate-600 text-xs leading-relaxed flex items-start gap-1.5">
                             <MapPin size={12} className="text-red-400 shrink-0 mt-0.5" />
                             <span className="line-clamp-2">{branch.address}</span>
                           </p>
                           
-                          <div className="pt-2 border-t border-slate-50 flex items-center justify-between text-[10px] text-slate-400 font-medium">
+                          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-600 font-medium">
                             <span>ĐT: <strong className="text-slate-600">{branch.phone}</strong></span>
                             <span>{branch.email}</span>
                           </div>
@@ -505,7 +520,7 @@ export default function AboutPage() {
                   className="space-y-8"
                 >
                   <div className="space-y-3">
-                    <span className="text-[var(--color-accent)] font-bold text-xs uppercase tracking-[0.2em] block">Thành tích & Năng lực</span>
+                    <span className="text-[var(--color-accent)] dark:text-[#F2D27A] font-bold text-xs uppercase tracking-[0.2em] block">Thành tích & Năng lực</span>
                     <h2 className="text-2xl sm:text-3xl md:text-4xl font-serif font-bold text-[var(--color-primary)]">
                       Năng Lực Hành Nghề & Giải Thưởng
                     </h2>
@@ -520,7 +535,7 @@ export default function AboutPage() {
 
                       <div className="space-y-3">
                         <div className="flex gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100 shadow-sm hover:shadow transition-shadow">
-                          <Star size={20} className="text-[var(--color-accent)] shrink-0 mt-0.5 fill-[var(--color-accent)]" />
+                          <Star size={20} className="text-[var(--color-accent)] dark:text-[#F2D27A] shrink-0 mt-0.5 fill-[var(--color-accent)]" />
                           <div>
                             <h4 className="font-bold text-slate-800 text-sm">Top 10 Hãng Luật tiêu biểu toàn quốc</h4>
                             <p className="text-slate-500 text-xs mt-1">Được bầu chọn bởi Hiệp hội Dịch vụ Pháp lý Doanh nghiệp & Thương hiệu Việt.</p>
@@ -528,7 +543,7 @@ export default function AboutPage() {
                         </div>
 
                         <div className="flex gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100 shadow-sm hover:shadow transition-shadow">
-                          <Star size={20} className="text-[var(--color-accent)] shrink-0 mt-0.5 fill-[var(--color-accent)]" />
+                          <Star size={20} className="text-[var(--color-accent)] dark:text-[#F2D27A] shrink-0 mt-0.5 fill-[var(--color-accent)]" />
                           <div>
                             <h4 className="font-bold text-slate-800 text-sm">Thương hiệu vì sự nghiệp Cộng đồng</h4>
                             <p className="text-slate-500 text-xs mt-1">Chứng nhận vinh danh cho các chiến dịch tư vấn, hỗ trợ pháp luật miễn phí cho hơn 1000+ hộ nghèo.</p>
@@ -536,7 +551,7 @@ export default function AboutPage() {
                         </div>
 
                         <div className="flex gap-4 bg-slate-50 p-4 rounded-xl border border-slate-100 shadow-sm hover:shadow transition-shadow">
-                          <Star size={20} className="text-[var(--color-accent)] shrink-0 mt-0.5 fill-[var(--color-accent)]" />
+                          <Star size={20} className="text-[var(--color-accent)] dark:text-[#F2D27A] shrink-0 mt-0.5 fill-[var(--color-accent)]" />
                           <div>
                             <h4 className="font-bold text-slate-800 text-sm">Hãng luật tiên phong số hóa hành chính</h4>
                             <p className="text-slate-500 text-xs mt-1">Ứng dụng chuyển đổi số vượt trội trong quản lý vụ án và tự động báo cáo thuế trọn gói.</p>
@@ -550,7 +565,7 @@ export default function AboutPage() {
                       <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(212,175,55,0.08),transparent_50%)]" />
                       
                       <div className="space-y-4 relative z-10">
-                        <FileText size={42} className="text-[var(--color-accent)] mb-2" />
+                        <FileText size={42} className="text-[var(--color-accent)] dark:text-[#F2D27A] mb-2" />
                         <h3 className="font-serif font-bold text-lg md:text-xl text-white">HỒ SƠ NĂNG LỰC PHÁP LÝ (CAPACITY PROFILE)</h3>
                         <p className="text-slate-400 text-xs leading-relaxed">
                           Tải xuống tài liệu giới thiệu chi tiết năng lực hoạt động của Công ty Luật TNHH Ánh Dương (bản PDF chính thức, cập nhật năm 2026). Tài liệu cung cấp hồ sơ pháp lý, các vụ án kinh điển đã giải quyết thành công và thông tin bảo mật.

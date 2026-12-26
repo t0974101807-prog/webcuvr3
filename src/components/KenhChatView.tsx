@@ -25,7 +25,7 @@ import {
   ,UserPlus
   ,UserMinus
 } from "lucide-react";
-import { io, Socket } from "socket.io-client";
+import { io, Socket } from "../utils/socket-client";
 import { mapRoleToDb } from "../utils/role";
 
 interface KenhChatViewProps {
@@ -491,14 +491,14 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
   const pinnedMessages = messages.filter(m => m.is_pinned);
 
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-xs overflow-hidden flex flex-col md:flex-row h-[74vh]">
+    <div id="kenh-chat-light" className="mx-auto w-full max-w-full min-w-0 bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden flex flex-col md:flex-row h-[74vh] max-h-[74vh]">
       
       {/* 1. SIDEBAR (CHANNELS & DMS) */}
-      <div className="w-full md:w-80 bg-slate-50 dark:bg-slate-900/60 border-r border-slate-200 dark:border-slate-800/80 flex flex-col">
+      <div className="w-full md:w-80 bg-gradient-to-b from-[#f5faf9] to-[#eef5ff] border-r border-slate-200 flex flex-col">
         {/* User profile header */}
-        <div className="p-4 border-b border-slate-200 dark:border-slate-800/80 flex items-center justify-between">
+        <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-white/70">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-slate-200 dark:bg-slate-850 flex items-center justify-center font-bold text-slate-800 dark:text-slate-100 uppercase border border-slate-300 dark:border-slate-800">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#dff3ef] to-[#dbeafe] flex items-center justify-center font-bold text-[#0f766e] uppercase border border-[#cfe3e1]">
               {user?.avatar ? (
                 <img src={user.avatar} alt="avatar" className="w-10 h-10 rounded-xl object-cover" />
               ) : (
@@ -525,7 +525,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
               placeholder={language === "vi" ? "Tìm kiếm nhân viên, kênh..." : "Search users, channels..."}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-4 py-1.5 bg-white dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl text-xs focus:ring-1 focus:ring-slate-500 focus:border-slate-500 outline-hidden text-slate-800 dark:text-slate-100"
+              className="w-full pl-9 pr-4 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-[#9fd5cf] focus:border-[#0f766e] outline-hidden text-slate-800"
             />
           </div>
         </div>
@@ -540,8 +540,8 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
                 onClick={() => setActiveCategory(cat.id)}
                 className={`px-2.5 py-1 rounded-lg text-[10px] font-bold shrink-0 transition cursor-pointer ${
                   isCatActive
-                    ? "bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900"
-                    : "bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-300/80 dark:hover:bg-slate-700"
+                    ? "bg-gradient-to-r from-[#0f766e] to-[#0891b2] text-white shadow-sm"
+                    : "bg-white text-slate-600 border border-slate-200 hover:bg-[#edf7f5] hover:text-[#0f766e]"
                 }`}
               >
                 {language === "vi" ? cat.labelVi : cat.labelEn}
@@ -580,12 +580,12 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
                       onClick={() => handleSelectChannel(chan)}
                       className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer transition ${
                         isActive
-                          ? "bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                          : "text-slate-600 dark:text-slate-400 hover:bg-slate-100/50 dark:hover:bg-slate-800/30 hover:text-slate-900 dark:hover:text-slate-200"
+                          ? "bg-gradient-to-r from-[#0f766e] via-[#0891b2] to-[#2563eb] text-white shadow-md"
+                          : "bg-white text-slate-700 border border-transparent hover:bg-[#edf7f5] hover:border-[#cfe3e1] hover:text-[#0f766e]"
                       }`}
                     >
                       <div className="flex items-center gap-2 truncate">
-                        <Hash size={14} className="text-slate-400 shrink-0" />
+                        <Hash size={14} className={isActive ? "text-white shrink-0" : "text-[#0891b2] shrink-0"} />
                         <span className="truncate">{chan.name}</span>
                         {chan.is_private === 1 && (
                           <Shield size={10} className="text-slate-500 shrink-0" />
@@ -618,12 +618,12 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
                     onClick={() => handleSelectDM(u)}
                     className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer transition ${
                       isActive
-                        ? "bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                        : "text-slate-600 dark:text-slate-400 hover:bg-slate-100/50 dark:hover:bg-slate-800/30 hover:text-slate-900 dark:hover:text-slate-200"
+                        ? "bg-gradient-to-r from-[#0f766e] via-[#0891b2] to-[#2563eb] text-white shadow-md"
+                        : "bg-white text-slate-700 border border-transparent hover:bg-[#edf7f5] hover:border-[#cfe3e1] hover:text-[#0f766e]"
                     }`}
                   >
                     <div className="flex items-center gap-2 truncate">
-                      <div className="w-5 h-5 rounded-md bg-slate-300 dark:bg-slate-700 flex items-center justify-center font-bold text-[9px] uppercase">
+                      <div className="w-5 h-5 rounded-md bg-gradient-to-br from-[#dff3ef] to-[#dbeafe] text-[#0f766e] border border-[#cfe3e1] flex items-center justify-center font-bold text-[9px] uppercase">
                         {u.avatar ? (
                           <img src={u.avatar} alt="avatar" className="w-5 h-5 rounded-md object-cover" />
                         ) : (
@@ -644,13 +644,13 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
       </div>
 
       {/* 2. CHAT PANEL */}
-      <div className="flex-1 flex flex-col bg-white dark:bg-slate-950 min-w-0">
+      <div className="flex-1 flex flex-col bg-white min-w-0">
         
         {/* Chat Header */}
         {selectedChannel || selectedDMUser ? (
-          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-white dark:bg-slate-950 shrink-0">
+          <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="p-2 bg-slate-100 dark:bg-slate-850 rounded-xl text-slate-600 dark:text-slate-300 shrink-0">
+              <div className="p-2 bg-gradient-to-br from-[#dff3ef] to-[#dbeafe] rounded-xl text-[#0f766e] border border-[#cfe3e1] shrink-0">
                 {selectedChannel ? <Hash size={18} /> : <MessageSquare size={18} />}
               </div>
               <div className="min-w-0">
@@ -736,7 +736,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
 
         {/* Messages list */}
         {(selectedChannel || selectedDMUser) && (
-          <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/50 dark:bg-slate-950">
+          <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#f7fafc]">
             {messages.map((msg, idx) => {
               const isMe = msg.sender_id === user?.id;
               const reactions: any[] = msg.reactions || [];
@@ -808,8 +808,8 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
 
                       <div className={`p-3 rounded-2xl text-xs leading-relaxed ${
                         isMe 
-                          ? "bg-slate-900 text-white rounded-tr-none" 
-                          : "bg-white dark:bg-slate-850 border border-slate-150 dark:border-slate-800 text-slate-800 dark:text-slate-100 rounded-tl-none shadow-xs"
+                          ? "bg-gradient-to-r from-[#0f766e] to-[#0369a1] text-white rounded-tr-none shadow-sm" 
+                          : "bg-white border border-slate-200 text-slate-800 rounded-tl-none shadow-xs"
                       }`}>
                         {msg.file_url ? (
                           <div className="flex items-center gap-3 p-1.5 bg-black/5 dark:bg-white/5 rounded-xl border border-slate-200/10">
@@ -862,7 +862,7 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
 
         {/* Input area */}
         {(selectedChannel || selectedDMUser) && (
-          <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950">
+          <div className="p-4 border-t border-slate-200 bg-white">
             {/* Announcement blocking check */}
             {selectedChannel?.name === "thông-báo-nội-bộ" && user?.role !== "admin" && user?.role !== "director" ? (
               <div className="text-center py-2 text-xs text-slate-400 font-semibold italic">
@@ -893,13 +893,13 @@ export default function KenhChatView({ language = "vi", user, users = [] }: Kenh
                   placeholder={language === "vi" ? "Nhập nội dung tin nhắn..." : "Type your message..."}
                   value={newMessage}
                   onChange={(e) => setNewMessage(e.target.value)}
-                  className="flex-1 px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800/80 rounded-xl text-xs outline-hidden text-slate-800 dark:text-slate-100 focus:ring-1 focus:ring-slate-500 focus:border-slate-500"
+                  className="flex-1 px-4 py-2.5 bg-white border border-slate-200 rounded-xl text-sm outline-hidden text-slate-800 focus:ring-2 focus:ring-[#9fd5cf] focus:border-[#0f766e]"
                 />
 
                 <button
                   type="submit"
                   disabled={!newMessage.trim()}
-                  className="p-2.5 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 rounded-xl hover:bg-slate-850 dark:hover:bg-white cursor-pointer transition disabled:opacity-30 disabled:cursor-not-allowed shrink-0"
+                  className="p-2.5 bg-gradient-to-r from-[#2563eb] to-[#0891b2] text-white rounded-xl hover:brightness-110 cursor-pointer transition disabled:opacity-30 disabled:cursor-not-allowed shrink-0 shadow-sm"
                 >
                   <Send size={16} />
                 </button>

@@ -56,6 +56,43 @@ by default. It binds to loopback and is not reachable from other devices on the
 LAN; use the approved deployment profile with a fixed DNS/IP, TLS, CORS, and
 network controls for multi-device access.
 
+### Isolated Simulation Profile
+
+Run a separate HTTPS simulation profile with its own SQLite database, TLS
+certificate, uploads, NAS files, memory logs, and desktop support state:
+
+```sh
+APP_MODE=simulation \
+SIMULATION_DATA_DIR="$HOME/Library/Application Support/vn.anhduonglaw.simulation" \
+PORT=32123 DEV_PORTS=32123 \
+npm run dev
+```
+
+Simulation mode rejects production configuration, keeps storage under
+`SIMULATION_DATA_DIR`, and disables cloud, mail, agent, telephony, and hardware
+connectors. It does not seed representative business records; do not treat an
+empty simulation profile as workflow acceptance. Open `https://localhost:32123/erp`.
+
+The reusable QA commands are `npm run qa:preflight`, `qa:unit`,
+`qa:integration`, `qa:simulation`, `qa:security`, `qa:build`, `qa:platform`, and
+`qa:all`. Development agents should be provisioned with `npm run agent-tools:install`; use
+`npm run agent-tools:check` to verify Deslop Please, RTK, Graphify, Context Mode, and the
+project-local Superpowers skill bundle. `npm run agent-tools:check:json` provides the same
+health state for automation, and `npm run agent-tools:test` verifies that JSON contract.
+`npm run agent-tools:update` updates supported tools. Use `npm run deslop:ts:json` for
+machine-readable architecture diagnostics, `npm run context-mode:doctor` for VS Code hook
+validation, `npm run rtk:gain` for command savings, and `npm run graphify:update` for
+incremental codebase graph refresh. Reports and per-command logs are written as TXT/JSON under the ignored
+`logs/qa/` directory. Missing platform tools and unavailable live services are
+reported as `SKIP`, not `PASS`.
+
+On macOS, start the local app once with `npm run dev` before opening the desktop
+app. The local process publishes its selected SQLite database, uploads folder,
+and AI encryption key to the desktop app's private Application Support
+configuration, so both apps use the same local data. If the desktop app is
+opened before local development has been started, it creates its own initial
+profile under `~/Library/Application Support/vn.anhduonglaw.desktop/`.
+
 To run the Vite frontend separately on `https://localhost:5173`, use
 `DEV_PORTS=3000,3001 npm run dev`, then run `npm run dev:ui` in another
 terminal. If the API uses a non-default port, set the same `API_PORT` for the

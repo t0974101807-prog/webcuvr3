@@ -23,6 +23,10 @@ export const AI_PROVIDER_DEFAULTS = {
     apiUrl: "http://localhost:11434/v1",
     defaultModel: "qwen2.5-coder:7b"
   },
+  gpt4all: {
+    apiUrl: "http://localhost:4891/v1",
+    defaultModel: "gpt4all"
+  },
   custom: {
     apiUrl: "",
     defaultModel: ""
@@ -30,6 +34,20 @@ export const AI_PROVIDER_DEFAULTS = {
 } as const;
 
 export type ConfigurableAiProviderType = keyof typeof AI_PROVIDER_DEFAULTS;
+
+export function isAiProviderReady(provider: {
+  is_active?: number;
+  provider_type?: string;
+  api_key_configured?: boolean;
+  api_key?: string;
+}): boolean {
+  return Number(provider.is_active) === 1 && (
+    provider.provider_type === "ollama" ||
+    provider.provider_type === "gpt4all" ||
+    provider.api_key_configured === true ||
+    Boolean(String(provider.api_key || "").trim())
+  );
+}
 
 const MODEL_OPTIONS: Record<ConfigurableAiProviderType, string[]> = {
   gemini: [
@@ -79,6 +97,7 @@ const MODEL_OPTIONS: Record<ConfigurableAiProviderType, string[]> = {
     "deepseek-r1:14b",
     "mistral-nemo:12b"
   ],
+  gpt4all: [],
   custom: []
 };
 

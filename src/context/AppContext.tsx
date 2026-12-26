@@ -96,6 +96,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const refreshUser = async () => {
     try {
       const cachedUser = readStoredUser();
+      let hasStoredToken = false;
+      try {
+        hasStoredToken = Boolean(localStorage.getItem("token"));
+      } catch {}
+
+      if (!cachedUser && !hasStoredToken) {
+        setCurrentUser(null);
+        setIsLoading(false);
+        return;
+      }
 
       const res = await fetchApi("/api/auth/me");
       if (res?.status === 401) {

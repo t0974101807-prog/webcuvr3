@@ -46,11 +46,13 @@ function readOptionalText(value: unknown, maxLength: number): string | undefined
   return value.trim();
 }
 
-router.use(auth, (req: any, res: any, next: any) => {
-  if (isInternal(req, res)) next();
-});
+const requireCrmAuth = (req: any, res: any, next: any) => {
+  auth(req, res, () => {
+    if (isInternal(req, res)) next();
+  });
+};
 
-router.get("/crm/leads", (req: any, res: any) => {
+router.get("/crm/leads", requireCrmAuth, (req: any, res: any) => {
   try {
     const queryText = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 100) : "";
     const stage = typeof req.query.stage === "string" ? req.query.stage : "";
@@ -91,7 +93,7 @@ router.get("/crm/leads", (req: any, res: any) => {
   }
 });
 
-router.post("/crm/leads", (req: any, res: any) => {
+router.post("/crm/leads", requireCrmAuth, (req: any, res: any) => {
   const name = readOptionalText(req.body?.name, 160);
   const organization = readOptionalText(req.body?.organization, 160);
   const phone = readOptionalText(req.body?.phone, 50);
@@ -141,7 +143,7 @@ router.post("/crm/leads", (req: any, res: any) => {
   }
 });
 
-router.get("/crm/leads/:id", (req: any, res: any) => {
+router.get("/crm/leads/:id", requireCrmAuth, (req: any, res: any) => {
   try {
     const lead = getLeadForUser(req, res, req.params.id);
     if (!lead) return;
@@ -163,7 +165,7 @@ router.get("/crm/leads/:id", (req: any, res: any) => {
   }
 });
 
-router.patch("/crm/leads/:id", (req: any, res: any) => {
+router.patch("/crm/leads/:id", requireCrmAuth, (req: any, res: any) => {
   try {
     const lead = getLeadForUser(req, res, req.params.id);
     if (!lead) return;
@@ -211,7 +213,7 @@ router.patch("/crm/leads/:id", (req: any, res: any) => {
   }
 });
 
-router.post("/crm/leads/:id/activities", (req: any, res: any) => {
+router.post("/crm/leads/:id/activities", requireCrmAuth, (req: any, res: any) => {
   const type = req.body?.type;
   const title = readOptionalText(req.body?.title, 160);
   const content = readOptionalText(req.body?.content, 4000);
@@ -247,7 +249,7 @@ router.post("/crm/leads/:id/activities", (req: any, res: any) => {
   }
 });
 
-router.post("/crm/leads/:id/convert", (req: any, res: any) => {
+router.post("/crm/leads/:id/convert", requireCrmAuth, (req: any, res: any) => {
   try {
     if (!canViewAll(req)) {
       return res.status(403).json({ success: false, error: "Cần quyền xem toàn bộ hồ sơ để liên kết CRM." });

@@ -19,7 +19,7 @@ import { OpenMausBotMcpPanel } from "./OpenMausBotMcpPanel";
 export interface AiProvider {
   id: number;
   name: string;
-  provider_type: "gemini" | "openai" | "claude" | "deepseek" | "openrouter" | "groq" | "together" | "ollama" | "custom" | "azure" | "mistral" | "cohere" | "xai" | "qwen" | "moonshot";
+  provider_type: "gemini" | "openai" | "claude" | "deepseek" | "openrouter" | "groq" | "together" | "ollama" | "gpt4all" | "custom" | "azure" | "mistral" | "cohere" | "xai" | "qwen" | "moonshot";
   api_key: string;
   api_key_configured?: boolean;
   api_key_hint?: string;
@@ -629,6 +629,7 @@ export const AiProviderManager: React.FC<AiProviderManagerProps> = ({
       deepseek: ["deepseek"],
       openrouter: ["openrouter"],
       ollama: ["ollama", "local"],
+      gpt4all: ["gpt4all", "local"],
       custom: []
     };
     const hints = providerHints[providerType as ConfigurableAiProviderType] || [];
@@ -946,6 +947,8 @@ ${populatedText}
         return <span className="px-2.5 py-1 text-xs font-bold rounded-full bg-indigo-100 text-indigo-700 border border-indigo-200">DeepSeek AI</span>;
       case "ollama":
         return <span className="px-2.5 py-1 text-xs font-bold rounded-full bg-slate-800 text-white border border-slate-700 font-mono">Ollama Local</span>;
+      case "gpt4all":
+        return <span className="px-2.5 py-1 text-xs font-bold rounded-full bg-violet-100 text-violet-700 border border-violet-200">GPT4All Local</span>;
       case "custom":
         return <span className="px-2.5 py-1 text-xs font-bold rounded-full bg-purple-100 text-purple-700 border border-purple-200">Custom Gateway</span>;
       default:
@@ -962,14 +965,14 @@ ${populatedText}
   return (
     <div className="space-y-6">
       {/* Top Banner & Header */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-6 md:p-8 shadow-xl border border-slate-800 relative overflow-hidden">
+      <div className="bg-gradient-to-r from-[#eff8f7] via-[#eef5ff] to-[#fdf2f8] text-slate-900 rounded-2xl p-6 md:p-8 shadow-xl border border-[#cfe3e1] relative overflow-hidden">
         <div className="relative z-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
           <div className="space-y-2 max-w-3xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/30 text-indigo-300 text-xs font-mono font-bold">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-gradient-to-r from-[#dff3ef] to-[#e0e7ff] border border-[#b9d8d5] text-[#0f766e] text-xs font-mono font-bold">
               <Cpu size={14} className="text-indigo-400" />
               AI OPERATING SYSTEM • V3.8 MULTI-AGENT ORCHESTRATOR
             </div>
-            <h2 className="text-2xl md:text-3xl font-bold font-serif text-white tracking-tight">
+            <h2 className="text-2xl md:text-3xl font-bold font-serif text-[#123447] tracking-tight">
               Trung Tâm Điều Hành & Tích Hợp Multi-Model AI Platform
             </h2>
             <p className="text-slate-300 text-xs md:text-sm leading-relaxed">
@@ -1170,26 +1173,26 @@ ${populatedText}
                 return (
                   <div
                     key={p.id}
-                    className={`p-5 rounded-2xl border transition-all ${
+                    className={`min-w-0 p-5 rounded-2xl border transition-all ${
                       p.is_active === 1
                         ? "bg-white border-slate-200/90 hover:border-indigo-300 shadow-sm hover:shadow-md"
                         : "bg-slate-50 border-slate-200 opacity-70"
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-3 mb-3">
-                      <div className="space-y-1">
+                    <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 mb-3">
+                      <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h4 className="font-bold text-slate-900 text-base font-serif">{p.name}</h4>
                           {getProviderBadge(p.provider_type)}
                         </div>
-                        <p className="text-xs text-slate-500 font-mono">
+                        <p className="break-all text-xs text-slate-500 font-mono">
                           Endpoint: <span className="text-slate-700">{p.api_url || "Standard SDK"}</span>
                         </p>
                       </div>
 
                       <button
                         onClick={() => handleToggleActive(p)}
-                        className={`px-3 py-1 rounded-full text-[11px] font-bold border transition-all flex items-center gap-1 ${
+                        className={`shrink-0 px-3 py-1 rounded-full text-[11px] font-bold border transition-all flex items-center gap-1 ${
                           p.is_active === 1
                             ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                             : "bg-slate-200 text-slate-600 border-slate-300"
@@ -1201,16 +1204,16 @@ ${populatedText}
                     </div>
 
                     <div className="bg-slate-50/80 p-3 rounded-xl border border-slate-100 space-y-2 text-xs mb-4">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-slate-500 font-medium">Model mặc định:</span>
-                        <span className="font-mono font-bold text-slate-800 bg-white px-2 py-0.5 rounded border border-slate-200">
+                        <span className="break-all font-mono font-bold text-slate-800 bg-white px-2 py-0.5 rounded border border-slate-200">
                           {p.default_model}
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-slate-500 font-medium">API Key Status:</span>
-                        <div className="flex items-center gap-1.5 font-mono text-[11px]">
+                        <div className="min-w-0 break-all font-mono text-[11px]">
                           <code>{p.api_key_configured ? `Đã cấu hình ${p.api_key_hint || ""}` : "Chưa cấu hình key"}</code>
                         </div>
                       </div>
@@ -1764,18 +1767,25 @@ ${populatedText}
                     <option value="deepseek">DeepSeek AI</option>
                     <option value="openrouter">OpenRouter</option>
                     <option value="ollama">Ollama Local GPU</option>
+                    <option value="gpt4all">GPT4All Local</option>
                     <option value="custom">Custom REST Gateway</option>
                   </select>
                 </div>
 
                 <div className="md:col-span-2">
-                  <label className="text-xs font-bold text-slate-700 uppercase block mb-1">API Key</label>
+                  <label className="text-xs font-bold text-slate-700 uppercase block mb-1">
+                    API Key {editingProvider.provider_type === "gpt4all" && <span className="font-normal normal-case text-slate-500">(không cần cho GPT4All Desktop)</span>}
+                  </label>
                   <div className="relative">
                     <input
                       type={showModalKey ? "text" : "password"}
                       value={editingProvider.api_key || ""}
                       onChange={(e) => setEditingProvider({ ...editingProvider, api_key: e.target.value })}
-                      placeholder={editingProvider.api_key_configured ? "Key đã lưu trên máy chủ; để trống nếu giữ nguyên" : "Nhập API Key..."}
+                      placeholder={editingProvider.provider_type === "gpt4all"
+                        ? "Không cần API Key"
+                        : editingProvider.api_key_configured
+                          ? "Key đã lưu trên máy chủ; để trống nếu giữ nguyên"
+                          : "Nhập API Key..."}
                       className="w-full pl-9 pr-20 py-2 border border-slate-300 rounded-xl text-xs font-mono focus:ring-2 focus:ring-indigo-500"
                     />
                     <Key size={15} className="absolute left-3 top-2.5 text-slate-400" />
@@ -1806,7 +1816,7 @@ ${populatedText}
                 <div className="md:col-span-2">
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <label htmlFor={modelListId} className="text-xs font-bold text-slate-700 uppercase">Mô hình AI mặc định (Default Model)</label>
-                    {["gemini", "openai", "claude", "deepseek", "openrouter"].includes(editingProvider.provider_type || "") && (
+                    {["gemini", "openai", "claude", "deepseek", "openrouter", "gpt4all"].includes(editingProvider.provider_type || "") && (
                       <button type="button" onClick={() => void handleSyncModels()} disabled={isSyncingModels} className="text-xs font-semibold text-indigo-700 hover:underline disabled:opacity-50">
                         {isSyncingModels ? "Đang tải model..." : "Tải model từ Provider"}
                       </button>

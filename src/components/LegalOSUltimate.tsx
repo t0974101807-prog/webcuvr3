@@ -85,18 +85,10 @@ export class PresignedUrlOrchestrator {
     if (fileSizeInBytes > this.MAX_FILE_SIZE) {
       throw new Error(`Tệp quá lớn! Văn phòng giới hạn tối đa 100MB để tránh lãng phí dung lượng.`);
     }
-    const fileExtension = fileName.split(".").pop();
-    const uniqueFileKey = `users/${userId}/documents/${Math.random().toString(36).substring(2, 10)}.${fileExtension}`;
-    const expiresTimestamp = Math.floor(Date.now() / 1000) + 900; // Có hiệu lực trong 15 phút
 
-    // Sinh đường dẫn tải trực tiếp lên Cloud (Bypass qua Core Server giúp băng thông Server = 0MB!)
-    const uploadUrl = `https://storage.googleapis.com/${this.STORAGE_BUCKET}/${uniqueFileKey}?expires=${expiresTimestamp}&signature=mock_hmac_sha256_signature`;
-
-    return {
-      uploadUrl,
-      fileKey: uniqueFileKey,
-      expiresInSeconds: 900
-    };
+    void fileName;
+    void userId;
+    throw new Error("Google Cloud Storage chưa được cấu hình hoặc cấp quyền ký URL trong môi trường hiện tại.");
   }
 }
 
@@ -164,17 +156,15 @@ export default function LegalOSUltimate() {
     runSimulationLog("🎬 Khởi chạy 1000 cuộc gọi lấy chữ ký Presigned URL...");
 
     setTimeout(() => {
-      for (let i = 1; i <= 3; i++) {
-        const response = PresignedUrlOrchestrator.generateUploadUrl(`document_case_${i}.pdf`, 50 * 1024 * 1024, "staff_user_88");
-        runSimulationLog(`✔ Sinh URL ghi đĩa trực tiếp cho file ${i}: ${response.fileKey.substring(0, 25)}...`);
+      try {
+        PresignedUrlOrchestrator.generateUploadUrl("document_case_1.pdf", 50 * 1024 * 1024, "staff_user_88");
+        runSimulationLog("Không được phép báo thành công khi chưa có chữ ký URL thực.");
+      } catch (error) {
+        setServerStats({ cpu: "2%", ram: "19%", bandwidth: "0 Kbps", status: "UNCONFIGURED" });
+        runSimulationLog(`⚠️ Không thể mô phỏng tải trực tiếp: ${error instanceof Error ? error.message : "Tích hợp chưa sẵn sàng."}`);
+        runSimulationLog("Không gửi byte dữ liệu hoặc tạo đường dẫn upload giả.");
       }
     }, 500);
-
-    setTimeout(() => {
-      setServerStats({ cpu: "2%", ram: "19%", bandwidth: "8 Kbps", status: "HEALTHY" });
-      runSimulationLog("🏆 THÀNH CÔNG RỰC RỠ: 1000 người dùng đẩy file thẳng lên Google Cloud Storage.");
-      runSimulationLog("✔ Tài nguyên Server nhàn rỗi ở mức tuyệt đối (<2% CPU). Không tốn băng thông trung chuyển.");
-    }, 2000);
   };
 
   return (
@@ -275,7 +265,7 @@ export default function LegalOSUltimate() {
 
             <div className="bg-[#050c14] border border-[#e2b13c]/10 p-3 rounded-xl space-y-2.5">
               <h5 className="text-[10px] font-black text-[#e2b13c]">Giải pháp Senior (Presigned URL)</h5>
-              <p className="text-[9px] text-slate-500 leading-relaxed font-bold">Server chỉ cấp chữ ký số (2ms). File bytes truyền trực tiếp từ Client lên GCS.</p>
+              <p className="text-[9px] text-slate-500 leading-relaxed font-bold">Chỉ khả dụng khi Google Cloud Storage đã được cấu hình và máy chủ cấp chữ ký URL thực.</p>
               <button 
                 onClick={handleTriggerSeniorSimulation}
                 className="w-full py-1.5 bg-[#e2b13c] hover:bg-amber-500 text-[#070e17] text-[9px] font-black rounded-md transition"

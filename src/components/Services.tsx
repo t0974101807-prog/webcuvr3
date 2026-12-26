@@ -321,7 +321,7 @@ export default function Services({ isLoggedIn = false, user, onLoginClick }: Ser
   };
 
   return (
-    <section id="services" className="py-16 md:py-20 bg-[radial-gradient(circle_at_top,#fffdfa_0%,#f6f0e6_34%,#efe8df_100%)] text-slate-800 relative overflow-hidden border-y border-[#e8dfd1]">
+    <section id="services" className="py-16 md:py-20 bg-[radial-gradient(circle_at_top,#fffdfa_0%,#f6f0e6_34%,#efe8df_100%)] dark:bg-[radial-gradient(circle_at_top,#121824_0%,#0A0E17_70%,#080b12_100%)] text-slate-800 dark:text-slate-100 relative overflow-hidden border-y border-[#e8dfd1] dark:border-slate-800 transition-colors duration-300">
       {/* Hidden File Input */}
       <input 
         type="file" 
@@ -402,11 +402,11 @@ export default function Services({ isLoggedIn = false, user, onLoginClick }: Ser
 
                 <div className="absolute top-8 right-8 opacity-0 group-hover:opacity-100 transition-all duration-300 transform translate-x-3 group-hover:translate-x-0">
                   <div className="w-10 h-10 rounded-full bg-[rgba(200,155,47,0.12)] border border-[rgba(200,155,47,0.2)] flex items-center justify-center shadow-[0_12px_28px_rgba(15,47,61,0.08)]">
-                    <ArrowUpRight className="text-[var(--color-accent)]" size={18} />
+                    <ArrowUpRight className="text-[var(--color-accent)] dark:text-[#F2D27A]" size={18} />
                   </div>
                 </div>
                 
-                <div className="w-12 h-12 rounded-2xl bg-[linear-gradient(135deg,rgba(200,155,47,0.18),rgba(15,47,61,0.08))] flex items-center justify-center text-[var(--color-accent)] mb-8 group-hover:scale-110 transition-transform duration-500 shadow-inner shadow-[rgba(15,47,61,0.04)]">
+                <div className="w-12 h-12 rounded-2xl bg-[linear-gradient(135deg,rgba(200,155,47,0.18),rgba(15,47,61,0.08))] flex items-center justify-center text-[var(--color-accent)] dark:text-[#F2D27A] mb-8 group-hover:scale-110 transition-transform duration-500 shadow-inner shadow-[rgba(15,47,61,0.04)]">
                   <IconComponent size={28} />
                 </div>
                 
@@ -451,7 +451,7 @@ export default function Services({ isLoggedIn = false, user, onLoginClick }: Ser
           <div className="flex justify-center mt-12">
             <button
               onClick={() => setShowAll(!showAll)}
-              className="flex items-center gap-2 px-6 py-3 border border-slate-200 hover:border-[var(--color-primary)]/40 text-slate-700 hover:text-[var(--color-primary)] font-bold rounded-xl transition-all shadow-sm hover:shadow-md bg-white text-sm cursor-pointer"
+              className="flex items-center gap-2 px-6 py-3 border border-slate-200 dark:border-slate-700 hover:border-[var(--color-primary)]/40 text-slate-700 dark:text-slate-200 hover:text-[var(--color-primary)] font-bold rounded-xl transition-all shadow-sm hover:shadow-md bg-white dark:bg-[#121824] text-sm cursor-pointer"
             >
               <span>{showAll ? 'Thu gọn bớt' : 'Xem thêm tất cả lĩnh vực'}</span>
               <motion.div

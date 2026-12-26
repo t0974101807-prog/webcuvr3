@@ -1170,7 +1170,7 @@ export function ERPEventsModule({
               </button>
               {showChat && (
                 <div className="absolute right-0 mt-2 w-80 bg-white rounded-lg shadow-lg border border-slate-200 z-50 overflow-hidden flex flex-col" style={{ height: "400px" }}>
-                  <div className="p-4 border-b border-slate-100 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white flex justify-between items-center">
+                  <div className="p-4 border-b border-[#d8e7e4] bg-[#01434e] shadow-md text-white flex justify-between items-center">
                     <h3 className="font-bold">Trò chuyện nội bộ</h3>
                     <button onClick={() => setShowChat(false)} className="text-white/80 hover:text-white"><X size={16} /></button>
                   </div>
@@ -1178,7 +1178,7 @@ export function ERPEventsModule({
                     <div className="text-center text-xs text-slate-400 my-2">Hôm nay</div>
                     {chatMessages.map((msg) => (
                       <div key={msg.id} className={`flex gap-2 ${msg.sender === "user" ? "flex-row-reverse" : ""}`}>
-                        <div className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${msg.sender === "user" ? "bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white" : "bg-blue-100 text-blue-600"}`}>
+                        <div className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${msg.sender === "user" ? "bg-[#01434e] shadow-md text-white" : "bg-[#eef5f4] text-[#01434e]"}`}>
                           {msg.sender === "user" ? user?.name?.charAt(0) || "U" : msg.sender}
                         </div>
                         <div className={`p-2 rounded-lg shadow-sm text-sm border ${msg.sender === "user" ? "bg-blue-50 text-slate-800 border-blue-100 rounded-lg" : "bg-white text-slate-700 border-slate-100 rounded-lg"}`}>
@@ -1204,7 +1204,7 @@ export function ERPEventsModule({
                     </div>
                     <div className="flex gap-2">
                       <input type="text" placeholder="Nhập tin nhắn..." className="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-[var(--color-primary)]" value={chatInput} onChange={(e) => setChatInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && handleSendMessage()} />
-                      <button onClick={handleSendMessage} className="w-8 h-8 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white flex items-center justify-center hover:from-blue-700 hover:to-indigo-700 active:scale-95 shrink-0"><Send size={14} /></button>
+                      <button onClick={handleSendMessage} className="w-8 h-8 rounded-full bg-[#01434e] shadow-md text-white flex items-center justify-center hover:bg-[#0d5b66] active:scale-95 shrink-0"><Send size={14} /></button>
                     </div>
                   </div>
                 </div>
@@ -1215,7 +1215,7 @@ export function ERPEventsModule({
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
               <input type="search" aria-label={t.search} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder={t.search} className="pl-10 pr-4 py-2 bg-slate-100 border-transparent rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:bg-white focus:border-blue-500 w-64 transition-all" />
             </div>
-            <div className="w-10 h-10 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white flex items-center justify-center font-bold shadow-sm shrink-0">
+            <div className="w-10 h-10 rounded-full bg-[#01434e] shadow-md text-white flex items-center justify-center font-bold shadow-sm shrink-0">
               {user?.avatar ? <img src={user.avatar} alt={user.name} className="w-full h-full object-cover rounded-lg" /> : user?.name?.charAt(0) || "A"}
             </div>
           </div>

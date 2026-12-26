@@ -72,10 +72,10 @@ export default function HardwareCameraPreview() {
   }, []);
 
   return (
-    <section className="flex h-full flex-col gap-4 rounded-xl border border-slate-800 bg-slate-900 p-4 text-white">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+    <section className="flex h-full flex-col gap-4 rounded-xl border border-[#d6e7e5] bg-[#fffdfb] p-4 text-[#123447]">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#d6e7e5] pb-3">
         <div className="flex items-center gap-2 font-bold">
-          <Camera className="h-5 w-5 text-indigo-400" />
+          <Camera className="h-5 w-5 text-[#0f766e]" />
           Camera phần cứng
         </div>
         <span className={`rounded-md border px-2 py-1 text-xs font-semibold ${cameraActive ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" : "border-slate-700 bg-slate-950 text-slate-400"}`}>
@@ -83,18 +83,18 @@ export default function HardwareCameraPreview() {
         </span>
       </header>
 
-      <div className="relative flex min-h-56 flex-1 items-center justify-center overflow-hidden rounded-lg border border-slate-800 bg-black">
+      <div className="relative flex min-h-56 flex-1 items-center justify-center overflow-hidden rounded-lg border border-[#d6e7e5] bg-[#edf7f5]">
         <video ref={videoRef} autoPlay muted playsInline className={`h-full max-h-[420px] w-full object-contain ${cameraActive ? "block" : "hidden"}`} />
         {!cameraActive && (
-          <div className="flex max-w-sm flex-col items-center gap-3 px-5 text-center text-sm text-slate-400">
-            <Camera className="h-9 w-9 text-slate-600" />
+          <div className="flex max-w-sm flex-col items-center gap-3 px-5 text-center text-sm text-[#5d7380]">
+            <Camera className="h-9 w-9 text-[#9dcfc7]" />
             <span>Chưa bật stream. Chọn camera đã kết nối rồi cấp quyền truy cập.</span>
           </div>
         )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <select value={selectedCameraId} onChange={event => setSelectedCameraId(event.target.value)} disabled={cameraActive || cameras.length === 0} className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-50">
+        <select value={selectedCameraId} onChange={event => setSelectedCameraId(event.target.value)} disabled={cameraActive || cameras.length === 0} className="min-w-0 flex-1 rounded-md border border-[#d6e7e5] bg-white px-3 py-2 text-sm text-[#123447] disabled:opacity-50">
           {cameras.length === 0 && <option value="">Không có camera</option>}
           {cameras.map((camera, index) => <option key={camera.deviceId || index} value={camera.deviceId}>{camera.label}</option>)}
         </select>
@@ -102,12 +102,12 @@ export default function HardwareCameraPreview() {
         {cameraActive ? (
           <button type="button" onClick={stopCamera} className="inline-flex items-center gap-2 rounded-md border border-rose-400/40 px-3 py-2 text-sm font-semibold text-rose-300 hover:bg-rose-500/10"><StopCircle size={16} /> Dừng camera</button>
         ) : (
-          <button type="button" onClick={() => void startCamera()} disabled={!selectedCameraId && cameras.length === 0} className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"><Play size={16} /> Bật camera</button>
+          <button type="button" onClick={() => void startCamera()} disabled={!selectedCameraId && cameras.length === 0} className="inline-flex items-center gap-2 rounded-md bg-[#0f766e] px-3 py-2 text-sm font-semibold text-white hover:bg-[#0d625b] disabled:opacity-50"><Play size={16} /> Bật camera</button>
         )}
       </div>
 
       {cameraError && <p role="status" className="flex items-start gap-2 rounded-md border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-200"><ShieldAlert size={15} className="mt-0.5 shrink-0" />{cameraError}</p>}
-      <p className="text-xs text-slate-500">Preview lấy trực tiếp từ camera trình duyệt. Nhận diện khuôn mặt, liveness và chấm công AI chưa được cấu hình.</p>
+      <p className="text-xs text-[#5d7380]">Preview lấy trực tiếp từ camera trình duyệt. Nhận diện khuôn mặt, liveness và chấm công AI chưa được cấu hình.</p>
     </section>
   );
 }

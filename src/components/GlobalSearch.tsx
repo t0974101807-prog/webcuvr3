@@ -99,9 +99,9 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({ language, user }) =>
   return (
     <div className="w-full min-w-0 space-y-5 pb-6" id="global-search-container">
       {/* Search Header Banner */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-slate-900 to-indigo-950 p-5 md:p-6 text-white border border-slate-800 shadow-md">
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#0f766e] to-[#0369a1] p-5 md:p-6 text-white border border-[#0d625b] shadow-md">
         <div className="relative z-10 space-y-3 max-w-2xl">
-          <span className="px-3 py-1 text-[10px] uppercase font-black tracking-widest bg-indigo-500/20 text-indigo-300 rounded-full border border-indigo-500/30">
+          <span className="px-3 py-1 text-[10px] uppercase font-black tracking-widest bg-white/15 text-white rounded-full border border-white/25">
             {isVi ? "CÔNG CỤ TRA CỨU TOÀN DIỆN" : "COMPREHENSIVE UTILITY"}
           </span>
           <h2 className="text-2xl md:text-3xl font-serif font-black tracking-tight text-white leading-tight">
@@ -121,10 +121,10 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({ language, user }) =>
       {/* Main Input Control Bar */}
       <div className="p-5 md:p-6 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl shadow-sm space-y-4">
         <div className="relative w-full">
-          <Search className="absolute left-4 top-4 h-5 w-5 text-indigo-500" />
+          <Search className="absolute left-4 top-4 h-5 w-5 text-[#0f766e]" />
           <input
             type="text"
-            className="w-full pl-12 pr-12 py-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl text-sm text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500 outline-none transition font-medium placeholder-slate-400 dark:placeholder-slate-600 shadow-inner"
+            className="w-full pl-12 pr-12 py-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-sm text-slate-800 focus:ring-2 focus:ring-[#0f766e] outline-none transition font-medium placeholder-slate-400 shadow-inner"
             placeholder={isVi 
               ? "Nhập CCCD (12 số), Mã số thuế (10 số), Tên khách hàng, Mã hồ sơ, Tiêu đề văn bản pháp luật..." 
               : "Enter CCCD/National ID, Tax ID, Client Name, Case ID, or legal document title..."}

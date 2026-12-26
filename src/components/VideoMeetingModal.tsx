@@ -9,12 +9,8 @@ import {
   Users,
   MessageSquare,
   Sparkles,
-  ShieldCheck,
-  Check,
   X,
   FileText,
-  Clock,
-  Link as LinkIcon,
   Plus,
   Search,
   Scale,
@@ -22,37 +18,23 @@ import {
   BookOpen,
   CheckSquare,
   Edit3,
-  Shield,
-  ArrowRight,
   Send,
-  Paperclip,
   FolderOpen,
-  RefreshCw,
   Layout,
   CheckCircle2,
   Settings,
   Filter,
-  Bot,
-  ChevronDown,
   Maximize2,
-  Minimize2,
   Radio,
-  FileCheck,
   Zap,
   ChevronLeft,
   ChevronRight,
-  ExternalLink,
-  HelpCircle,
-  Briefcase,
   Calendar,
-  Layers,
   BarChart2,
   Lock,
   Trash2,
   Save,
   Download,
-  Volume2,
-  Sliders,
   Camera,
   Monitor,
   Sun,
@@ -63,6 +45,11 @@ import { resolveCaseIdentity } from "../utils/caseIdentity";
 import { getCanonicalCaseCode } from "../utils/formatCaseCode";
 import type { Room } from "livekit-client";
 import LiveKitParticipantGrid, { type MeetingParticipant } from "../modules/VideoMeeting/LiveKitParticipantGrid";
+import { appendUniqueOverlayNote, buildMeetingTask } from "./videoMeetingOverlayUtils";
+import MeetingWhiteboardModal from "./video-meeting/MeetingWhiteboardModal";
+import MeetingNotesModal from "./video-meeting/MeetingNotesModal";
+import MeetingAddTaskModal from "./video-meeting/MeetingAddTaskModal";
+import MeetingParticipantsModal from "./video-meeting/MeetingParticipantsModal";
 
 interface VideoMeetingModalProps {
   isOpen: boolean;
@@ -651,7 +638,7 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
           <div className={`h-14 px-4 border-b flex items-center gap-3 ${
             isDarkMode ? "border-slate-800/80" : "border-slate-200"
           }`}>
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-blue-500 flex items-center justify-center text-white shadow-lg shadow-indigo-600/30 shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#0f766e] to-[#0369a1] flex items-center justify-center text-white shadow-lg shadow-[#0f766e]/20 shrink-0">
               <Scale size={18} />
             </div>
             {!sidebarCollapsed && (
@@ -690,12 +677,12 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                   }}
                   className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-3 transition-all cursor-pointer ${
                     isActive
-                      ? "bg-indigo-600/20 text-indigo-300 font-bold border border-indigo-500/30 shadow-sm"
-                      : "text-slate-400 hover:text-slate-200 hover:bg-slate-800/50"
+                      ? "bg-[#0f766e] text-white font-bold border border-[#0f766e] shadow-sm"
+                      : isDarkMode ? "text-slate-300 hover:text-white hover:bg-slate-800/50" : "text-slate-600 hover:text-[#0f766e] hover:bg-[#edf7f5]"
                   }`}
                   title={item.label}
                 >
-                  <Icon size={16} className={isActive ? "text-indigo-400" : "text-slate-400"} />
+                  <Icon size={16} className={isActive ? "text-white" : isDarkMode ? "text-slate-400" : "text-slate-500"} />
                   {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                 </button>
               );
@@ -860,7 +847,7 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
                   <Sparkles size={14} /> Legal Collaboration Center Ready
                 </div>
                 <h3 className={`text-2xl sm:text-3xl font-bold font-serif tracking-tight ${isDarkMode ? "text-white" : "text-slate-900"}`}>
-                  Họp trực tuyến Tư vấn Pháp lý
+                  Họp trực tuyến
                 </h3>
                 <p className={`text-xs sm:text-sm ${isDarkMode ? "text-slate-400" : "text-slate-600"}`}>
                   Chuẩn bị thiết bị phần cứng, cấp quyền Camera/Mic và sẵn sàng làm việc trực tiếp cùng Khách hàng & AI Copilot.
@@ -1865,277 +1852,133 @@ export const VideoMeetingModal: React.FC<VideoMeetingModalProps> = ({
           </div>
         )}
 
-        {/* PARTICIPANTS MODAL */}
-        {showParticipantsModal && (
-          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-[#0F172A] border border-slate-800 rounded-2xl p-5 max-w-md w-full space-y-4">
-              <div className="flex justify-between items-center border-b border-slate-800 pb-2">
-                <h4 className="font-bold text-sm text-white flex items-center gap-2">
-                  <Users size={16} className="text-indigo-400" />
-                  Danh sách Thành viên Cuộc họp ({meetingParticipants.length})
-                </h4>
-                <button onClick={() => setShowParticipantsModal(false)} className="text-slate-400 hover:text-white">
-                  <X size={16} />
-                </button>
-              </div>
-              <div className="space-y-2 text-xs">
-                {meetingParticipants.map((participant) => (
-                  <div key={participant.identity} className="p-2 bg-slate-950 rounded-xl border border-slate-800 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-7 h-7 rounded-lg bg-slate-800 flex items-center justify-center text-slate-100 font-bold">
-                        {(participant.name.trim()[0] || "?").toUpperCase()}
-                      </div>
-                      <div>
-                        <span className="font-bold text-white block">{participant.name}</span>
-                        <span className="text-[10px] text-slate-400">{participant.isLocal ? "Bạn" : "Người tham gia"}</span>
-                      </div>
-                    </div>
-                    {participant.isMicMuted ? <MicOff size={14} className="text-rose-400" /> : <Mic size={14} className="text-emerald-400" />}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
+        <MeetingParticipantsModal
+          open={showParticipantsModal}
+          participants={meetingParticipants}
+          onClose={() => setShowParticipantsModal(false)}
+        />
 
         {/* WHITEBOARD MODAL */}
-        {showWhiteboardModal && (
-          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-[#0F172A] border border-slate-800 rounded-2xl p-5 max-w-2xl w-full space-y-4">
-              <div className="flex justify-between items-center border-b border-slate-800 pb-2">
-                <h4 className="font-bold text-sm text-white flex items-center gap-2">
-                  <Edit3 size={16} className="text-indigo-400" />
-                  Bảng Trắng Trực Tuyến (Interactive Legal Whiteboard)
-                </h4>
-                <button onClick={() => setShowWhiteboardModal(false)} className="text-slate-400 hover:text-white">
-                  <X size={16} />
-                </button>
-              </div>
-              <div className="p-4 bg-slate-950 rounded-xl border border-slate-800 h-64 overflow-y-auto space-y-2">
-                {whiteboardNotes.map((note, i) => (
-                  <div key={i} className="p-2.5 bg-indigo-950/40 border border-indigo-500/30 rounded-lg text-xs text-indigo-200">
-                    📌 {note}
-                  </div>
-                ))}
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={newWhiteboardItem}
-                  onChange={(e) => setNewWhiteboardItem(e.target.value)}
-                  placeholder="Nhập ghi chú lên bảng trắng..."
-                  className="flex-1 px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-white"
-                />
-                <button
-                  onClick={() => {
-                    if (newWhiteboardItem.trim()) {
-                      setWhiteboardNotes((prev) => [...prev, newWhiteboardItem]);
-                      setNewWhiteboardItem("");
-                    }
-                  }}
-                  className="px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold"
-                >
-                  Thêm note
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <MeetingWhiteboardModal
+          open={showWhiteboardModal}
+          notes={whiteboardNotes}
+          newItem={newWhiteboardItem}
+          onNewItemChange={setNewWhiteboardItem}
+          onAdd={() => {
+            setWhiteboardNotes((prev) => appendUniqueOverlayNote(prev, newWhiteboardItem));
+            setNewWhiteboardItem("");
+          }}
+          onClose={() => setShowWhiteboardModal(false)}
+        />
 
         {/* LIVE NOTES MODAL */}
-        {showNotesModal && (
-          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-[#0F172A] border border-slate-800 rounded-2xl p-5 max-w-lg w-full space-y-4">
-              <div className="flex justify-between items-center border-b border-slate-800 pb-2">
-                <h4 className="font-bold text-sm text-white flex items-center gap-2">
-                  <FileText size={16} className="text-indigo-400" />
-                  Ghi Chú Nhanh Trong Cuộc Họp
-                </h4>
-                <button onClick={() => setShowNotesModal(false)} className="text-slate-400 hover:text-white">
-                  <X size={16} />
-                </button>
-              </div>
-              <textarea
-                value={liveNotes}
-                onChange={(e) => setLiveNotes(e.target.value)}
-                rows={8}
-                className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-              />
-              <div className="flex justify-end gap-2">
-                <button
-                  onClick={() => {
-                    if (liveNotes.trim()) {
-                      // Save consultation record into yeastar_call_logs_v2 & real-time sync
-                      const existing = localStorage.getItem("yeastar_call_logs_v2");
-                      let currentLogs = [];
-                      try { currentLogs = existing ? JSON.parse(existing) : []; } catch (e) { currentLogs = []; }
-                      
-                      const newLog = {
-                        id: `call-meet-${Date.now()}`,
-                        dossierId: selectedSystemId,
-                        caseCode: selectedCase && canonicalSelectedCaseCode !== "—" ? canonicalSelectedCaseCode : "",
-                        dossierReference: selectedCase ? "" : selectedDossierId,
-                        dossierTitle: roomTitle,
-                        name: clientName,
-                        phone: "0903123456",
-                        type: "outgoing",
-                        duration: 360,
-                        timestamp: `${new Date().getHours()}:${new Date().getMinutes()} - ${new Date().toLocaleDateString('vi-VN')}`,
-                        hasRecording: true,
-                        staffName: currentUser?.name || "Luật sư Nguyễn Văn A",
-                        status: "connected",
-                        category: "Tư vấn Trực tuyến Video Meeting",
-                        consultationNote: liveNotes,
-                        transcript: `Luật sư: Biên bản họp trực tuyến ngày ${new Date().toLocaleDateString('vi-VN')} cho ${selectedCase ? `Mã hồ sơ ${selectedCaseCode} (Mã hệ thống ${selectedSystemId})` : selectedDossierId ? `tham chiếu chưa xác minh "${selectedDossierId}"` : "cuộc họp chung"} (${clientName}).\nNội dung ghi nhận: ${liveNotes}`,
-                        qcRating: "5",
-                        qcEvaluator: "System Auto Sync"
-                      };
-                      
-                      const updated = [newLog, ...currentLogs];
-                      localStorage.setItem("yeastar_call_logs_v2", JSON.stringify(updated));
-                      window.dispatchEvent(new Event('storage'));
-
-                      showToast(selectedCase
-                        ? `⚡ Đã đồng bộ Biên bản họp vào Hồ sơ ${selectedCaseCode} theo mã hệ thống ${selectedSystemId}!`
-                        : "Đã lưu ghi chú họp; chưa liên kết với hồ sơ đã xác minh.");
-                    } else {
-                      showToast("Đã lưu ghi chú cuộc họp thành công!");
-                    }
-                    setShowNotesModal(false);
-                  }}
-                  className="px-4 py-2 bg-indigo-600 text-white font-bold text-xs rounded-xl cursor-pointer"
-                >
-                  Lưu Ghi Chú & Đồng Bộ Hồ Sơ
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <MeetingNotesModal
+          open={showNotesModal}
+          notes={liveNotes}
+          onNotesChange={setLiveNotes}
+          onClose={() => setShowNotesModal(false)}
+          onSave={() => {
+            if (liveNotes.trim()) {
+              const existing = localStorage.getItem("yeastar_call_logs_v2");
+              let currentLogs: any[] = [];
+              try { currentLogs = existing ? JSON.parse(existing) : []; } catch { currentLogs = []; }
+              const newLog = {
+                id: `call-meet-${Date.now()}`,
+                dossierId: selectedSystemId,
+                caseCode: selectedCase && canonicalSelectedCaseCode !== "—" ? canonicalSelectedCaseCode : "",
+                dossierReference: selectedCase ? "" : selectedDossierId,
+                dossierTitle: roomTitle,
+                name: clientName,
+                phone: "0903123456",
+                type: "outgoing",
+                duration: 360,
+                timestamp: `${new Date().getHours()}:${new Date().getMinutes()} - ${new Date().toLocaleDateString('vi-VN')}`,
+                hasRecording: true,
+                staffName: currentUser?.name || "Luật sư Nguyễn Văn A",
+                status: "connected",
+                category: "Tư vấn Trực tuyến Video Meeting",
+                consultationNote: liveNotes,
+                transcript: `Luật sư: Biên bản họp trực tuyến ngày ${new Date().toLocaleDateString('vi-VN')} cho ${selectedCase ? `Mã hồ sơ ${selectedCaseCode} (Mã hệ thống ${selectedSystemId})` : selectedDossierId ? `tham chiếu chưa xác minh "${selectedDossierId}"` : "cuộc họp chung"} (${clientName}).\nNội dung ghi nhận: ${liveNotes}`,
+                qcRating: "5",
+                qcEvaluator: "System Auto Sync"
+              };
+              localStorage.setItem("yeastar_call_logs_v2", JSON.stringify([newLog, ...currentLogs]));
+              window.dispatchEvent(new Event('storage'));
+              showToast(selectedCase
+                ? `⚡ Đã đồng bộ Biên bản họp vào Hồ sơ ${selectedCaseCode} theo mã hệ thống ${selectedSystemId}!`
+                : "Đã lưu ghi chú họp; chưa liên kết với hồ sơ đã xác minh.");
+            } else {
+              showToast("Đã lưu ghi chú cuộc họp thành công!");
+            }
+            setShowNotesModal(false);
+          }}
+        />
 
         {/* ADD TASK MODAL */}
-        {showAddTaskModal && (
-          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-[#0F172A] border border-slate-800 rounded-2xl p-5 max-w-md w-full space-y-4">
-              <div className="flex justify-between items-center border-b border-slate-800 pb-2">
-                <h4 className="font-bold text-sm text-white flex items-center gap-2">
-                  <CheckSquare size={16} className="text-indigo-400" />
-                  Giao Task Mới Từ Cuộc Họp ({selectedCaseCode})
-                </h4>
-                <button onClick={() => setShowAddTaskModal(false)} className="text-slate-400 hover:text-white">
-                  <X size={16} />
-                </button>
-              </div>
+        <MeetingAddTaskModal
+          open={showAddTaskModal}
+          caseCode={selectedCaseCode}
+          title={newTaskTitle}
+          assignee={newTaskAssignee}
+          onTitleChange={setNewTaskTitle}
+          onAssigneeChange={setNewTaskAssignee}
+          onClose={() => setShowAddTaskModal(false)}
+          onSave={() => {
+            if (!newTaskTitle.trim()) return;
+            const newT = buildMeetingTask(newTaskTitle, newTaskAssignee, Date.now());
+            setMeetingTasks((prev) => [newT, ...prev]);
 
-              <div className="space-y-3 text-xs">
-                <div>
-                  <label className="block text-slate-400 mb-1 font-medium">Nội dung công việc</label>
-                  <input
-                    type="text"
-                    value={newTaskTitle}
-                    onChange={(e) => setNewTaskTitle(e.target.value)}
-                    placeholder="Ví dụ: Lập công văn yêu cầu thanh toán đợt 2"
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                    autoFocus
-                  />
-                </div>
+            if (setEvents) {
+              const calEvt = {
+                id: "evt-task-" + Date.now(),
+                title: `[Nhiệm vụ ${selectedCase ? `Hồ sơ ${selectedCaseCode}` : "họp chung"}] ${newTaskTitle}`,
+                date: new Date().toISOString().split("T")[0],
+                startDate: new Date().toISOString().split("T")[0],
+                start: "09:00",
+                startTime: "09:00",
+                end: "10:30",
+                endTime: "10:30",
+                type: "Nhiệm vụ tố tụng",
+                location: "Văn phòng / Hệ thống Quản lý Vụ án",
+                priority: "Cao",
+                allDay: false,
+                reminder: "15_min",
+                notes: `Công việc giao từ phiên họp ${selectedCase ? `Hồ sơ ${selectedCaseCode} (Mã hệ thống ${selectedSystemId})` : selectedDossierId ? `với tham chiếu chưa xác minh "${selectedDossierId}"` : "chung"}. Khách hàng: ${clientName}. Người phụ trách: ${newTaskAssignee}.`,
+                dossierId: selectedSystemId,
+                caseCode: selectedCase && canonicalSelectedCaseCode !== "—" ? canonicalSelectedCaseCode : "",
+                dossierReference: selectedCase ? "" : selectedDossierId,
+                clientName,
+                color: "emerald"
+              };
+              setEvents((prev) => [...prev, calEvt]);
+            }
 
-                <div>
-                  <label className="block text-slate-400 mb-1 font-medium">Người chịu trách nhiệm</label>
-                  <select
-                    value={newTaskAssignee}
-                    onChange={(e) => setNewTaskAssignee(e.target.value)}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-200"
-                  >
-                    <option value="Luật sư Nguyễn Văn A">Luật sư Nguyễn Văn A</option>
-                    <option value="Luật sư Lê Hoàn">Luật sư Lê Hoàn</option>
-                    <option value="Trợ lý pháp lý Mai">Trợ lý pháp lý Mai</option>
-                  </select>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddTaskModal(false)}
-                    className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-medium cursor-pointer"
-                  >
-                    Hủy
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (newTaskTitle.trim()) {
-                        const newT = {
-                          id: Date.now(),
-                          title: newTaskTitle,
-                          due: "28/07/2026",
-                          assignee: newTaskAssignee,
-                          done: false
-                        };
-                        setMeetingTasks((prev) => [newT, ...prev]);
-
-                        // Sync to System Calendar events
-                        if (setEvents) {
-                          const calEvt = {
-                            id: "evt-task-" + Date.now(),
-                            title: `[Nhiệm vụ ${selectedCase ? `Hồ sơ ${selectedCaseCode}` : "họp chung"}] ${newTaskTitle}`,
-                            date: new Date().toISOString().split("T")[0],
-                            startDate: new Date().toISOString().split("T")[0],
-                            start: "09:00",
-                            startTime: "09:00",
-                            end: "10:30",
-                            endTime: "10:30",
-                            type: "Nhiệm vụ tố tụng",
-                            location: "Văn phòng / Hệ thống Quản lý Vụ án",
-                            priority: "Cao",
-                            allDay: false,
-                            reminder: "15_min",
-                            notes: `Công việc giao từ phiên họp ${selectedCase ? `Hồ sơ ${selectedCaseCode} (Mã hệ thống ${selectedSystemId})` : selectedDossierId ? `với tham chiếu chưa xác minh "${selectedDossierId}"` : "chung"}. Khách hàng: ${clientName}. Người phụ trách: ${newTaskAssignee}.`,
-                            dossierId: selectedSystemId,
-                            caseCode: selectedCase && canonicalSelectedCaseCode !== "—" ? canonicalSelectedCaseCode : "",
-                            dossierReference: selectedCase ? "" : selectedDossierId,
-                            clientName: clientName,
-                            color: "emerald"
-                          };
-                          setEvents((prev) => [...prev, calEvt]);
-                        }
-
-                        // Sync to consultation_appointments in localStorage
-                        const existingAppts = localStorage.getItem("consultation_appointments");
-                        let apptList = [];
-                        try { apptList = existingAppts ? JSON.parse(existingAppts) : []; } catch (e) { apptList = []; }
-                        const newApptItem = {
-                          id: `appt-task-${Date.now()}`,
-                          dossierId: selectedSystemId,
-                          caseCode: selectedCase && canonicalSelectedCaseCode !== "—" ? canonicalSelectedCaseCode : "",
-                          dossierReference: selectedCase ? "" : selectedDossierId,
-                          clientName: clientName,
-                          phone: "0903123456",
-                          category: "Lịch làm việc / Nhiệm vụ vụ án",
-                          dateTime: "2026-07-28 09:00",
-                          assignedStaff: newTaskAssignee,
-                          type: "direct" as const,
-                          notes: `[Tự động tạo từ phiên họp] Task: ${newTaskTitle}`,
-                          status: "pending" as const
-                        };
-                        localStorage.setItem("consultation_appointments", JSON.stringify([newApptItem, ...apptList]));
-                        window.dispatchEvent(new Event('storage'));
-
-                        setNewTaskTitle("");
-                        setShowAddTaskModal(false);
-                        showToast(selectedCase
-                          ? `⚡ Đã ghi nhận công việc cho Hồ sơ ${selectedCaseCode} · Mã hệ thống ${selectedSystemId}.`
-                          : "Đã ghi nhận công việc; chưa liên kết với hồ sơ đã xác minh.");
-                      }
-                    }}
-                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl shadow cursor-pointer"
-                  >
-                    Lưu Task & Đồng Bộ Lịch
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+            const existingAppts = localStorage.getItem("consultation_appointments");
+            let apptList: any[] = [];
+            try { apptList = existingAppts ? JSON.parse(existingAppts) : []; } catch { apptList = []; }
+            const newApptItem = {
+              id: `appt-task-${Date.now()}`,
+              dossierId: selectedSystemId,
+              caseCode: selectedCase && canonicalSelectedCaseCode !== "—" ? canonicalSelectedCaseCode : "",
+              dossierReference: selectedCase ? "" : selectedDossierId,
+              clientName,
+              phone: "0903123456",
+              category: "Lịch làm việc / Nhiệm vụ vụ án",
+              dateTime: "2026-07-28 09:00",
+              assignedStaff: newTaskAssignee,
+              type: "direct" as const,
+              notes: `[Tự động tạo từ phiên họp] Task: ${newTaskTitle}`,
+              status: "pending" as const
+            };
+            localStorage.setItem("consultation_appointments", JSON.stringify([newApptItem, ...apptList]));
+            window.dispatchEvent(new Event('storage'));
+            setNewTaskTitle("");
+            setShowAddTaskModal(false);
+            showToast(selectedCase
+              ? `⚡ Đã ghi nhận công việc cho Hồ sơ ${selectedCaseCode} · Mã hệ thống ${selectedSystemId}.`
+              : "Đã ghi nhận công việc; chưa liên kết với hồ sơ đã xác minh.");
+          }}
+        />
       </div>
     </div>
   );

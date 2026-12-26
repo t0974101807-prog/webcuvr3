@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import About from './components/About';
@@ -17,6 +17,8 @@ import ContactTeaser from './components/ContactTeaser';
 import BottomLeftContacts from './components/BottomLeftContacts';
 import { useApp } from './context/AppContext';
 import { canAccessClientPortal, isExternalAccount, isInternalManagementAccount } from './utils/accountType';
+import { BRAND_GOLD_COLORS, normalizeBrandGoldAssignments } from './utils/brandIdentity';
+import { getMappedPathId, getPathSegment } from './utils/routes';
 
 // Load authenticated workspaces only when their route is opened.
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
@@ -28,7 +30,8 @@ const ServicesPage = lazy(() => import('./components/ServicesPage'));
 const ToolsPage = lazy(() => import('./components/ToolsPage'));
 const Recruitment = lazy(() => import('./components/Recruitment'));
 const Contact = lazy(() => import('./components/Contact'));
-const CompanyCulturePage = lazy(() => import('./components/CompanyCulturePage'));
+const CompanyCulturePage = lazy(() => import('./components/CompanyCulturePage')); 
+const PrivacyPolicyPage = lazy(() => import('./components/PrivacyPolicyPage'));
 const QRProfileViewer = lazy(() => import('./components/QRProfileViewer'));
 const GlobalAIAssistant = lazy(() => import('./components/GlobalAIAssistant'));
 const VideoMeetingModal = lazy(() => import('./components/VideoMeetingModal').then(module => ({ default: module.VideoMeetingModal })));
@@ -58,6 +61,13 @@ function App() {
   const [view, setView] = useState('landing');
   const [qrId, setQrId] = useState('');
   const [meetingInvite, setMeetingInvite] = useState<{ roomName: string; inviteToken: string } | null>(null);
+  const initialRouteResolved = useRef(false);
+  const [themePreferenceUserId, setThemePreferenceUserId] = useState<string | null>(null);
+  const themePreferenceUserIdRef = useRef<string | null>(null);
+  const themePreferenceReadyRef = useRef(false);
+  const applyingThemePreferenceRef = useRef(false);
+  const savedThemeModeRef = useRef<'light' | 'dark'>('light');
+  const themeSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const navigate = (nextView: string, path: string) => {
     setView(nextView);
@@ -108,29 +118,31 @@ function App() {
         const inviteToken = params.get('invite') || '';
         setMeetingInvite(roomName && inviteToken ? { roomName, inviteToken } : null);
         setView('meeting');
-      } else if (path.startsWith('/cms') || path.startsWith('/quan-tri-noi-dung') || path.startsWith('/admin')) {
+      } else if (path === '/cms' || path.startsWith('/cms/') || path.startsWith('/quan-tri-noi-dung') || path.startsWith('/admin')) {
         if (path.startsWith('/admin')) {
           window.history.replaceState({}, '', '/cms');
         }
         setView('admin');
-      } else if (path.startsWith('/erp')) {
+      } else if (path === '/erp' || path.startsWith('/erp/')) {
         setView('erp');
-      } else if (path.startsWith('/client-portal')) {
+      } else if (path === '/client-portal' || path.startsWith('/client-portal/')) {
         setView('client_portal');
-      } else if (path === '/gioi-thieu') {
+      } else if (path === '/gioi-thieu' || path.startsWith('/gioi-thieu/')) {
         setView('gioi_thieu');
-      } else if (path === '/linh-vuc-hoat-dong') {
+      } else if (path === '/linh-vuc-hoat-dong' || path.startsWith('/linh-vuc-hoat-dong/')) {
         setView('linh_vuc_hoat_dong');
-      } else if (path === '/dich-vu') {
+      } else if (path === '/dich-vu' || path.startsWith('/dich-vu/')) {
         setView('dich_vu');
-      } else if (path === '/cong-cu') {
+      } else if (path === '/cong-cu' || path.startsWith('/cong-cu/')) {
         setView('cong_cu');
-      } else if (path === '/tuyen-dung') {
+      } else if (path === '/tuyen-dung' || path.startsWith('/tuyen-dung/')) {
         setView('tuyen_dung');
-      } else if (path === '/lien-he') {
+      } else if (path === '/lien-he' || path.startsWith('/lien-he/')) {
         setView('lien_he');
-      } else if (path === '/van-hoa-doanh-nghiep') {
+      } else if (path === '/van-hoa-doanh-nghiep' || path.startsWith('/van-hoa-doanh-nghiep/')) {
         setView('company_culture');
+      } else if (path === '/chinh-sach-bao-mat') {
+        setView('privacy_policy');
       } else {
         setView('landing');
       }
@@ -139,6 +151,138 @@ function App() {
     handleRoute();
     window.addEventListener('popstate', handleRoute);
     return () => window.removeEventListener('popstate', handleRoute);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const applyBrandTheme = async () => {
+      try {
+        const response = await fetchApi("/api/system/brand-theme");
+        const result = await response.json();
+        if (!response.ok || !result?.success || !result?.data) {
+          throw new Error(result?.error || "Could not load brand theme.");
+        }
+        if (!active) return;
+        const assignments = normalizeBrandGoldAssignments(result.data.goldAssignments);
+        const root = document.documentElement;
+        root.style.setProperty("--brand-gold-website", BRAND_GOLD_COLORS[assignments.website].hex);
+        root.style.setProperty("--brand-gold-application", BRAND_GOLD_COLORS[assignments.application].hex);
+        root.style.setProperty("--brand-gold-collateral", BRAND_GOLD_COLORS[assignments.collateral].hex);
+        root.style.setProperty("--brand-status-gold", BRAND_GOLD_COLORS[assignments.status].hex);
+      } catch (error) {
+        if (active) console.error("Unable to apply saved brand colors:", error);
+      }
+    };
+
+    void applyBrandTheme();
+    window.addEventListener("brand-identity-updated", applyBrandTheme);
+    return () => {
+      active = false;
+      window.removeEventListener("brand-identity-updated", applyBrandTheme);
+    };
+  }, []);
+
+  useEffect(() => {
+    const userId = effectiveUser?.id;
+    if (userId === undefined || userId === null || userId === '') {
+      themePreferenceUserIdRef.current = null;
+      themePreferenceReadyRef.current = false;
+      setThemePreferenceUserId(null);
+      return;
+    }
+
+    const userIdKey = String(userId);
+    let active = true;
+    themePreferenceUserIdRef.current = userIdKey;
+    themePreferenceReadyRef.current = false;
+    setThemePreferenceUserId(null);
+
+    const loadThemePreference = async () => {
+      try {
+        const response = await fetchApi('/api/system/preferences/theme');
+        const result = await response.json();
+        const themeMode = result?.data?.themeMode === 'dark'
+          ? 'dark'
+          : result?.data?.themeMode === 'light'
+            ? 'light'
+            : null;
+        if (!response.ok || !result?.success || !themeMode) {
+          throw new Error(result?.error || 'Could not load the account theme preference.');
+        }
+        if (!active) return;
+
+        applyingThemePreferenceRef.current = true;
+        savedThemeModeRef.current = themeMode;
+        document.documentElement.classList.toggle('dark', themeMode === 'dark');
+        try {
+          localStorage.setItem('lawfirm_theme_mode', themeMode);
+          localStorage.setItem('theme', themeMode);
+        } catch (error) {
+          console.warn('Could not cache the account theme preference locally:', error);
+        }
+        themePreferenceReadyRef.current = true;
+        window.dispatchEvent(new CustomEvent('global-theme-changed', {
+          detail: { isDarkMode: themeMode === 'dark' },
+        }));
+      } catch (error) {
+        if (!active) return;
+        console.error('Unable to load account theme preference; keeping the local theme:', error);
+        savedThemeModeRef.current = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+        themePreferenceReadyRef.current = true;
+      } finally {
+        applyingThemePreferenceRef.current = false;
+        if (active) {
+          themePreferenceReadyRef.current = true;
+          setThemePreferenceUserId(userIdKey);
+        }
+      }
+    };
+
+    void loadThemePreference();
+    return () => {
+      active = false;
+      if (themePreferenceUserIdRef.current === userIdKey) {
+        themePreferenceReadyRef.current = false;
+      }
+    };
+  }, [effectiveUser?.id]);
+
+  useEffect(() => {
+    const handleThemeChange = (event: Event) => {
+      const { isDarkMode } = (event as CustomEvent<{ isDarkMode?: boolean }>).detail || {};
+      const userId = themePreferenceUserIdRef.current;
+      if (
+        typeof isDarkMode !== 'boolean'
+        || !userId
+        || !themePreferenceReadyRef.current
+        || applyingThemePreferenceRef.current
+      ) return;
+
+      const themeMode = isDarkMode ? 'dark' : 'light';
+      if (savedThemeModeRef.current === themeMode) return;
+      savedThemeModeRef.current = themeMode;
+
+      themeSaveQueueRef.current = themeSaveQueueRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (themePreferenceUserIdRef.current !== userId) return;
+          const response = await fetchApi('/api/system/preferences/theme', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ themeMode }),
+          });
+          const result = await response.json();
+          if (!response.ok || !result?.success || result?.data?.themeMode !== themeMode) {
+            throw new Error(result?.error || 'Could not save the account theme preference.');
+          }
+        })
+        .catch(error => {
+          console.error('Unable to save account theme preference:', error);
+        });
+    };
+
+    window.addEventListener('global-theme-changed', handleThemeChange);
+    return () => window.removeEventListener('global-theme-changed', handleThemeChange);
   }, []);
 
   const handleLoginSuccess = (u: any) => {
@@ -187,7 +331,24 @@ function App() {
     }
   }, [effectiveUser, isAdminRole, isExternalUser, isLoading, view]);
 
+  useEffect(() => {
+    if (initialRouteResolved.current || isLoading) return;
+    initialRouteResolved.current = true;
+    if (!effectiveUser || window.location.pathname !== '/') return;
+
+    if (isExternalUser) {
+      navigate('client_portal', '/client-portal');
+    } else if (isAdminRole) {
+      navigate('admin', '/cms');
+    } else {
+      navigate('erp', '/erp');
+    }
+  }, [effectiveUser, isAdminRole, isExternalUser, isLoading]);
+
   if (isLoading) {
+    return <LoadingSpinner />;
+  }
+  if (effectiveUser && themePreferenceUserId !== String(effectiveUser.id)) {
     return <LoadingSpinner />;
   }
 
@@ -225,7 +386,7 @@ function App() {
       return (
         <div className="flex items-center justify-center h-screen bg-slate-50 flex-col gap-4">
           <p className="text-gray-600 font-medium tracking-wide">Bạn cần đăng nhập để truy cập quản trị.</p>
-          <button onClick={() => setShowLogin(true)} className="bg-blue-600 text-white px-6 py-2.5 rounded-lg hover:bg-blue-700 transition">Đăng nhập ngay</button>
+          <button onClick={() => setShowLogin(true)} className="bg-[var(--color-primary)] text-white px-6 py-2.5 rounded-lg hover:bg-[var(--color-primary-light)] transition">Đăng nhập ngay</button>
           {showLogin && (
              <LoginModal isOpen={true} onClose={() => setShowLogin(false)} onLoginSuccess={handleLoginSuccess} />
           )}
@@ -234,13 +395,34 @@ function App() {
     }
     if (!isAdminRole) return <LoadingSpinner />;
     return (
+      <div className="gold-zone-app workspace-shell">
       <ErrorBoundary>
         <Suspense fallback={<LoadingSpinner />}>
           <AdminDashboard
             user={effectiveUser}
             onUpdateUser={setCurrentUser}
             onBack={() => navigate('landing', '/')}
-            initialTab={new URLSearchParams(window.location.search).get('tab') === 'users' ? 'users' : undefined}
+            initialTab={getMappedPathId(window.location.pathname, {
+              'tong-quan': 'dashboard_overview',
+              'thong-ke': 'stats',
+              'tin-nhan': 'messages',
+              'tin-tuc-su-kien': 'news',
+              'linh-vuc-hoat-dong': 'services',
+              'dich-vu': 'legal_services',
+              'doi-ngu': 'team',
+              'tuyen-dung': 'recruitment',
+              'cong-cu': 'tools',
+              'quan-ly-danh-gia': 'clients',
+              'nguoi-dung': 'users',
+              'van-phong': 'offices',
+              'phien-ban': 'releases',
+              'ban-quyen': 'licenses',
+              'cms-logo': 'contacts',
+              'thuong-hieu': 'brand',
+              'van-hoa-doanh-nghiep': 'company_culture',
+              'cai-dat': 'settings',
+              'thong-tin-ca-nhan': 'profile',
+            }, new URLSearchParams(window.location.search).get('tab') === 'users' ? 'users' : 'dashboard_overview') as any}
           />
         </Suspense>
         <Suspense fallback={null}>
@@ -248,6 +430,7 @@ function App() {
         </Suspense>
         {passwordChangeDialog}
       </ErrorBoundary>
+      </div>
     );
   }
 
@@ -256,7 +439,7 @@ function App() {
        return (
         <div className="flex items-center justify-center h-screen bg-slate-50 flex-col gap-4">
           <p className="text-gray-600 font-medium tracking-wide">Vui lòng đăng nhập vào không gian làm việc.</p>
-          <button onClick={() => setShowLogin(true)} className="bg-blue-600 text-white px-6 py-2.5 rounded-lg hover:bg-blue-700 transition">Đăng nhập</button>
+          <button onClick={() => setShowLogin(true)} className="bg-[var(--color-primary)] text-white px-6 py-2.5 rounded-lg hover:bg-[var(--color-primary-light)] transition">Đăng nhập</button>
           {showLogin && (
              <LoginModal isOpen={true} onClose={() => setShowLogin(false)} onLoginSuccess={handleLoginSuccess} />
           )}
@@ -265,6 +448,7 @@ function App() {
     }
     if (isExternalUser) return <LoadingSpinner />;
     return (
+      <div className="gold-zone-app workspace-shell">
       <ErrorBoundary>
         <Suspense fallback={<LoadingSpinner />}>
           <ERP
@@ -280,6 +464,7 @@ function App() {
         </Suspense>
         {passwordChangeDialog}
       </ErrorBoundary>
+      </div>
     );
   }
 
@@ -305,7 +490,7 @@ function App() {
               setView(isAdminUser(effectiveUser) ? 'admin' : 'erp');
               window.history.pushState({}, '', isAdminUser(effectiveUser) ? '/cms' : '/erp');
             }}
-            className="bg-blue-600 text-white px-6 py-2.5 rounded-lg hover:bg-blue-700 transition"
+            className="bg-[var(--color-primary)] text-white px-6 py-2.5 rounded-lg hover:bg-[var(--color-primary-light)] transition"
           >
             {isAdminUser(effectiveUser) ? 'Chuyển đến Quản trị' : 'Chuyển đến không gian làm việc'}
           </button>
@@ -314,6 +499,7 @@ function App() {
     }
 
     return (
+      <div className="gold-zone-app workspace-shell">
       <ErrorBoundary>
         <Suspense fallback={<LoadingSpinner />}>
           <ClientPortal
@@ -327,6 +513,7 @@ function App() {
         <BottomLeftContacts />
         {passwordChangeDialog}
       </ErrorBoundary>
+      </div>
     );
   }
 
@@ -334,7 +521,7 @@ function App() {
 
   return (
     <ErrorBoundary>
-      <div className="font-sans antialiased text-gray-900 bg-white min-h-screen">
+      <div className="gold-zone-website font-sans antialiased min-h-screen overflow-x-clip">
         <Navbar 
           isLoggedIn={!!currentUser}
           user={currentUser}
@@ -346,7 +533,7 @@ function App() {
           onChangePasswordClick={() => setShowChangePassword(true)}
           isLanding={view === 'landing'}
         />
-        <main className={view === 'landing' ? '' : 'pt-20 lg:pt-28 bg-[#FAF9F6]'}>
+        <main className={view === 'landing' ? 'bg-[#FAF9F6] dark:bg-[#0A0E17] transition-colors duration-300' : 'pt-20 lg:pt-28 bg-[#FAF9F6] dark:bg-[#0A0E17] transition-colors duration-300'}>
           {view === 'landing' && (
             <>
               <div id="hero"><Hero /></div>
@@ -367,6 +554,7 @@ function App() {
           {view === 'tuyen_dung' && <Suspense fallback={<LoadingSpinner />}><Recruitment /></Suspense>}
           {view === 'lien_he' && <Suspense fallback={<LoadingSpinner />}><Contact /></Suspense>}
           {view === 'company_culture' && <Suspense fallback={<LoadingSpinner />}><CompanyCulturePage /></Suspense>}
+          {view === 'privacy_policy' && <Suspense fallback={<LoadingSpinner />}><PrivacyPolicyPage onBack={() => navigate('landing', '/')} /></Suspense>}
         </main>
         <Footer />
         {shouldShowGlobalAi && (

@@ -233,8 +233,8 @@ export default function DashboardWidget() {
                       <stop offset="95%" stopColor="#2563eb" stopOpacity={0}/>
                     </linearGradient>
                     <linearGradient id="colorResponse" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#d97706" stopOpacity={0.2}/>
-                      <stop offset="95%" stopColor="#d97706" stopOpacity={0}/>
+                      <stop offset="5%" stopColor="#D7B247" stopOpacity={0.2}/>
+                      <stop offset="95%" stopColor="#D7B247" stopOpacity={0}/>
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
@@ -244,7 +244,7 @@ export default function DashboardWidget() {
                     contentStyle={{ fontSize: '12px', borderRadius: '8px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }} 
                   />
                   <Area type="monotone" dataKey="accesses" name="Tài liệu" stroke="#2563eb" strokeWidth={2} fillOpacity={1} fill="url(#colorAccess)" />
-                  <Area type="monotone" dataKey="responses" name="Tin nhắn" stroke="#d97706" strokeWidth={2} fillOpacity={1} fill="url(#colorResponse)" />
+                  <Area type="monotone" dataKey="responses" name="Tin nhắn" stroke="#D7B247" strokeWidth={2} fillOpacity={1} fill="url(#colorResponse)" />
                 </AreaChart>
               </ResponsiveContainer>
             )}

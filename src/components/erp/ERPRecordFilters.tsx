@@ -43,7 +43,7 @@ export default function ERPRecordFilters({
       <select
         value={selectedAssignee}
         onChange={(e) => setSelectedAssignee(e.target.value)}
-        className="px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] max-w-[150px] truncate"
+        className="h-10 max-w-[150px] truncate rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
       >
         <option value="">
           {language === "vi" ? "Người phụ trách" : "Assignee"}
@@ -58,7 +58,7 @@ export default function ERPRecordFilters({
       <select
         value={selectedBranch}
         onChange={(e) => setSelectedBranch(e.target.value)}
-        className="px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+        className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
       >
         <option value="">{t.selectBranch}</option>
         {dynamicBranchOptions.map((b) => (
@@ -71,7 +71,7 @@ export default function ERPRecordFilters({
       <select
         value={selectedStatus}
         onChange={(e) => setSelectedStatus(e.target.value)}
-        className="px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] max-w-[150px] truncate"
+        className="h-10 max-w-[150px] truncate rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
       >
         <option value="">
           {language === "vi" ? "Trạng thái" : "Status"}
@@ -86,7 +86,7 @@ export default function ERPRecordFilters({
       <select
         value={selectedPriority}
         onChange={(e) => setSelectedPriority(e.target.value)}
-        className="px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)] max-w-[150px] truncate"
+        className="h-10 max-w-[150px] truncate rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
       >
         <option value="">
           {language === "vi" ? "Mức độ" : "Priority"}
@@ -101,7 +101,7 @@ export default function ERPRecordFilters({
       <select
         value={selectedCategory}
         onChange={(e) => setSelectedCategory(e.target.value)}
-        className="px-4 py-2 border border-gray-200 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+        className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
       >
         <option value="">{t.selectCategory}</option>
         {globalRecordTypes && globalRecordTypes.length > 0 ? (

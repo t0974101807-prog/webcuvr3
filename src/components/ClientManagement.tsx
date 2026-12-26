@@ -3,7 +3,7 @@ import { Users, Activity, DollarSign, Search, User, UserCheck, Trash2, ExternalL
 import { fetchApi } from '../utils/api';
 import { buildClientRows } from '../utils/clientManagement';
 import { getCanonicalCaseCode } from '../utils/formatCaseCode';
-import { io } from 'socket.io-client';
+import { io } from '../utils/socket-client';
 import { useContactSettings } from '../hooks/useContactSettings';
 import { useFullscreen } from '../hooks/useFullscreen';
 
@@ -338,7 +338,7 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
 
         {/* KPI Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-gradient-to-r from-blue-500 via-sky-500 to-blue-600 bg-[length:200%_200%] animate-gradient shadow-md rounded-xl p-4 border border-blue-400 relative overflow-hidden group">
+          <div className="client-management-stat-card client-management-stat-card--clients bg-[length:200%_200%] animate-gradient shadow-md rounded-xl p-4 border border-blue-400 relative overflow-hidden group">
               <div className="absolute -right-2 -top-2 opacity-[0.15] group-hover:scale-110 transition-transform duration-500">
                   <Users size={80} className="text-white" />
               </div>
@@ -347,7 +347,7 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
               </div>
               <div className="text-3xl font-bold text-white drop-shadow-md relative z-10">{overview.clients}</div>
           </div>
-          <div className="bg-gradient-to-r from-emerald-500 via-teal-500 to-green-600 bg-[length:200%_200%] animate-gradient shadow-md rounded-xl p-4 border border-emerald-400 relative overflow-hidden group">
+          <div className="client-management-stat-card client-management-stat-card--active bg-[length:200%_200%] animate-gradient shadow-md rounded-xl p-4 border border-emerald-400 relative overflow-hidden group">
               <div className="absolute -right-2 -top-2 opacity-[0.15] group-hover:scale-110 transition-transform duration-500">
                   <Activity size={80} className="text-white" />
               </div>
@@ -356,7 +356,7 @@ export default function ClientManagement({ language = "vi", onBack, isEmbedded =
               </div>
               <div className="text-3xl font-bold text-white drop-shadow-md relative z-10">{overview.active}</div>
           </div>
-          <div className="bg-gradient-to-r from-orange-400 via-amber-500 to-orange-500 bg-[length:200%_200%] animate-gradient shadow-md rounded-xl p-4 border border-orange-400 relative overflow-hidden group">
+          <div className="client-management-stat-card client-management-stat-card--online bg-[length:200%_200%] animate-gradient shadow-md rounded-xl p-4 border border-teal-700 relative overflow-hidden group">
               <div className="absolute -right-2 -top-2 opacity-[0.15] group-hover:scale-110 transition-transform duration-500">
                   <UserCheck size={80} className="text-white" />
               </div>

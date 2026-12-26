@@ -10,6 +10,7 @@ import { qrEngine } from "./payment.qr";
 import { SystemDataAccess } from "../../system/data-access/SystemDataAccess";
 import db from "../../db/database";
 import { formatCaseCode, getCanonicalCaseCode } from "../../utils/formatCaseCode";
+import { isPaymentSimulationEnabled } from "./payment.simulation";
 
 export class PaymentController {
   /**
@@ -135,8 +136,12 @@ export class PaymentController {
    */
   public async simulateTransfer(req: Request, res: Response) {
     try {
-      if (process.env.NODE_ENV === "production") {
-        return res.status(404).json({ success: false, error: "Simulation transfers are disabled in production." });
+      if (!isPaymentSimulationEnabled()) {
+        return res.status(403).json({
+          success: false,
+          isSimulation: true,
+          error: "Mô phỏng thanh toán chưa được bật. Cần PAYMENT_SIMULATION=true ngoài production."
+        });
       }
       const { paymentRef, amount, accountNumber, bankCode } = req.body;
       if (!paymentRef) return res.status(400).json({ success: false, error: "Thiếu paymentRef" });
@@ -165,6 +170,7 @@ export class PaymentController {
         message: reconResult.message,
         paymentRef: reconResult.paymentRef,
         receiptCode: reconResult.receiptCode,
+        isSimulation: true,
         schedule: paymentRepository.findScheduleByRef(paymentRef)
       });
     } catch (err: any) {

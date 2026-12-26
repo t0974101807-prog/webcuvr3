@@ -51,7 +51,9 @@ export interface ShutdownState {
 
 export class MemoryMonitor {
   private static intervalId: NodeJS.Timeout | null = null;
-  private static logDir = path.join(process.cwd(), "logs", "runtime");
+  private static logDir = path.resolve(
+    process.env.MEMORY_LOG_DIR?.trim() || path.join(process.cwd(), "logs", "runtime"),
+  );
   private static stateFilePath = path.join(MemoryMonitor.logDir, "memory-state.json");
   private static shutdownMarkerPath = path.join(MemoryMonitor.logDir, "shutdown-marker.json");
 

@@ -5,7 +5,7 @@ export default function Footer() {
   const { settings } = useContactSettings();
 
   return (
-    <footer className="bg-[#071521] text-white pt-20 pb-10 border-t border-[#143244]">
+    <footer className="bg-[#0D1117] text-white pt-20 pb-10 border-t border-[#29313A] dark:bg-[#0D1117]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-12 mb-12">
           {/* Brand */}
@@ -20,7 +20,7 @@ export default function Footer() {
                 />
               )}
               <span className="font-serif text-2xl font-bold tracking-wider block text-white">
-                CÔNG TY LUẬT TNHH <span className="text-[var(--color-accent)]">ÁNH DƯƠNG</span>
+                CÔNG TY LUẬT TNHH <span className="text-[var(--color-accent)] dark:text-[#F2D27A]">ÁNH DƯƠNG</span>
               </span>
             </a>
             <p className="text-white/60 text-sm leading-relaxed mb-6">
@@ -62,7 +62,7 @@ export default function Footer() {
 
           {/* Quick Links */}
           <div>
-            <h4 className="font-serif font-bold text-lg mb-6 text-[var(--color-accent)]">Liên kết nhanh</h4>
+            <h4 className="font-serif font-bold text-lg mb-6 text-[var(--color-accent)] dark:text-[#F2D27A]">Liên kết nhanh</h4>
             <ul className="space-y-3 text-sm text-white/70">
               <li><a href="#" className="hover:text-white transition-colors">Trang chủ</a></li>
               <li><a href="#" className="hover:text-white transition-colors">Giới thiệu</a></li>
@@ -75,7 +75,7 @@ export default function Footer() {
 
           {/* Services */}
           <div>
-            <h4 className="font-serif font-bold text-lg mb-6 text-[var(--color-accent)]">Dịch vụ</h4>
+            <h4 className="font-serif font-bold text-lg mb-6 text-[var(--color-accent)] dark:text-[#F2D27A]">Dịch vụ</h4>
             <ul className="space-y-3 text-sm text-white/70">
               <li><a href="#" className="hover:text-white transition-colors">Tư vấn Doanh nghiệp</a></li>
               <li><a href="#" className="hover:text-white transition-colors">Bất động sản</a></li>
@@ -87,7 +87,7 @@ export default function Footer() {
 
           {/* Newsletter */}
           <div>
-            <h4 className="font-serif font-bold text-lg mb-6 text-[var(--color-accent)]">Đăng ký nhận tin</h4>
+            <h4 className="font-serif font-bold text-lg mb-6 text-[var(--color-accent)] dark:text-[#F2D27A]">Đăng ký nhận tin</h4>
             <p className="text-white/60 text-sm mb-4">Nhận thông tin pháp lý mới nhất từ chúng tôi.</p>
             <form className="flex flex-col gap-3">
               <input
@@ -106,7 +106,7 @@ export default function Footer() {
           <p>&copy; 2024 Ánh Dương Law. All rights reserved.</p>
           <div className="flex space-x-6">
             <a href="#" className="hover:text-white transition-colors">Điều khoản sử dụng</a>
-            <a href="#" className="hover:text-white transition-colors">Chính sách bảo mật</a>
+            <a href="https://anhduonglaw.vn/chinh-sach-bao-mat" target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors">Chính sách bảo mật</a>
           </div>
         </div>
       </div>

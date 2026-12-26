@@ -10,6 +10,7 @@ import { createPersonTrackingRouter } from "./personTracking.routes";
 import { mqttTransport, MqttTransportError } from "./mqttTransport";
 import { requireInternalAccountAccess, requireInternalRoleAccess, requireAuditLogAccess } from "../cases/auditLogAccess";
 import { requireSystemMonitorAccess } from "../system/systemAccess";
+import { config } from "../../config/env";
 
 const router = Router();
 
@@ -727,6 +728,14 @@ router.post("/devices/:id/action", requireRoles("admin", "director", "controller
 });
 
 // ================= MCP SERVER API ENDPOINTS =================
+
+router.get("/simulation-status", requireInternalRoleAccess("admin", "director"), (_req: Request, res: Response) => {
+  res.json({
+    success: true,
+    enabled: config.APP_MODE === "simulation",
+    appMode: config.APP_MODE,
+  });
+});
 
 // 15. List all available MCP Tools
 router.get("/mcp/tools", requireInternalAccountAccess, (req: Request, res: Response) => {

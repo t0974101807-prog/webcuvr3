@@ -336,15 +336,15 @@ export default function CMSControlCenter({ language = "vi" }: CMSControlCenterPr
 
   return (
     <div className="surface-page space-y-6 animate-in fade-in duration-300">
-      <section className="surface-panel surface-border flex flex-col xl:flex-row xl:items-center justify-between gap-4 p-6 rounded-2xl border shadow-xs">
-        <div>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 mb-2">
-            <LayoutDashboard size={12} /> CMS Control Center
+      <section className="surface-panel surface-border flex flex-col xl:flex-row xl:items-center justify-between gap-4 rounded-2xl border p-4 shadow-xs sm:p-6">
+        <div className="min-w-0">
+          <span className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-[#e7f2f1] px-2.5 py-1 text-[10px] font-semibold text-[#01434e] sm:text-xs">
+            <LayoutDashboard size={12} className="text-[var(--color-accent)] dark:text-[#F2D27A]" /> CMS Control Center
           </span>
-          <h2 className="text-2xl font-extrabold text-primary-token tracking-tight">Trung tâm điều hành nội dung</h2>
-          <p className="text-sm text-secondary-token mt-1">Quản lý tin tức, lĩnh vực, dịch vụ, đội ngũ, tuyển dụng và tương tác theo dữ liệu thực tế.</p>
+          <h2 className="break-words text-xl font-extrabold leading-tight text-primary-token tracking-[0] sm:text-2xl">Trung tâm điều hành nội dung</h2>
+          <p className="mt-1 text-xs leading-relaxed text-secondary-token sm:text-sm">Quản lý tin tức, lĩnh vực, dịch vụ, đội ngũ, tuyển dụng và tương tác theo dữ liệu thực tế.</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-3">
           <span className="text-xs font-semibold text-slate-500">Tháng {new Date().getMonth() + 1}/{new Date().getFullYear()}</span>
           <button onClick={loadDashboard} disabled={refreshing} className="surface-raised p-2.5 text-secondary-token hover:brightness-95 disabled:opacity-50 rounded-xl border surface-border" title="Làm mới dữ liệu">
             <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
@@ -374,7 +374,7 @@ export default function CMSControlCenter({ language = "vi" }: CMSControlCenterPr
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           {operationalMetrics.map(({ label, value, note, color, icon: Icon }) => (
-            <div key={label} className="surface-panel surface-border border rounded-2xl p-5 shadow-xs">
+            <div key={label} className="surface-panel surface-border border rounded-2xl p-4 shadow-xs sm:p-5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{label}</span>
                 <Icon size={18} className={color} />

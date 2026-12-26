@@ -1,7 +1,8 @@
 import db from "../../db/database";
-import { mcpToolsRegistry as iotToolsRegistry, executeMcpTool as executeIotTool, checkMcpPermission, logMcpAudit } from "../iot/mcp.server";
-import { AgentMemoryService } from "../ai/memory.service";
-import { consumeMcpConfirmation, issueMcpConfirmation } from "./confirmation";
+import { mcpToolsRegistry as iotToolsRegistry, executeMcpTool as executeIotTool, checkMcpPermission } from "../iot/mcp.server";
+import { logMcpAudit } from "../../application/mcp/audit";
+import { AgentMemoryService } from "../../application/agentMemory/AgentMemoryService";
+import { consumeMcpConfirmation, issueMcpConfirmation } from "../../application/mcp/confirmation";
 import { checkResourceAccess, getAccountType } from "../../middleware/auth";
 import { mapRoleToDb } from "../../utils/role";
 

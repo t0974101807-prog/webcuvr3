@@ -31,11 +31,7 @@ import { Document, Packer, Paragraph, TextRun } from "docx";
 import Markdown from "react-markdown";
 import { api } from "../../components/erp/erpApi";
 import { fetchApi as fetchAuthenticatedApi } from "../../utils/api";
-
-function isProviderReady(provider: any) {
-  return Number(provider.is_active) === 1
-    && (provider.api_key_configured === true || Boolean(String(provider.api_key || "").trim()));
-}
+import { isAiProviderReady } from "../../utils/aiProviderModels";
 
 export default function AIAssistant({ 
   language, 
@@ -487,10 +483,10 @@ export default function AIAssistant({
       rule.response?.toLowerCase().includes(lower)
     );
   });
-  const configuredProviderCount = aiProviders.filter(isProviderReady).length;
+  const configuredProviderCount = aiProviders.filter(isAiProviderReady).length;
 
   return (
-    <div className="flex h-[calc(100vh-8rem)] bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
+    <div id="ai-copilot-workspace" className="flex h-[calc(100vh-8rem)] bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
       {/* Left Sidebar: Ecosystem Status */}
       <div className="w-72 bg-slate-50/90 border-r border-slate-200 p-4 hidden md:flex flex-col">
         <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-200">
@@ -522,7 +518,7 @@ export default function AIAssistant({
                 <span className="font-bold text-xs block truncate">{t.orchestrator || "Điều phối viên AI 24/7"}</span>
                 <span className={`text-[10px] block truncate ${selectedProviderId === "auto" ? "text-indigo-100" : "text-slate-400"}`}>
                   {language === "vi"
-                    ? "Tự chọn provider có khóa; chuyển tiếp nếu provider không hoạt động"
+                    ? "Tự chọn provider sẵn sàng; chuyển tiếp nếu provider không hoạt động"
                     : "Uses configured providers and fails over when one is unavailable"}
                 </span>
               </div>
@@ -539,9 +535,10 @@ export default function AIAssistant({
 
             <div className="space-y-2">
               {aiProviders.map((provider) => {
-                const isReady = isProviderReady(provider);
+                const isReady = isAiProviderReady(provider);
                 const isActive = Number(provider.is_active) === 1;
                 const isSelected = selectedProviderId === Number(provider.id);
+                const isLocalProvider = provider.provider_type === "ollama" || provider.provider_type === "gpt4all";
 
                 return (
                   <div
@@ -561,8 +558,8 @@ export default function AIAssistant({
                         {provider.provider_type === "openai" && <Bot size={14} className={isActive ? "text-emerald-500 shrink-0" : "text-slate-400 shrink-0"} />}
                         {provider.provider_type === "claude" && <Cpu size={14} className={isActive ? "text-amber-500 shrink-0" : "text-slate-400 shrink-0"} />}
                         {provider.provider_type === "deepseek" && <Search size={14} className={isActive ? "text-indigo-500 shrink-0" : "text-slate-400 shrink-0"} />}
-                        {provider.provider_type === "ollama" && <Server size={14} className={isActive ? "text-purple-500 shrink-0" : "text-slate-400 shrink-0"} />}
-                        {provider.provider_type !== "gemini" && provider.provider_type !== "openai" && provider.provider_type !== "claude" && provider.provider_type !== "deepseek" && provider.provider_type !== "ollama" && <Zap size={14} className={isActive ? "text-cyan-500 shrink-0" : "text-slate-400 shrink-0"} />}
+                        {(provider.provider_type === "ollama" || provider.provider_type === "gpt4all") && <Server size={14} className={isActive ? "text-purple-500 shrink-0" : "text-slate-400 shrink-0"} />}
+                        {provider.provider_type !== "gemini" && provider.provider_type !== "openai" && provider.provider_type !== "claude" && provider.provider_type !== "deepseek" && provider.provider_type !== "ollama" && provider.provider_type !== "gpt4all" && <Zap size={14} className={isActive ? "text-cyan-500 shrink-0" : "text-slate-400 shrink-0"} />}
                         
                         <span className="font-bold text-xs truncate">{provider.name}</span>
                       </div>
@@ -573,7 +570,9 @@ export default function AIAssistant({
                           : "bg-slate-200 text-slate-500 border border-slate-300"
                       }`}>
                         {isReady
-                          ? language === "vi" ? "Có khóa · kiểm tra khi gửi" : "Key set · checked on request"
+                          ? isLocalProvider
+                            ? language === "vi" ? "Local · kiểm tra khi gửi" : "Local · checked on request"
+                            : language === "vi" ? "Có khóa · kiểm tra khi gửi" : "Key set · checked on request"
                           : !isActive ? language === "vi" ? "Tắt" : "Disabled" : language === "vi" ? "Thiếu API key" : "Missing API key"}
                       </span>
                     </div>
@@ -699,7 +698,7 @@ export default function AIAssistant({
                   <button
                     type="submit"
                     disabled={isAddingRule}
-                    className="w-full py-2.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white font-semibold rounded-lg hover:from-blue-700 hover:to-indigo-700 transition-all active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-2"
+                    className="w-full py-2.5 bg-[#01434e] hover:bg-[#0d5b66] shadow-md text-white font-semibold rounded-lg transition-all active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-2"
                   >
                     {isAddingRule ? (
                       <RefreshCw className="animate-spin" size={16} />
@@ -715,7 +714,7 @@ export default function AIAssistant({
               <div className="lg:col-span-7 space-y-6">
                 
                 {/* Visual Connected Map Card */}
-                <div className="bg-gradient-to-br from-slate-900 to-indigo-950 text-white p-6 rounded-lg shadow-md border border-slate-800 space-y-4">
+                <div className="bg-gradient-to-r from-[#eff8f7] via-[#eef5ff] to-[#fdf2f8] text-slate-900 p-6 rounded-lg shadow-md border border-[#cfe3e1] space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="font-bold text-lg text-indigo-200 flex items-center gap-2">
                       <ShieldCheck className="text-emerald-400" size={22} />
@@ -953,7 +952,7 @@ export default function AIAssistant({
                         }
                       }}
                       disabled={!originalFile || !revisedFile || isComparing}
-                      className="px-6 py-2.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white font-medium rounded-lg hover:from-blue-700 hover:to-indigo-700 transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                      className="px-6 py-2.5 bg-[#01434e] hover:bg-[#0d5b66] shadow-md text-white font-medium rounded-lg transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                     >
                       {isComparing ? (
                         <RefreshCw size={18} className="animate-spin" />
@@ -1039,7 +1038,7 @@ export default function AIAssistant({
                         );
                         setCompareMode("none");
                       }}
-                      className="px-4 py-2 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white rounded-lg hover:from-blue-700 hover:to-indigo-700 text-sm font-medium whitespace-nowrap flex items-center gap-2 active:scale-95 transition-all"
+                      className="px-4 py-2 bg-[#01434e] hover:bg-[#0d5b66] shadow-md text-white rounded-lg text-sm font-medium whitespace-nowrap flex items-center gap-2 active:scale-95 transition-all"
                     >
                       <Save size={16} />
                       {language === "vi" ? "Lưu vào Hồ sơ" : "Save to Record"}
@@ -1066,7 +1065,7 @@ export default function AIAssistant({
                       className={`flex gap-4 max-w-4xl ${msg.role === "user" ? "ml-auto flex-row-reverse" : ""}`}
                     >
                       <div
-                        className={`w-10 h-10 shrink-0 rounded-lg flex items-center justify-center ${msg.role === "ai" ? "bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white" : "bg-slate-200 text-slate-600"}`}
+                        className={`w-10 h-10 shrink-0 rounded-lg flex items-center justify-center ${msg.role === "ai" ? "bg-[#01434e] shadow-md text-white" : "bg-slate-200 text-slate-600"}`}
                       >
                         {msg.role === "ai" ? (
                           <Shield size={20} />
@@ -1128,7 +1127,7 @@ export default function AIAssistant({
 
                   {isProcessing && (
                     <div className="flex gap-4 max-w-4xl">
-                      <div className="w-10 h-10 shrink-0 rounded-full bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white flex items-center justify-center">
+                      <div className="w-10 h-10 shrink-0 rounded-full bg-[#01434e] shadow-md text-white flex items-center justify-center">
                         <RefreshCw size={20} className="animate-spin" />
                       </div>
                       <div className="flex flex-col gap-2">
@@ -1277,7 +1276,7 @@ export default function AIAssistant({
                           (!chatInput.trim() && uploadedFiles.length === 0) ||
                           isProcessing
                         }
-                        className="h-[56px] w-[56px] shrink-0 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 bg-[length:200%_200%] animate-gradient shadow-md text-white rounded-lg flex items-center justify-center hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all active:scale-95"
+                        className="h-[56px] w-[56px] shrink-0 bg-[#01434e] hover:bg-[#0d5b66] shadow-md text-white rounded-lg flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed transition-all active:scale-95"
                       >
                         <MessageSquare size={24} />
                       </button>

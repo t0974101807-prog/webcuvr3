@@ -252,7 +252,7 @@ export default function ClientTestimonials() {
   ];
 
   return (
-    <section id="testimonials" className="py-20 md:py-28 relative overflow-hidden bg-slate-50 dark:bg-[#0A0E17] transition-colors duration-300">
+    <section id="testimonials" className="py-20 md:py-28 relative overflow-hidden bg-slate-50 dark:bg-[#0A0E17] dark:text-slate-100 transition-colors duration-300">
       {/* Decorative Subtle Background Graphics */}
       <div className="absolute top-0 right-0 w-96 h-96 bg-[var(--color-accent)]/5 rounded-full blur-3xl pointer-events-none -mr-48 -mt-24"></div>
       <div className="absolute bottom-0 left-0 w-96 h-96 bg-[var(--color-primary)]/5 rounded-full blur-3xl pointer-events-none -ml-48 -mb-24"></div>
@@ -267,7 +267,7 @@ export default function ClientTestimonials() {
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true }}
             transition={{ duration: 0.6 }}
-            className="text-[var(--color-accent)] dark:text-[#E5C047] font-semibold uppercase tracking-[0.25em] mb-4 text-xs sm:text-sm font-sans"
+            className="text-[var(--color-accent)] dark:text-[#F2D27A] dark:text-[var(--color-accent)] dark:text-[#F2D27A] font-semibold uppercase tracking-[0.25em] mb-4 text-xs sm:text-sm font-sans"
           >
             ĐỐI TÁC VÀ KHÁCH HÀNG
           </motion.p>
@@ -304,7 +304,7 @@ export default function ClientTestimonials() {
                 className={`px-4 py-2 rounded-full text-xs sm:text-sm font-medium transition-all duration-300 border cursor-pointer whitespace-nowrap ${
                   selectedCategory === cat.value
                     ? 'bg-[var(--color-primary)] border-[var(--color-primary)] text-white shadow-md dark:bg-[var(--color-accent)] dark:border-[var(--color-accent)] dark:text-slate-950'
-                    : 'bg-white dark:bg-[#121824] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-[var(--color-accent)] dark:hover:border-[#E5C047]'
+                    : 'bg-white dark:bg-[#121824] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-[var(--color-accent)] dark:hover:border-[var(--color-accent)]'
                 }`}
               >
                 {cat.label}
@@ -320,7 +320,7 @@ export default function ClientTestimonials() {
                 onClick={() => setViewMode('carousel')}
                 className={`p-1.5 rounded transition-all cursor-pointer ${
                   viewMode === 'carousel'
-                    ? 'bg-slate-100 dark:bg-[#1B2336] text-[var(--color-accent)]'
+                    ? 'bg-slate-100 dark:bg-[#1B2336] text-[var(--color-accent)] dark:text-[#F2D27A]'
                     : 'text-slate-400 hover:text-slate-600'
                 }`}
                 title="Dạng trượt"
@@ -331,7 +331,7 @@ export default function ClientTestimonials() {
                 onClick={() => setViewMode('grid')}
                 className={`p-1.5 rounded transition-all cursor-pointer ${
                   viewMode === 'grid'
-                    ? 'bg-slate-100 dark:bg-[#1B2336] text-[var(--color-accent)]'
+                    ? 'bg-slate-100 dark:bg-[#1B2336] text-[var(--color-accent)] dark:text-[#F2D27A]'
                     : 'text-slate-400 hover:text-slate-600'
                 }`}
                 title="Dạng lưới"
@@ -346,7 +346,7 @@ export default function ClientTestimonials() {
               className="flex items-center gap-2 bg-[var(--color-primary)] text-white px-5 py-2.5 rounded-lg hover:bg-[var(--color-primary-light)] dark:bg-[var(--color-accent)] dark:text-slate-950 dark:hover:bg-[#f2d263] text-xs sm:text-sm font-medium transition-all duration-300 shadow-md cursor-pointer active:scale-95"
             >
               <Plus size={16} />
-              <span>Gửi Đánh Giá</span>
+              <span className="text-white dark:text-slate-950">Gửi Đánh Giá</span>
             </button>
           </div>
         </div>
@@ -359,7 +359,7 @@ export default function ClientTestimonials() {
               <p className="text-slate-500 dark:text-slate-400 text-lg">Chưa có ý kiến đánh giá nào trong danh mục này.</p>
               <button
                 onClick={() => setSelectedCategory('all')}
-                className="mt-4 text-[var(--color-accent)] hover:underline text-sm font-medium"
+                className="mt-4 text-[var(--color-accent)] dark:text-[#F2D27A] hover:underline text-sm font-medium"
               >
                 Xem tất cả
               </button>
@@ -368,7 +368,7 @@ export default function ClientTestimonials() {
             /* Carousel Presentation (Luxurious Single Highlight Frame) */
             <div className="relative max-w-4xl mx-auto py-6">
               {/* Golden quotes decoration */}
-              <div className="absolute top-0 left-0 -translate-x-6 -translate-y-6 opacity-10 text-[var(--color-accent)] dark:text-[#E5C047] pointer-events-none">
+              <div className="absolute top-0 left-0 -translate-x-6 -translate-y-6 opacity-10 text-[var(--color-accent)] dark:text-[#F2D27A] dark:text-[var(--color-accent)] dark:text-[#F2D27A] pointer-events-none">
                 <Quote size={120} strokeWidth={1} />
               </div>
 
@@ -395,7 +395,7 @@ export default function ClientTestimonials() {
                               <Star
                                 key={i}
                                 size={18}
-                                className={i < item.rating ? 'fill-[var(--color-accent)] text-[var(--color-accent)]' : 'text-slate-200 dark:text-slate-800'}
+                                className={i < item.rating ? 'fill-[var(--color-accent)] text-[var(--color-accent)] dark:text-[#F2D27A]' : 'text-slate-200 dark:text-slate-800'}
                               />
                             ))}
                           </div>
@@ -414,7 +414,7 @@ export default function ClientTestimonials() {
                         {/* Customer Metadata Card */}
                         <div className="flex flex-col sm:flex-row items-center gap-4 w-full border-t border-slate-100 dark:border-slate-800 pt-6 md:pt-8 mt-auto">
                           {/* Avatar Circle */}
-                          <div className="w-14 h-14 rounded-full bg-[var(--color-primary)]/10 dark:bg-amber-400/10 flex items-center justify-center text-[var(--color-primary)] dark:text-[#E5C047] border border-slate-100 dark:border-slate-800 shadow-sm shrink-0">
+                          <div className="w-14 h-14 rounded-full bg-[var(--color-primary)]/10 dark:bg-amber-400/10 flex items-center justify-center text-[var(--color-primary)] dark:text-[var(--color-accent)] dark:text-[#F2D27A] border border-slate-100 dark:border-slate-800 shadow-sm shrink-0">
                             {item.company ? <Building size={24} /> : <User size={24} />}
                           </div>
 
@@ -502,7 +502,7 @@ export default function ClientTestimonials() {
                   className="bg-white dark:bg-[#121824] rounded-2xl border border-slate-100 dark:border-slate-800/80 p-6 sm:p-8 shadow-sm hover:shadow-lg transition-all duration-300 flex flex-col justify-between relative group"
                 >
                   {/* Subtle golden quoting marks */}
-                  <div className="absolute top-6 right-6 opacity-5 group-hover:opacity-10 text-[var(--color-accent)] dark:text-[#E5C047] transition-all">
+                  <div className="absolute top-6 right-6 opacity-5 group-hover:opacity-10 text-[var(--color-accent)] dark:text-[#F2D27A] dark:text-[var(--color-accent)] dark:text-[#F2D27A] transition-all">
                     <Quote size={48} />
                   </div>
 
@@ -514,11 +514,11 @@ export default function ClientTestimonials() {
                           <Star
                             key={i}
                             size={14}
-                            className={i < item.rating ? 'fill-[var(--color-accent)] text-[var(--color-accent)]' : 'text-slate-200 dark:text-slate-800'}
+                            className={i < item.rating ? 'fill-[var(--color-accent)] text-[var(--color-accent)] dark:text-[#F2D27A]' : 'text-slate-200 dark:text-slate-800'}
                           />
                         ))}
                       </div>
-                      <span className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-[var(--color-accent)] dark:text-[#E5C047]">
+                      <span className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-[var(--color-accent)] dark:text-[#F2D27A] dark:text-[var(--color-accent)] dark:text-[#F2D27A]">
                         {item.categoryLabel}
                       </span>
                     </div>
@@ -531,7 +531,7 @@ export default function ClientTestimonials() {
 
                   {/* Customer author section */}
                   <div className="border-t border-slate-100 dark:border-slate-800 pt-5 flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-[var(--color-primary)]/10 dark:bg-amber-400/10 flex items-center justify-center text-[var(--color-primary)] dark:text-[#E5C047] text-sm shrink-0">
+                    <div className="w-10 h-10 rounded-full bg-[var(--color-primary)]/10 dark:bg-amber-400/10 flex items-center justify-center text-[var(--color-primary)] dark:text-[var(--color-accent)] dark:text-[#F2D27A] text-sm shrink-0">
                       {item.company ? <Building size={18} /> : <User size={18} />}
                     </div>
                     <div className="overflow-hidden">
@@ -685,7 +685,7 @@ export default function ClientTestimonials() {
                             <Star
                               className={
                                 starValue <= formRating
-                                  ? 'fill-[var(--color-accent)] text-[var(--color-accent)]'
+                                  ? 'fill-[var(--color-accent)] text-[var(--color-accent)] dark:text-[#F2D27A]'
                                   : 'text-slate-200 dark:text-slate-800'
                               }
                               size={28}

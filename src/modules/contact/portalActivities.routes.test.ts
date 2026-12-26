@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
@@ -59,7 +60,7 @@ function activeAuthHeader(user: Record<string, unknown>) {
   const userId = Number(user.id);
   const previousSessionId = activeSessions.get(userId);
   if (previousSessionId) AuthService.releaseLoginSession(userId, previousSessionId);
-  assert.equal(AuthService.claimLoginSession(userId, decoded.sid, Date.now() + 60_000), true);
+  assert.equal(AuthService.claimLoginSession(userId, decoded.sid, testNow() + 60_000), true);
   activeSessions.set(userId, decoded.sid);
   return headers;
 }

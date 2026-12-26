@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { io } from 'socket.io-client';
+import { io } from '../utils/socket-client';
 import { filterNonAdminPersonnel } from '../utils/personnelFilters';
 import { fetchApi } from '../utils/api';
 

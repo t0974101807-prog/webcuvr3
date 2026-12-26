@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { testNow } from "../../testUtils/testClock";
 import { mkdtempSync, rmSync } from "node:fs";
 import { once } from "node:events";
 import { randomBytes } from "node:crypto";
@@ -31,7 +32,7 @@ function createAuthToken(username: string, name: string, role: string, accountTy
   const id = Number(result.lastInsertRowid);
   const sid = randomBytes(16).toString("hex");
   db.prepare("INSERT INTO account_login_sessions (user_id, session_id, expires_at) VALUES (?, ?, ?)")
-    .run(id, sid, Date.now() + 60_000);
+    .run(id, sid, testNow() + 60_000);
   return jwt.sign({ id, username, name, role, account_type: accountType, sid }, config.SESSION_SECRET);
 }
 
